@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <AssemblyName>NIKKE_GM</AssemblyName>
+    <RootNamespace>NikkeGm</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- exe / 任务栏 / 资源管理器显示的图标 -->
+    <ApplicationIcon>Resources\nikke.ico</ApplicationIcon>
+    <Version>2.6.5</Version>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <SatelliteResourceLanguages>zh-Hans;en</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- WPF 的隐式 using 集合不含 System.IO，这里补齐全局 using -->
+    <Using Include="System.IO" />
+    <Using Include="System.Threading.Tasks" />
+    <Using Include="System.Collections.ObjectModel" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="WPF-UI" Version="4.3.0" />
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Resources\gm_names.json" />
+    <EmbeddedResource Include="Resources\gm_char_tids.json" />
+    <!-- 客户端 Locale_*.lss 里导出的「key → 中文名」，用于把 boss 的原始 key 翻成中文 -->
+    <EmbeddedResource Include="name_map.json" />
+    <!-- 同一份 ico 交给 WPF 打包，窗口标题栏 / 侧边栏用 pack URI 取 -->
+    <Resource Include="Resources\nikke.ico" />
+  </ItemGroup>
+
+</Project>

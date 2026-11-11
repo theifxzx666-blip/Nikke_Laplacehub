@@ -1,0 +1,215 @@
+<UserControl x:Class="NikkeGm.Views.CatalogPickerView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml">
+
+    <UserControl.Resources>
+        <!-- 单元格文字：超出列宽显示省略号，悬停看全文 -->
+        <Style x:Key="CellText" TargetType="TextBlock">
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+            <Setter Property="Margin" Value="2,0" />
+            <Setter Property="ToolTip" Value="{Binding Text, RelativeSource={RelativeSource Self}}" />
+        </Style>
+        <Style x:Key="CellTextRight" TargetType="TextBlock" BasedOn="{StaticResource CellText}">
+            <Setter Property="TextAlignment" Value="Right" />
+            <Setter Property="Margin" Value="0,0,8,0" />
+        </Style>
+        <Style x:Key="CellTextMuted" TargetType="TextBlock" BasedOn="{StaticResource CellText}">
+            <Setter Property="Opacity" Value="0.7" />
+            <Setter Property="FontSize" Value="12" />
+        </Style>
+    </UserControl.Resources>
+
+    <Grid Margin="18,16,18,14">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- 标题 -->
+        <StackPanel Grid.Row="0">
+            <TextBlock x:Name="TitleText" FontSize="19" FontWeight="SemiBold" />
+            <TextBlock x:Name="SubText" FontSize="12" Opacity="0.66" Margin="0,4,0,0" LineHeight="19" LineStackingStrategy="MaxHeight" />
+        </StackPanel>
+
+        <!-- 工具条 -->
+        <Grid Grid.Row="1" Margin="0,14,0,10">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <ui:TextBox x:Name="SearchBox" Grid.Column="0" Height="34"
+                        VerticalContentAlignment="Center"
+                        PlaceholderText="搜索中文名 / 英文名 / ID"
+                        TextChanged="SearchBox_TextChanged" />
+
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="10,0,0,0"
+                        x:Name="QtyPanel" VerticalAlignment="Center">
+                <TextBlock Text="数量" FontSize="12.5" VerticalAlignment="Center" Margin="0,0,6,0" Opacity="0.7" LineHeight="19" LineStackingStrategy="MaxHeight" />
+                <ui:NumberBox x:Name="QtyBox" Width="110" Height="34" Value="1"
+                              Minimum="1" Maximum="999999" ClearButtonEnabled="False"
+                              SpinButtonPlacementMode="Compact" />
+            </StackPanel>
+
+            <ui:Button Grid.Column="2" x:Name="BtnFillQty" Content="填入选中" Height="34"
+                       Padding="12,0" Margin="8,0,0,0" Click="BtnFillQty_Click"
+                       ToolTip="把左侧数量填到所有选中行（每行也可在「数量」列单独改）" />
+
+            <ui:Button Grid.Column="3" x:Name="BtnSelectAll" Content="全选" Height="34"
+                       Padding="12,0" Margin="8,0,0,0" Click="BtnSelectAll_Click" />
+
+            <CheckBox Grid.Column="4" x:Name="ChkOnlyOwned" Content="只看已有" Style="{StaticResource ChkText}"
+                      VerticalAlignment="Center" Margin="14,0,0,0"
+                      Checked="ChkOnlyOwned_Changed" Unchecked="ChkOnlyOwned_Changed"
+                      ToolTip="只保留当前用户已经持有的条目" />
+
+            <ui:Button Grid.Column="5" x:Name="BtnRefresh" Content="刷新" Height="34"
+                       Padding="12,0" Margin="10,0,0,0" Click="BtnRefresh_Click" />
+
+            <TextBlock Grid.Column="6" x:Name="CountText" VerticalAlignment="Center"
+                       FontSize="12" Opacity="0.7" Margin="12,0,0,0" LineHeight="19" LineStackingStrategy="MaxHeight" />
+        </Grid>
+
+        <!-- 邮件发放 -->
+        <Border Grid.Row="2" CornerRadius="8" BorderThickness="1" Padding="14,12" Margin="0,0,0,10"
+                BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}">
+            <StackPanel>
+                <CheckBox x:Name="ChkMail" Style="{StaticResource ChkText}"
+                          Checked="ChkMail_Changed" Unchecked="ChkMail_Changed"
+                          Content="通过邮件发放（附件在游戏邮箱里领取，不直接进背包）" />
+
+                <Grid x:Name="MailFields" Visibility="Collapsed" Margin="0,12,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <TextBlock Grid.Row="0" Grid.Column="0" Text="标题" FontSize="12.5"
+                               VerticalAlignment="Center" Opacity="0.7" LineHeight="19" LineStackingStrategy="MaxHeight" />
+                    <ui:TextBox Grid.Row="0" Grid.Column="1" x:Name="TxtMailTitle" Height="34"
+                                Margin="8,0,18,0" VerticalContentAlignment="Center"
+                                PlaceholderText="邮件标题" />
+
+                    <TextBlock Grid.Row="0" Grid.Column="2" Text="有效天数" FontSize="12.5"
+                               VerticalAlignment="Center" Opacity="0.7" LineHeight="19" LineStackingStrategy="MaxHeight" />
+                    <ui:NumberBox Grid.Row="0" Grid.Column="3" x:Name="NumMailDays" Width="96" Height="34"
+                                  Minimum="1" Maximum="365" ClearButtonEnabled="False"
+                                  SpinButtonPlacementMode="Compact"
+                                  Margin="8,0,18,0" />
+
+                    <TextBlock Grid.Row="0" Grid.Column="4" Text="发件人" FontSize="12.5"
+                               VerticalAlignment="Center" Opacity="0.7" LineHeight="19" LineStackingStrategy="MaxHeight" />
+                    <ui:NumberBox Grid.Row="0" Grid.Column="5" x:Name="NumMailSender" Width="96" Height="34"
+                                  Minimum="1" Maximum="99999" ClearButtonEnabled="False"
+                                  SpinButtonPlacementMode="Compact"
+                                  Margin="8,0,0,0" ToolTip="系统邮件用 99" />
+
+                    <TextBlock Grid.Row="1" Grid.Column="0" Text="正文" FontSize="12.5"
+                               VerticalAlignment="Center" Opacity="0.7" Margin="0,10,0,0" LineHeight="19" LineStackingStrategy="MaxHeight" />
+                    <ui:TextBox Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="5" x:Name="TxtMailBody"
+                                Height="34" Margin="8,10,0,0" VerticalContentAlignment="Center"
+                                PlaceholderText="邮件正文" />
+                </Grid>
+
+                <TextBlock x:Name="MailHint" Visibility="Collapsed" Margin="0,10,0,0"
+                           FontSize="11.5" Opacity="0.62" TextWrapping="Wrap"
+                           Text="一次发送会合并成邮件；附件超过 20 个时自动拆成多封，标题带序号。标题/正文里的竖线会自动替换为全角，避免破坏服务端的分隔格式。" LineHeight="18" LineStackingStrategy="MaxHeight" />
+            </StackPanel>
+        </Border>
+
+        <!-- 列表 -->
+        <Border Grid.Row="3" CornerRadius="8" BorderThickness="1"
+                BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                ClipToBounds="True">
+            <DataGrid x:Name="Grid" AutoGenerateColumns="False" IsReadOnly="True"
+                      CanUserAddRows="False" CanUserDeleteRows="False" CanUserResizeRows="False"
+                      CanUserReorderColumns="False" CanUserSortColumns="True"
+                      Sorting="Grid_Sorting"
+                      SelectionMode="Extended" SelectionUnit="FullRow"
+                      HeadersVisibility="Column" GridLinesVisibility="None"
+                      RowHeight="34" ColumnHeaderHeight="36"
+                      EnableRowVirtualization="True" EnableColumnVirtualization="True"
+                      BorderThickness="0" Background="Transparent"
+                      VirtualizingPanel.IsVirtualizing="True"
+                      VirtualizingPanel.VirtualizationMode="Recycling">
+                <DataGrid.Columns>
+                    <DataGridTextColumn Header="ID" Binding="{Binding Id}" SortMemberPath="Id"
+                                        Width="100" MinWidth="92" IsReadOnly="True"
+                                        ElementStyle="{StaticResource CellText}" />
+
+                    <!-- 名称与英文名按 6:5 分剩余宽度：中文名短、英文名长，都不至于切掉 -->
+                    <DataGridTextColumn Binding="{Binding Name}" SortMemberPath="Name"
+                                        Width="1.2*" MinWidth="180" IsReadOnly="True"
+                                        ElementStyle="{StaticResource CellText}">
+                        <DataGridTextColumn.Header>
+                            <TextBlock Text="名称" ToolTip="点击列头按名称排序（中文按拼音）" LineHeight="19" LineStackingStrategy="MaxHeight" />
+                        </DataGridTextColumn.Header>
+                    </DataGridTextColumn>
+
+                    <DataGridTextColumn Header="英文名" Binding="{Binding En}" SortMemberPath="En"
+                                        Width="*" MinWidth="160" IsReadOnly="True"
+                                        ElementStyle="{StaticResource CellTextMuted}" />
+
+                    <!-- 持有：显示当前用户的实际数量（角色显示等级），点列头按数值排序 -->
+                    <DataGridTextColumn Binding="{Binding Owned}" SortMemberPath="OwnedCount"
+                                        Width="96" IsReadOnly="True"
+                                        ElementStyle="{StaticResource CellTextRight}">
+                        <DataGridTextColumn.Header>
+                            <TextBlock Text="持有" ToolTip="当前用户已持有的数量（角色页显示等级），点击列头按数量排序" LineHeight="19" LineStackingStrategy="MaxHeight" />
+                        </DataGridTextColumn.Header>
+                    </DataGridTextColumn>
+
+                    <!-- 数量固定在最右：左边读数据、右边填数量、底部发送；每行可单独改 -->
+                    <DataGridTemplateColumn x:Name="QtyColumn" SortMemberPath="Qty" Width="92"
+                                            CanUserResize="False">
+                        <DataGridTemplateColumn.Header>
+                            <TextBlock Text="数量" ToolTip="要发放的数量，点击列头排序" LineHeight="19" LineStackingStrategy="MaxHeight" />
+                        </DataGridTemplateColumn.Header>
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <TextBox Text="{Binding Qty, UpdateSourceTrigger=PropertyChanged}"
+                                         Background="Transparent" BorderThickness="0"
+                                         TextAlignment="Center" VerticalContentAlignment="Center"
+                                         Padding="0" FontSize="12.5"
+                                         ToolTip="该行发放数量" />
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+                </DataGrid.Columns>
+            </DataGrid>
+        </Border>
+
+        <!-- 底部操作 -->
+        <Grid Grid.Row="4" Margin="0,12,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <TextBlock x:Name="HintText" Grid.Column="0" VerticalAlignment="Center"
+                       FontSize="12" Opacity="0.66" LineHeight="19" LineStackingStrategy="MaxHeight" />
+
+            <ui:Button Grid.Column="1" x:Name="BtnSend" Height="38" Padding="24,0"
+                       Appearance="Primary" Click="BtnSend_Click" />
+        </Grid>
+    </Grid>
+</UserControl>

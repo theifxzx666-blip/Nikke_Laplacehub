@@ -1,0 +1,213 @@
+using System.IO.Compression;
+using NikkeGm.Services;
+
+namespace NikkeGm.Data;
+
+public sealed record BackupInfo(string Path, string FileName, DateTime CreatedAt, long SizeBytes, string Note)
+{
+    public string SizeText => SizeBytes >= 1024 * 1024
+        ? $"{SizeBytes / 1024.0 / 1024.0:0.0} MB"
+        : $"{SizeBytes / 1024.0:0} KB";
+
+    public string TimeText => CreatedAt.ToString("yyyy-MM-dd HH:mm:ss");
+}
+
+/// <summary>
+/// 存档备份与还原。
+///
+/// 备份内容：服务端目录下的 <c>db.json</c> 与 <c>epinelps.db</c>（存在才打包）。
+/// 备份位置：<c>&lt;服务端目录&gt;\_gm-archives</c> —— 与存档同盘，换机器时直接拷走整目录即可。
+/// 删除一律进 <c>_trash</c>，不做物理删除。
+/// </summary>
+public sealed class ArchiveService
+{
+    private const int KeepBackups = 20;
+    private const string ArchiveDirName = "_gm-archives";
+    private const string TrashDirName = "_trash";
+
+    private readonly LogService _log;
+    private string? _serverDir;
+
+    public ArchiveService(LogService log) => _log = log;
+
+    /// <summary>当前 db.json 的完整路径（未定位到时为 null）。</summary>
+    public string? DbPath { get; private set; }
+
+    /// <summary>服务端目录（db.json 所在目录）。</summary>
+    public string? ServerDir => _serverDir;
+
+    public string? ArchiveDir => _serverDir is null ? null : Path.Combine(_serverDir, ArchiveDirName);
+
+    /// <summary>定位成功后触发，供已经打开的页面刷新（可能在非 UI 线程）。</summary>
+    public event Action? Located;
+
+    /// <summary>定位服务端目录。传入的 hint 可以是 db.json 或它所在目录。</summary>
+    public bool Locate(string? hint, int maxDepth = 2, bool scanDrives = true)
+    {
+        var found = DbLocator.Probe(hint, m => _log.Info(m), maxDepth, scanDrives);
+        if (found is null)
+        {
+            _log.Warn("未找到 db.json，存档功能不可用");
+            return false;
+        }
+
+        DbPath = found;
+        _serverDir = Path.GetDirectoryName(found);
+        _log.Info("存档位置：" + found);
+        Located?.Invoke();
+        return true;
+    }
+
+    public IReadOnlyList<BackupInfo> List()
+    {
+        var dir = ArchiveDir;
+        if (dir is null || !Directory.Exists(dir)) return [];
+
+        return Directory.GetFiles(dir, "*.zip")
+            .Select(p =>
+            {
+                var fi = new FileInfo(p);
+                return new BackupInfo(p, fi.Name, fi.CreationTime, fi.Length, ParseNote(fi.Name));
+            })
+            .OrderByDescending(b => b.CreatedAt)
+            .ToList();
+    }
+
+    private static string ParseNote(string fileName)
+    {
+        // backup-yyyyMMdd-HHmmss[_note].zip
+        string core = Path.GetFileNameWithoutExtension(fileName);
+        int idx = core.IndexOf('_');
+        return idx >= 0 && idx + 1 < core.Length ? core[(idx + 1)..] : "";
+    }
+
+    /// <summary>创建一次备份，返回生成的 zip 路径。</summary>
+    public string Create(string note = "")
+    {
+        if (_serverDir is null || DbPath is null)
+            throw new InvalidOperationException("尚未定位到服务端目录");
+
+        var dir = ArchiveDir!;
+        Directory.CreateDirectory(dir);
+
+        string safeNote = Sanitize(note);
+        string name = $"backup-{DateTime.Now:yyyyMMdd-HHmmss}{(safeNote.Length > 0 ? "_" + safeNote : "")}.zip";
+        string target = Path.Combine(dir, name);
+
+        var files = new List<string>();
+        if (File.Exists(DbPath)) files.Add(DbPath);
+
+        string sqlite = Path.Combine(_serverDir, "epinelps.db");
+        if (File.Exists(sqlite)) files.Add(sqlite);
+
+        if (files.Count == 0)
+            throw new InvalidOperationException("没有可备份的存档文件");
+
+        // db.json 可能正被服务端写入，重试几次
+        Retry(() =>
+        {
+            if (File.Exists(target)) File.Delete(target);
+            using var zip = ZipFile.Open(target, ZipArchiveMode.Create);
+            foreach (var f in files)
+                zip.CreateEntryFromFile(f, Path.GetFileName(f), CompressionLevel.Optimal);
+        });
+
+        _log.Success($"已备份：{name}（{files.Count} 个文件）");
+        Trim();
+
+        return target;
+    }
+
+    /// <summary>还原指定备份。会先自动备份当前状态。</summary>
+    public void Restore(BackupInfo backup)
+    {
+        if (_serverDir is null || DbPath is null)
+            throw new InvalidOperationException("尚未定位到服务端目录");
+
+        if (!File.Exists(backup.Path))
+            throw new FileNotFoundException("备份文件不存在", backup.Path);
+
+        Create("还原前自动备份");
+
+        Retry(() =>
+        {
+            using var zip = ZipFile.OpenRead(backup.Path);
+            foreach (var entry in zip.Entries)
+            {
+                string dest = Path.Combine(_serverDir, entry.FullName);
+                entry.ExtractToFile(dest, overwrite: true);
+            }
+        });
+
+        _log.Success($"已还原：{backup.FileName}（建议随后执行一次「重载数据库」）");
+    }
+
+    /// <summary>删除备份 —— 移到 _trash，不物理删除。</summary>
+    public void Delete(BackupInfo backup)
+    {
+        var dir = ArchiveDir;
+        if (dir is null) return;
+
+        string trash = Path.Combine(dir, TrashDirName);
+        Directory.CreateDirectory(trash);
+
+        string dest = Path.Combine(trash, backup.FileName);
+        if (File.Exists(dest)) dest = Path.Combine(trash, $"{Path.GetFileNameWithoutExtension(backup.FileName)}-{DateTime.Now:HHmmss}.zip");
+
+        File.Move(backup.Path, dest);
+        _log.Info($"已移入回收站：{backup.FileName}");
+    }
+
+    /// <summary>超出保留份数时，最旧的移入回收站。</summary>
+    private void Trim()
+    {
+        var all = List();
+        if (all.Count <= KeepBackups) return;
+
+        foreach (var old in all.Skip(KeepBackups))
+        {
+            try { Delete(old); }
+            catch (Exception ex) { _log.Warn($"清理旧备份失败：{ex.Message}"); }
+        }
+    }
+
+    private static void Retry(Action action, int attempts = 3)
+    {
+        for (int i = 0; ; i++)
+        {
+            try { action(); return; }
+            catch (IOException) when (i < attempts - 1) { Thread.Sleep(200); }
+        }
+    }
+
+    private static string Sanitize(string s)
+    {
+        if (string.IsNullOrWhiteSpace(s)) return "";
+        var bad = Path.GetInvalidFileNameChars();
+        var chars = s.Trim().Where(c => !bad.Contains(c) && c != '_').Take(24).ToArray();
+        return new string(chars);
+    }
+
+    /// <summary>打开存档目录（资源管理器）。</summary>
+    public void OpenServerDir()
+    {
+        if (_serverDir is null) return;
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+        {
+            FileName = _serverDir,
+            UseShellExecute = true
+        });
+    }
+
+    public void OpenArchiveDir()
+    {
+        var dir = ArchiveDir;
+        if (dir is null) return;
+        Directory.CreateDirectory(dir);
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+        {
+            FileName = dir,
+            UseShellExecute = true
+        });
+    }
+}

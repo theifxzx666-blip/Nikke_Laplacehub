@@ -1,0 +1,76 @@
+<ui:FluentWindow x:Class="NikkeGm.Views.LoginWindow"
+                 xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                 xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+                 Title="登录 · NIKKE GM"
+                 Icon="pack://application:,,,/Resources/nikke.ico"
+                 Width="430" Height="540"
+                 ResizeMode="NoResize"
+                 WindowStartupLocation="CenterScreen"
+                 WindowBackdropType="Mica"
+                 WindowCornerPreference="Round"
+                 ExtendsContentIntoTitleBar="True"
+                 Background="Transparent">
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <ui:TitleBar Grid.Row="0" Title="NIKKE GM" Height="44" ShowMinimize="False" ShowMaximize="False">
+            <ui:TitleBar.Icon>
+                <ui:ImageIcon Source="pack://application:,,,/Resources/nikke.ico"
+                              Width="18" Height="18" RenderOptions.BitmapScalingMode="HighQuality" />
+            </ui:TitleBar.Icon>
+        </ui:TitleBar>
+
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto"
+                      HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Margin="30,8,30,24">
+
+            <TextBlock Text="登录服务端" FontSize="24" FontWeight="SemiBold" />
+            <TextBlock Text="连接 EpinelPS 管理接口，之后可一键进入" TextWrapping="Wrap"
+                       FontSize="12.5" Opacity="0.7" Margin="0,6,0,22" LineHeight="19" LineStackingStrategy="MaxHeight" />
+
+            <TextBlock Text="服务器地址" FontSize="12" Opacity="0.7" Margin="0,0,0,5" LineHeight="19" LineStackingStrategy="MaxHeight" />
+            <ui:TextBox x:Name="TxtUrl" Height="34" VerticalContentAlignment="Center"
+                        PlaceholderText="https://localhost" />
+
+            <TextBlock Text="账号" FontSize="12" Opacity="0.7" Margin="0,14,0,5" LineHeight="19" LineStackingStrategy="MaxHeight" />
+            <ui:TextBox x:Name="TxtUser" Height="34" VerticalContentAlignment="Center"
+                        PlaceholderText="管理员邮箱" />
+
+            <TextBlock Text="密码" FontSize="12" Opacity="0.7" Margin="0,14,0,5" LineHeight="19" LineStackingStrategy="MaxHeight" />
+            <PasswordBox x:Name="TxtPass" Height="34" Padding="10,0" VerticalContentAlignment="Center" />
+
+            <Grid Margin="0,18,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <CheckBox x:Name="ChkRemember" Grid.Column="0" Content="记住账号与密码" Style="{StaticResource ChkText}"
+                          IsChecked="True" VerticalAlignment="Center" FontSize="12.5" />
+
+                <CheckBox x:Name="ChkAuto" Grid.Column="1" Content="启动时自动登录" Style="{StaticResource ChkText}"
+                          IsChecked="True" VerticalAlignment="Center" FontSize="12.5" Margin="12,0,0,0" />
+            </Grid>
+
+            <ui:Button x:Name="BtnLogin" Content="登 录" Height="40" Margin="0,22,0,0"
+                       Appearance="Primary" Click="BtnLogin_Click" IsDefault="True" />
+
+            <TextBlock x:Name="Status" FontSize="12" Margin="0,12,0,0"
+                       TextWrapping="Wrap" Opacity="0.75" LineHeight="19" LineStackingStrategy="MaxHeight" />
+
+            <ui:ProgressRing x:Name="Busy" IsIndeterminate="True" Width="22" Height="22"
+                             HorizontalAlignment="Center" Margin="0,10,0,0"
+                             Visibility="Collapsed" />
+
+            <TextBlock Margin="0,26,0,0" FontSize="11.5" Opacity="0.62"
+                       TextWrapping="Wrap"
+                       Text="密码使用 Windows DPAPI 加密后保存在本机，不会以明文写盘。" LineHeight="18" LineStackingStrategy="MaxHeight" />
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</ui:FluentWindow>

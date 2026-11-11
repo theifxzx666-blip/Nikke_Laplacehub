@@ -1,0 +1,201 @@
+<ui:FluentWindow x:Class="NikkeGm.Views.ShellWindow"
+                 xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                 xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+                 xmlns:local="clr-namespace:NikkeGm.Views"
+                 Title="NIKKE GM"
+                 Icon="pack://application:,,,/Resources/nikke.ico"
+                 Height="820" Width="1320"
+                 MinHeight="620" MinWidth="960"
+                 WindowStartupLocation="CenterScreen"
+                 WindowBackdropType="Mica"
+                 WindowCornerPreference="Round"
+                 ExtendsContentIntoTitleBar="True"
+                 Background="Transparent">
+
+    <ui:FluentWindow.Resources>
+        <local:LogLevelToBrushConverter x:Key="LogBrush" />
+    </ui:FluentWindow.Resources>
+
+    <Grid>
+        <!-- ══════════ 背景层 ══════════ -->
+        <Image x:Name="BgImage" Stretch="UniformToFill" Visibility="Collapsed">
+            <Image.Effect>
+                <BlurEffect x:Name="BgBlur" Radius="18" KernelType="Gaussian" RenderingBias="Performance" />
+            </Image.Effect>
+        </Image>
+        <Rectangle x:Name="BgTint" Fill="Black" Opacity="0" IsHitTestVisible="False" />
+
+        <!-- Mica 模式下垫一层主题底色：壁纸/桌面透进来会把白字糊掉，这里压到 85% 不透明，
+             既能看出毛玻璃质感，又保证正文对比度。自定义图片/纯色模式不使用。 -->
+        <Rectangle x:Name="BgScrim" Fill="{DynamicResource WindowScrim}" Visibility="Collapsed" IsHitTestVisible="False" />
+
+        <!-- ══════════ 前景层 ══════════ -->
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <!-- 标题栏 -->
+            <ui:TitleBar Grid.Row="0" Title="NIKKE GM" Height="48">
+                <!-- 左上角游戏图标：双击可关窗（WPF-UI 默认行为） -->
+                <ui:TitleBar.Icon>
+                    <ui:ImageIcon Source="pack://application:,,,/Resources/nikke.ico"
+                                  Width="18" Height="18" RenderOptions.BitmapScalingMode="HighQuality" />
+                </ui:TitleBar.Icon>
+                <ui:TitleBar.TrailingContent>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,8,0">
+                        <TextBlock x:Name="CacheStatus" VerticalAlignment="Center"
+                                   FontSize="12" Margin="0,0,14,0" Opacity="0.7"
+                                   MaxWidth="220" TextTrimming="CharacterEllipsis"
+                                   ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"
+                                   Text="缓存：未载入" LineHeight="19" LineStackingStrategy="MaxHeight" />
+
+                        <!-- 高度不能低于 34：WPF-UI 的 ComboBox/TextBox 模板内边距较大，
+                             30/32 时内容区放不下 12.5px 字，上下会被裁掉 -->
+                        <ComboBox x:Name="UserBox" Width="190" Height="34"
+                                  VerticalContentAlignment="Center"
+                                  DisplayMemberPath="Display"
+                                  SelectionChanged="UserBox_SelectionChanged"
+                                  ToolTip="选择目标用户（GM 命令的 p1）" />
+
+                        <Button x:Name="BtnReconnect" Content="刷新客户端" Height="32" Padding="12,0"
+                                Margin="10,0,0,0" Click="BtnReconnect_Click" Visibility="Collapsed"
+                                ToolTip="让目标账号的客户端退回标题界面并重新登录，从而重新拉取你刚改过的数据（等级 / 道具 / 装备词条 / 活动 / 突袭期次）。不用关客户端进程；客户端在战斗中时建议打完这局再点。" />
+
+                        <Button x:Name="BtnLogin" Content="登录" Height="32" Width="72"
+                                Margin="6,0,0,0" Click="BtnLogin_Click" />
+
+                        <Button x:Name="BtnLogout" Content="退出" Height="32" Width="60"
+                                Margin="6,0,0,0" Visibility="Collapsed" Click="BtnLogout_Click" />
+                    </StackPanel>
+                </ui:TitleBar.TrailingContent>
+            </ui:TitleBar>
+
+            <!-- 主体 -->
+            <Grid Grid.Row="1" Margin="10,0,10,8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <!-- 侧边导航 -->
+                <Border Grid.Column="0" Width="172" CornerRadius="12"
+                        Background="{DynamicResource GlassPanel}"
+                        BorderBrush="{DynamicResource GlassBorder}"
+                        BorderThickness="1"
+                        Padding="8,10">
+                    <DockPanel>
+                        <!-- 品牌 / 状态 -->
+                        <Border DockPanel.Dock="Top" CornerRadius="6" Padding="10,9" Margin="0,0,0,10"
+                                Background="{DynamicResource GlassStrong}">
+                            <StackPanel>
+                                <StackPanel Orientation="Horizontal">
+                                    <Image Source="pack://application:,,,/Resources/nikke.ico"
+                                           Width="26" Height="26" VerticalAlignment="Center"
+                                           RenderOptions.BitmapScalingMode="HighQuality" />
+                                    <StackPanel Margin="9,0,0,0" VerticalAlignment="Center">
+                                        <TextBlock Text="NIKKE GM" FontSize="13" FontWeight="Bold"
+                                                   LineHeight="18" LineStackingStrategy="MaxHeight" />
+                                        <TextBlock Text="EpinelPS 控制台" FontSize="10" Opacity="0.6"
+                                                   Margin="0,1,0,0" LineHeight="15" LineStackingStrategy="MaxHeight" />
+                                    </StackPanel>
+                                </StackPanel>
+
+                                <Border Height="1" Margin="0,9,0,8" Background="{DynamicResource GlassBorder}" />
+
+                                <TextBlock Text="连接状态" FontSize="10.5" Opacity="0.64" LineHeight="17" LineStackingStrategy="MaxHeight" />
+                                <TextBlock x:Name="ConnState" Text="未连接" FontSize="12.5"
+                                           FontWeight="SemiBold" Margin="0,2,0,0" LineHeight="19" LineStackingStrategy="MaxHeight" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- 底部操作 -->
+                        <StackPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
+                            <Button x:Name="BtnRefreshAll" Content="刷新数据  F5" Height="30"
+                                    HorizontalAlignment="Stretch" Margin="0,0,0,6"
+                                    ToolTip="重新拉取用户列表、重新定位存档，并重建全部页面（快捷键 F5）"
+                                    Click="BtnRefreshAll_Click" />
+                            <Button x:Name="BtnToggleLog" Content="显示日志" Height="30"
+                                    HorizontalAlignment="Stretch"
+                                    Click="BtnToggleLog_Click" />
+                        </StackPanel>
+
+                        <!-- 导航列表 -->
+                        <ListBox x:Name="NavList" Background="Transparent" BorderThickness="0"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                 SelectionChanged="NavList_SelectionChanged">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <StackPanel Orientation="Horizontal" Margin="2,3">
+                                        <ui:SymbolIcon Symbol="{Binding Icon}" FontSize="16"
+                                                       VerticalAlignment="Center" />
+                                        <TextBlock Text="{Binding Title}" FontSize="13"
+                                                   Margin="10,0,0,0" VerticalAlignment="Center" LineHeight="20" LineStackingStrategy="MaxHeight" />
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                    </DockPanel>
+                </Border>
+
+                <!-- 内容区 -->
+                <Border Grid.Column="1" Margin="10,0,0,0" CornerRadius="12"
+                        Background="{DynamicResource GlassPanel}"
+                        BorderBrush="{DynamicResource GlassBorder}"
+                        BorderThickness="1"
+                        ClipToBounds="True">
+                    <ContentControl x:Name="PageHost" />
+                </Border>
+            </Grid>
+
+            <!-- 日志抽屉 -->
+            <Border x:Name="LogBar" Grid.Row="2" Margin="10,0,10,10" CornerRadius="12"
+                    Background="{DynamicResource GlassPanel}"
+                    BorderBrush="{DynamicResource GlassBorder}"
+                    BorderThickness="1"
+                    Padding="12,4">
+                <DockPanel>
+                    <Grid DockPanel.Dock="Top" Height="30">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <TextBlock Grid.Column="0" Text="日志" FontSize="12" FontWeight="SemiBold"
+                                   VerticalAlignment="Center" Opacity="0.85" Margin="0,0,10,0" LineHeight="19" LineStackingStrategy="MaxHeight" />
+
+                        <TextBlock Grid.Column="1" x:Name="LastLog" FontSize="12"
+                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                   Opacity="0.7" Text="就绪" LineHeight="19" LineStackingStrategy="MaxHeight" />
+
+                        <Button Grid.Column="2" x:Name="BtnClearLog" Content="清空" Height="24"
+                                Padding="10,0" VerticalAlignment="Center" Click="BtnClearLog_Click" />
+                    </Grid>
+
+                    <ListBox x:Name="LogList" Height="150" Margin="0,4,0,4"
+                             Visibility="Collapsed"
+                             Background="Transparent" BorderThickness="0"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             VirtualizingPanel.IsVirtualizing="True"
+                             VirtualizingPanel.VirtualizationMode="Recycling">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="{Binding TimeText}" FontSize="11.5"
+                                               Opacity="0.62" FontFamily="Consolas" Margin="0,0,8,0" LineHeight="18" LineStackingStrategy="MaxHeight" />
+                                    <TextBlock Text="{Binding Text}" FontSize="11.5"
+                                               TextWrapping="Wrap"
+                                               Foreground="{Binding Level, Converter={StaticResource LogBrush}}" LineHeight="18" LineStackingStrategy="MaxHeight" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </DockPanel>
+            </Border>
+        </Grid>
+    </Grid>
+</ui:FluentWindow>

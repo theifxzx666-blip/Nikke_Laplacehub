@@ -1,0 +1,22 @@
+# 构建产物
+bin/
+obj/
+
+# 发布输出
+publish/
+pub*/
+_pub*/
+
+# 用户级配置与日志
+*.user
+*.suo
+*.log
+*.pdb
+*.cache
+
+# 系统与编辑器
+.vs/
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini

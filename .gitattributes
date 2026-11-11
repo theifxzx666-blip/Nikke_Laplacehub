@@ -1,0 +1,11 @@
+* text=auto
+
+*.cs      text
+*.xaml    text
+*.csproj  text
+*.manifest text
+*.md      text
+
+# 数据文件按二进制处理，避免换行转换破坏内容
+*.json    -text
+*.ico     binary
