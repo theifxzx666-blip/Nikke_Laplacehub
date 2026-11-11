@@ -6,6 +6,22 @@ EpinelPS 私服配套的 Windows 桌面管理工具。全部操作通过 HTTP �
 - **运行环境**：Windows 10 / 11 x64；单文件自包含发布，目标机无需安装 .NET 运行时
 - **技术栈**：.NET 10 · WPF · WPF-UI 4.3.0 · CommunityToolkit.Mvvm 8.4.0
 
+## 下载
+
+| 文件 | 说明 |
+| --- | --- |
+| [NIKKE_GM-v2.6.5-win-x64.zip](https://github.com/theifxzx666-blip/Nikke_GM_Tool/releases/download/v2.6.5/NIKKE_GM-v2.6.5-win-x64.zip) | 正式版，解压后直接运行 `NIKKE_GM.exe` |
+| [历史版本](https://github.com/theifxzx666-blip/Nikke_GM_Tool/releases) | 全部 Release |
+
+当前版本校验值：
+
+| 项目 | 值 |
+| --- | --- |
+| 文件大小 | 66,167,318 字节 |
+| SHA256 | `941ff9bcc1da6c4e01a154b247afbb6f1a1db577d78735571c6f3dc17de89097` |
+| 版本资源 | 2.6.5.0 |
+
+
 ## 功能
 
 | 页面 | 主要能力 | 依赖 |
