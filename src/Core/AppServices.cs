@@ -61,6 +61,7 @@ public static class AppServices
         }
 
         LogService.Init(ConfigStore.LogDir);
+        if (SettingsStore.LastImportNote is { } note) Log.Info(note, "settings merged");
 
         // 存档路径：先用配置里的，再走快路径探测（进程目录 / 常见位置），扫盘放后台
         Archive.Locate(string.IsNullOrWhiteSpace(Settings.DbPath) ? null : Settings.DbPath, scanDrives: false);

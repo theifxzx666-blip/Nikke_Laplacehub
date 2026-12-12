@@ -12,6 +12,9 @@ namespace Laplacehub.Services;
 /// </summary>
 public static class ThemeService
 {
+    /// <summary>纯色背景的默认值（v5 配置与 GmSettings 共用）。</summary>
+    public const string DefaultSolidBackground = "#1B1B1F";
+
     public const string Dark = "Dark";
     public const string Light = "Light";
     public const string System = "System";

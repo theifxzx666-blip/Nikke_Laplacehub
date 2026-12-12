@@ -1,10 +1,10 @@
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
+using Laplacehub.Core;
 
 namespace Laplacehub.Services;
 
-/// <summary>本机保存的配置。密码用 DPAPI（当前用户域）加密后落盘，明文不写文件。</summary>
+/// <summary>GM/外观设置的内存视图。存储已并入统一配置（config v5），本类不再单独落盘。</summary>
 public sealed class GmSettings
 {
     public string BaseUrl { get; set; } = "https://localhost";
@@ -55,135 +55,104 @@ public sealed class GmSettings
     public bool AutoPreload { get; set; } = true;
 }
 
+/// <summary>
+/// 设置的读写门面：统一落到 `Laplacehub.json`（config v5）。
+/// 首次加载时把旧的 `settings.json` 并入，然后改名为 `settings.json.imported-*` 留档。
+/// 对页面仍暴露 GmSettings，避免一次性改 13 个调用点。
+/// </summary>
 public static class SettingsStore
 {
-    private sealed class Dto
-    {
-        public string BaseUrl { get; set; } = "https://localhost";
-        public string Username { get; set; } = "";
-        public string PasswordEnc { get; set; } = "";
-        public bool Remember { get; set; }
-        public bool AutoConnect { get; set; }
-        public ulong LastUserId { get; set; }
-        public string DbPath { get; set; } = "";
-        public int MailSender { get; set; } = 99;
-        public string MailTitle { get; set; } = "GM 补发";
-        public string MailBody { get; set; } = "管理员发放的物品，请在邮箱领取。";
-        public int MailDays { get; set; } = 30;
-        public bool SendByMail { get; set; }
-
-        public string Theme { get; set; } = "Dark";
-        public List<string> CollapsedGroups { get; set; } = new();
-        public string BackgroundMode { get; set; } = "system";
-        public string BackgroundImage { get; set; } = "";
-        public double BackgroundBlur { get; set; } = 18;
-        public double BackgroundDim { get; set; } = 45;
-        public string BackgroundColor { get; set; } = "#1B1B1F";
-        public int CacheDays { get; set; } = 7;
-        public bool AutoPreload { get; set; } = true;
-    }
-
     public static string Dir => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Laplacehub");
 
+    /// <summary>一次性导入的结果（供 LogService 初始化后补记一条日志）。</summary>
+    public static string? LastImportNote { get; private set; }
+
+    /// <summary>旧设置文件路径；只用于一次性导入与排障显示。</summary>
     public static string FilePath => Path.Combine(Dir, "settings.json");
 
     public static GmSettings Load()
     {
-        var s = new GmSettings();
-        try
-        {
-            if (!File.Exists(FilePath)) return s;
-            var dto = JsonSerializer.Deserialize<Dto>(File.ReadAllText(FilePath, Encoding.UTF8));
-            if (dto == null) return s;
-
-            s.BaseUrl = string.IsNullOrWhiteSpace(dto.BaseUrl) ? "https://localhost" : dto.BaseUrl;
-            s.Username = dto.Username;
-            s.Remember = dto.Remember;
-            s.AutoConnect = dto.AutoConnect;
-            s.LastUserId = dto.LastUserId;
-            s.DbPath = dto.DbPath;
-            s.MailSender = dto.MailSender;
-            s.MailDays = dto.MailDays;
-            s.SendByMail = dto.SendByMail;
-            if (!string.IsNullOrWhiteSpace(dto.MailTitle)) s.MailTitle = dto.MailTitle;
-            if (!string.IsNullOrWhiteSpace(dto.MailBody)) s.MailBody = dto.MailBody;
-
-            s.Theme = dto.Theme;
-            s.CollapsedGroups = dto.CollapsedGroups ?? new();
-            s.BackgroundMode = dto.BackgroundMode;
-            s.BackgroundImage = dto.BackgroundImage;
-            s.BackgroundBlur = dto.BackgroundBlur;
-            s.BackgroundDim = dto.BackgroundDim;
-            s.BackgroundColor = dto.BackgroundColor;
-            s.CacheDays = dto.CacheDays;
-            s.AutoPreload = dto.AutoPreload;
-
-            if (dto.Remember && !string.IsNullOrEmpty(dto.PasswordEnc))
-                s.Password = Unprotect(dto.PasswordEnc);
-        }
-        catch
-        {
-            // 配置损坏时退回默认值，不阻塞启动
-        }
-        return s;
+        var cfg = ConfigStore.Load() ?? new AppConfig();
+        ImportLegacyOnce(cfg);
+        return Map(cfg);
     }
 
     public static void Save(GmSettings s)
     {
-        try
-        {
-            Directory.CreateDirectory(Dir);
-            var dto = new Dto
-            {
-                BaseUrl = s.BaseUrl,
-                Username = s.Username,
-                Remember = s.Remember,
-                AutoConnect = s.AutoConnect,
-                LastUserId = s.LastUserId,
-                DbPath = s.DbPath ?? "",
-                MailSender = s.MailSender,
-                MailTitle = s.MailTitle,
-                MailBody = s.MailBody,
-                MailDays = s.MailDays,
-                SendByMail = s.SendByMail,
-                Theme = s.Theme,
-                CollapsedGroups = s.CollapsedGroups,
-                BackgroundMode = s.BackgroundMode,
-                BackgroundImage = s.BackgroundImage,
-                BackgroundBlur = s.BackgroundBlur,
-                BackgroundDim = s.BackgroundDim,
-                BackgroundColor = s.BackgroundColor,
-                CacheDays = s.CacheDays,
-                AutoPreload = s.AutoPreload,
-                // 未勾选「记住账密」时清空密码，避免残留
-                PasswordEnc = s.Remember && !string.IsNullOrEmpty(s.Password) ? Protect(s.Password) : ""
-            };
-            File.WriteAllText(FilePath, JsonSerializer.Serialize(dto, new JsonSerializerOptions { WriteIndented = true }), Encoding.UTF8);
-        }
-        catch
-        {
-            // 落盘失败不影响使用
-        }
+        var cfg = ConfigStore.Load() ?? new AppConfig();
+        LegacySettingsImport.Apply(cfg, s);
+        ConfigStore.Save(cfg);
     }
 
+    /// <summary>忘记账号：只清 GM 凭据，其它设置保留。</summary>
     public static void Clear()
     {
+        var cfg = ConfigStore.Load() ?? new AppConfig();
+        cfg.GmUser = "";
+        cfg.GmPassword = "";
+        cfg.GmRemember = false;
+        ConfigStore.Save(cfg);
+    }
+
+    static void ImportLegacyOnce(AppConfig cfg)
+    {
+        if (!File.Exists(FilePath)) return;
+
         try
         {
-            if (File.Exists(FilePath)) File.Delete(FilePath);
+            var json = File.ReadAllText(FilePath, Encoding.UTF8);
+            var n = LegacySettingsImport.Apply(cfg, json);
+            if (n <= 0) return;
+
+            ConfigStore.Save(cfg);
+
+            var backup = Path.Combine(Dir, $"settings.json.imported-{DateTime.Now:yyyyMMddHHmmss}");
+            File.Move(FilePath, backup);
+            LastImportNote = $"settings.json 已并入配置（{n} 项），原文件备份为 {Path.GetFileName(backup)}";
         }
-        catch { /* ignore */ }
+        catch (Exception ex)
+        {
+            AppServices.Log?.Warn("settings.json 合并失败，保留原文件：" + ex.Message);
+        }
     }
 
-    private static string Protect(string plain)
+    static GmSettings Map(AppConfig cfg)
     {
-        var raw = Encoding.UTF8.GetBytes(plain);
-        var enc = ProtectedData.Protect(raw, null, DataProtectionScope.CurrentUser);
-        return Convert.ToBase64String(enc);
+        var s = new GmSettings
+        {
+            BaseUrl = string.IsNullOrWhiteSpace(cfg.BaseUrl) ? "https://localhost" : cfg.BaseUrl,
+            Username = cfg.GmUser,
+            Remember = cfg.GmRemember,
+            AutoConnect = cfg.GmAutoConnect,
+            LastUserId = cfg.GmLastUserId,
+            DbPath = cfg.DbPathOverride ?? "",
+            MailSender = cfg.MailSender,
+            MailTitle = cfg.MailTitle,
+            MailBody = cfg.MailBody,
+            MailDays = cfg.MailDays,
+            SendByMail = cfg.SendByMail,
+            Theme = string.Equals(cfg.ThemeMode, "light", StringComparison.OrdinalIgnoreCase) ? "Light" : "Dark",
+            CollapsedGroups = cfg.CollapsedGroups ?? new(),
+            BackgroundMode = LegacySettingsImport.NormalizeMode(cfg.BackgroundMode),
+            BackgroundImage = cfg.BackgroundImage ?? "",
+            BackgroundBlur = cfg.BackgroundBlur,
+            BackgroundDim = cfg.BackgroundDim,
+            BackgroundColor = cfg.BackgroundColor,
+            CacheDays = cfg.CacheDays,
+            AutoPreload = cfg.AutoPreload
+        };
+
+        if (s.Remember && !string.IsNullOrWhiteSpace(cfg.GmPassword))
+        {
+            try { s.Password = Unprotect(cfg.GmPassword); }
+            catch (Exception ex) { AppServices.Log?.Warn("读取保存的 GM 密码失败：" + ex.Message); }
+        }
+
+        return s;
     }
 
-    private static string Unprotect(string b64)
+    static string Unprotect(string b64)
     {
         var enc = Convert.FromBase64String(b64);
         var raw = ProtectedData.Unprotect(enc, null, DataProtectionScope.CurrentUser);

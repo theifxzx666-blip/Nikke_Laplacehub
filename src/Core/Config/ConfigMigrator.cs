@@ -18,7 +18,7 @@ public sealed record ConfigMigration(string Json, int FromVersion, int ToVersion
 /// </summary>
 public static class ConfigMigrator
 {
-    public const int CurrentVersion = 4;
+    public const int CurrentVersion = 5;
 
     static readonly JsonSerializerOptions Options = new()
     {
@@ -71,6 +71,21 @@ public static class ConfigMigrator
             {
                 root[key] = defaults[key]?.DeepClone();
                 notes.Add("修复空数组：" + key);
+            }
+        }
+
+        // v5：旧 BackgroundMode（cover）拆成「模式 + 填充」；settings.json 的导入在 SettingsStore 里做
+        if (from < 5)
+        {
+            string? mode = null;
+            try { mode = root["BackgroundMode"]?.GetValue<string>(); } catch { /* ignore: 非字符串按默认处理 */ }
+            if (string.Equals(mode, "cover", StringComparison.OrdinalIgnoreCase))
+            {
+                var hasImage = false;
+                try { hasImage = !string.IsNullOrWhiteSpace(root["BackgroundImage"]?.GetValue<string>()); } catch { /* ignore */ }
+                root["BackgroundMode"] = hasImage ? "image" : "system";
+                root["BackgroundFit"] = "cover";
+                notes.Add("背景模式 cover → " + (hasImage ? "image" : "system"));
             }
         }
 

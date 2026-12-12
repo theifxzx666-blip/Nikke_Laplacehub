@@ -27,7 +27,7 @@ public class ConfigMigratorTests
 
         using var doc = JsonDocument.Parse(m.Json);
         var root = doc.RootElement;
-        Assert.Equal(4, root.GetProperty("SchemaVersion").GetInt32());
+        Assert.Equal(ConfigMigrator.CurrentVersion, root.GetProperty("SchemaVersion").GetInt32());
         Assert.False(root.TryGetProperty("PrivateRoot", out _));
         Assert.Equal("F:\\Game", root.GetProperty("Root").GetString());
         Assert.Equal(8443, root.GetProperty("ServerPort").GetInt32());
@@ -36,7 +36,7 @@ public class ConfigMigratorTests
     }
 
     [Fact]
-    public void Migrate_V4_IsNoOp()
+    public void Migrate_CurrentVersion_IsNoOp()
     {
         var json = JsonSerializer.Serialize(new AppConfig());
         var m = ConfigMigrator.Migrate(json);
@@ -50,7 +50,7 @@ public class ConfigMigratorTests
         var m = ConfigMigrator.Migrate("""{"Root":"C:\\Game"}""");
         Assert.True(m.Changed);
         Assert.Equal(2, m.FromVersion);
-        Assert.Equal(4, m.ToVersion);
+        Assert.Equal(ConfigMigrator.CurrentVersion, m.ToVersion);
     }
 
     [Fact]
@@ -69,5 +69,20 @@ public class ConfigMigratorTests
         Assert.True(m.Changed);
         using var doc = JsonDocument.Parse(m.Json);
         Assert.Equal(JsonValueKind.Array, doc.RootElement.GetProperty("PrivateHosts").ValueKind);
+    }
+    [Fact]
+    public void Migrate_V4Cover_BecomesImageOrSystem()
+    {
+        var withImage = ConfigMigrator.Migrate(
+            """{"SchemaVersion":4,"BackgroundMode":"cover","BackgroundImage":"C:\\bg.png"}""");
+        using (var d = JsonDocument.Parse(withImage.Json))
+        {
+            Assert.Equal("image", d.RootElement.GetProperty("BackgroundMode").GetString());
+            Assert.Equal("cover", d.RootElement.GetProperty("BackgroundFit").GetString());
+        }
+
+        var noImage = ConfigMigrator.Migrate("""{"SchemaVersion":4,"BackgroundMode":"cover"}""");
+        using (var d = JsonDocument.Parse(noImage.Json))
+            Assert.Equal("system", d.RootElement.GetProperty("BackgroundMode").GetString());
     }
 }

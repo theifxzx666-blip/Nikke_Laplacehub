@@ -43,7 +43,7 @@ WinForms 那版仍留在 `02_工位\50_客户端运维\双服切换\`，作为�
 - [x] B1 版本收尾与发布 1.38.0（zip + manifest + sha；Release 已上传；干净目录与中文方括号路径向导正常）
 - [x] B2 源码入库（独立仓 `Nikke_Laplacehub`，仓库根=工位根；提交 f1d2622 / tag pre-release-20261212）
 - [x] B3 I5.1 弹窗与提示统一（ContentDialog + Snackbar 已接；MessageBox 43→0；InfoBar 横幅延后到 B6）
-- [ ] B4 配置双源合并（settings.json → v5，统一 BackgroundMode 语义）
+- [x] B4 配置双源合并（settings.json → config v5；BackgroundMode 统一为 system/image/solid，填充拆到 BackgroundFit）
 
 **P1 · 体验与工程化**
 - [ ] B5 冷启动 ≤3s（现 4.1–4.45s，单文件自解压占大头）
@@ -509,6 +509,7 @@ WinForms 那版仍留在 `02_工位\50_客户端运维\双服切换\`，作为�
 | CHG-20261212-17 | B1 发布 v1.38.0 | 版本/发布 | P0 | **已完成（11:31）** | zip 64,383,406B / sha `ee8a9b36…`；Release 资产已上传；干净机向导 2.2–2.3s | 删 Release / 回退部署 exe.bak |
 | CHG-20261212-18 | B3 I5.1 弹窗与提示统一 | UI/弹窗 | P0 | **已完成（11:50）** | ContentDialog 接管确认/信息/错误；MessageBox 43→0；Snackbar 接入 4 处 | 回退 `IDialogService` 到 AppDialog |
 | CHG-20261212-19 | B7 空 catch 归零 + 门禁指标 | 日志/门禁 | P1 | **已完成（12:20）** | 32→0（全部带日志），门禁新增 `empty_catch` 基线 0 | 恢复静默 catch（不推荐） |
+| CHG-20261212-20 | B4 配置双源合并（v5） | 配置 | P0 | **已完成（12:26）** | settings.json 并入 config v5（18 项）、备份导入、主题/背景生效 | 用 `settings.json.imported-*` 回灌 |
 
 ### 普查方法备忘（下次直接复用）
 
@@ -716,3 +717,17 @@ UI 基座与模糊卡片：Tokens 抽取、WPF-UI 原生 Card/ContentDialog/Snac
 | 编译坑 | `UpdatePipeline` 里外层已有 `catch (Exception ex)`，内层重名 CS0136，改 `cleanup` 后通过 |
 | 门禁 | `架构体检.py` 的 `baseline_counts` 新增 `empty_catch`；基线登记 `messagebox:0`、`empty_catch:0`，后续任何新增都会 fail |
 | 证据 | `dotnet build -warnaserror` 0 警告；67/67；gate 输出 `messagebox: 0, empty_catch: 0`；部署机启动正常 |
+
+---
+
+## 2026-12-12 中午 · B4 配置双源合并（CHG-20261212-20，已完成）
+
+| 项 | 内容 |
+| :--- | :--- |
+| schema | `ConfigMigrator.CurrentVersion = 5`；v4→v5 把旧 `BackgroundMode=cover` 拆成「模式 + `BackgroundFit`」（有图 → image，无图 → system） |
+| 字段并入 | AppConfig 新增 `BaseUrl / GmAutoConnect / GmLastUserId / DbPathOverride / Mail* / SendByMail / CollapsedGroups / BackgroundColor / CacheDays / AutoPreload`；`ThemeMode` 复用为主题，`GmPassword` 继续存 DPAPI 密文 |
+| 导入器 | `Core\Config\LegacySettingsImport`（纯函数，单测覆盖）：解析旧 `settings.json` DTO → 写入 AppConfig；`Remember=false` 清密码；主题/背景模式归一化 |
+| SettingsStore | 改为门面：`Load()` 读 config 并一次性导入旧文件（成功后改名 `settings.json.imported-<ts>`）；`Save()` 把 GmSettings 写回 config；页面 API 不变 |
+| 日志 | 导入发生在 LogService 初始化前，改为 `LastImportNote` 暂存，`Init` 后补记 `settings.json 已并入配置（18 项）…` |
+| 证据 | 部署机：`SchemaVersion 5`、`Theme=light / BackgroundMode=image / blur=18 / dim=45 / cache=7 / user=123@qq.com / lastUid=966409623` 全部迁移；`Laplacehub.v4.json` + `settings.json.imported-20261212122517` 备份；浅色主题截图 `临时车间\i5-shots\b4-light-theme.png` |
+| 兼容 | 旧 `settings.json` 只读导入一次；`SettingsStore.Clear()` 只清 GM 凭据；`DbPath` 保留计算属性，用户覆盖走 `DbPathOverride` |

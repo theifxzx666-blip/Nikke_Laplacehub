@@ -10,7 +10,7 @@ namespace Laplacehub.Core;
 public sealed class AppConfig
 {
     /// <summary>配置格式版本；改结构时加一，Load 里按版本迁移（I4 起为 4）。</summary>
-    public int SchemaVersion { get; set; } = 4;
+    public int SchemaVersion { get; set; } = ConfigMigrator.CurrentVersion;
 
     /// <summary>项目根目录；客户端/服务端/配置/日志都在它下面，可整体搬走。</summary>
     public string? Root { get; set; }
@@ -118,7 +118,11 @@ public sealed class AppConfig
     public int BackgroundBlur { get; set; } = 18;
 
     /// <summary>cover=铺满裁切（默认）、contain=等比留边、stretch=拉伸</summary>
-    public string BackgroundMode { get; set; } = "cover";
+    /// <summary>背景模式：system（系统 Mica/Acrylic）/ image（自定义图）/ solid（纯色）。</summary>
+    public string BackgroundMode { get; set; } = "system";
+
+    /// <summary>自定义图填充方式：cover / contain / stretch（v5 从旧 BackgroundMode 拆出）。</summary>
+    public string BackgroundFit { get; set; } = "cover";
 
     /// <summary>裁切焦点水平位置 0~100（50 居中）。</summary>
     public int BackgroundPosX { get; set; } = 50;
@@ -131,6 +135,22 @@ public sealed class AppConfig
 
     /// <summary>dark / light / system，默认深色（工作台按深色设计稿走）</summary>
     public string ThemeMode { get; set; } = "dark";
+    public string BackgroundColor { get; set; } = Laplacehub.Services.ThemeService.DefaultSolidBackground;
+
+    // ── v5：从 settings.json 并入的 GM / 缓存款 ──
+    public string BaseUrl { get; set; } = "https://localhost";
+    public bool GmAutoConnect { get; set; }
+    public ulong GmLastUserId { get; set; }
+    /// <summary>用户手动指定的 db.json（空则用服务端目录下的默认路径）。</summary>
+    public string DbPathOverride { get; set; } = "";
+    public int MailSender { get; set; } = 99;
+    public string MailTitle { get; set; } = "GM 补发";
+    public string MailBody { get; set; } = "管理员发放的物品，请在邮箱领取。";
+    public int MailDays { get; set; } = 30;
+    public bool SendByMail { get; set; }
+    public List<string> CollapsedGroups { get; set; } = new();
+    public int CacheDays { get; set; } = 7;
+    public bool AutoPreload { get; set; } = true;
     public int WindowW { get; set; } = 1280;
     public int WindowH { get; set; } = 810;
     public int WindowX { get; set; }
