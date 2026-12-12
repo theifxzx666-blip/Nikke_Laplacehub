@@ -523,6 +523,8 @@ WinForms 那版仍留在 `02_工位\50_客户端运维\双服切换\`，作为�
 | CHG-20261212-30 | B16 服务端必需文件预检 + 包补全 | 服务端/安装 | P0 | **已完成（14:58）** | 预检 6 文件、导入按钮、重装保留白名单；服务器包 r2 补 6 文件并更新 Release | 回退预检/白名单 |
 | CHG-20261212-31 | B11-P1 配置目录迁移 | 配置/路径 | P2 | **已完成（15:04）** | 配置→`%APPDATA%`、日志→`%LOCALAPPDATA%`、旧文件自动迁移备份、便携模式保留 | 保留 `portable.txt` 即回退 |
 | CHG-20261212-32 | B11-P2 Velopack 试点 | 发布/更新 | P2 | **已完成（15:20）** | Setup/Portable/0.27MB delta；装 1.39.1→升级 1.39.2→卸载；无签名警告 | 移除 Velopack 包与 Program 即回退 |
+| CHG-20261212-33 | B11-P3 应用内更新 + CI 打包 | 发布/更新 | P2 | **已完成（15:40）** | 安装版版更页接 UpdateManager；CI 出 Setup/Portable/nupkg | 回退到旧自更新即可 |
+| CHG-20261212-34 | 发布 v1.39.1 | 发布 | P0 | **已完成（15:58）** | Release 7 个资产（legacy zip + Setup + Portable + nupkg + json） | 删 Release |
 
 ### 普查方法备忘（下次直接复用）
 
@@ -876,3 +878,15 @@ UI 基座与模糊卡片：Tokens 抽取、WPF-UI 原生 Card/ContentDialog/Snac
 ### 结论
 
 Velopack 能装、能升、能卸，delta 体积优势明显（0.27MB vs 71.5MB）；下一步 P3 把 `UpdateManager` 接到版更页并用 channels 发布，同时把 `vpk pack` 接进 CI。
+
+---
+
+## 2026-12-12 下午 · B11-P3 应用内更新 + v1.39.1（CHG-20261212-33/34，已完成）
+
+| 项 | 内容 |
+| :--- | :--- |
+| 应用内更新 | `VelopackUpdateService`（GithubSource）：Check/Download/ApplyAndRestart；版更页检测到安装版时显示「安装方式：Velopack」，按钮改为「安装更新」；便携/单文件仍走旧自更新 |
+| CI | `打包Velopack.ps1`（发布目录 + vpk pack）；`ci.yml` 的 tag/manual 任务同时产 legacy zip 与 Setup/Portable/nupkg，artifacts 一并上传 |
+| 发布 v1.39.1 | 7 个资产：`Laplacehub-v1.39.1-win-x64.zip`（68.4MB）、`manifest.json`、`Laplacehub-win-Setup.exe`（78.9MB）、`Laplacehub-win-Portable.zip`（71.3MB）、`releases.win.json`、`assets.win.json`、`Laplacehub-1.39.1-full.nupkg`（71.5MB）；`latest=v1.39.1` |
+| 验证 | 部署机 `包内清单 v1.39.1`；CI run 48947926820（tag）与 48947918951（push）success；本地 `20_交付` 已同步 legacy zip 与 velopack 目录 |
+| 说明 | 安装版首次从 1.39.0 升 1.39.1 没有 1.39.0 的 nupkg，Velopack 会走 full（71.5MB）；之后版本可走 delta（试点 0.27MB）。无签名警告保留 |
