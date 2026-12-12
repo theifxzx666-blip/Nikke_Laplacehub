@@ -46,7 +46,7 @@ WinForms 那版仍留在 `02_工位\50_客户端运维\双服切换\`，作为�
 - [x] B4 配置双源合并（settings.json → config v5；BackgroundMode 统一为 system/image/solid，填充拆到 BackgroundFit）
 
 **P1 · 体验与工程化**
-- [x] B5 冷启动优化（R2R：干净目录 2.78s；部署路径 3.6s，环境开销待查）
+- [x] B5 冷启动优化（R2R：干净目录 2.78s；部署路径 3.6s）→ **v1.39.0 已发布**
 - [x] B6 UI 漂移清理（hex 27→0 / 圆角 29→0 / 字号 249→0；全部 Token 化 + InfoBar）
 - [x] B7 空 catch 32 → 0（全部改为带日志的 catch；门禁新增 `empty_catch` 指标）
 - [ ] B8 任务模型覆盖体检 / 更新检查 / 扫描路径
@@ -512,6 +512,7 @@ WinForms 那版仍留在 `02_工位\50_客户端运维\双服切换\`，作为�
 | CHG-20261212-20 | B4 配置双源合并（v5） | 配置 | P0 | **已完成（12:26）** | settings.json 并入 config v5（18 项）、备份导入、主题/背景生效 | 用 `settings.json.imported-*` 回灌 |
 | CHG-20261212-21 | B6 UI 漂移归零 + InfoBar | UI/门禁 | P1 | **已完成（12:40）** | ui_hex/font_size/corner_radius 全 0；基线锁定 0；启动页 InfoBar | 回退 UiMetrics/Tokens 数值 key |
 | CHG-20261212-22 | B5 冷启动优化（R2R） | 打包/启动 | P1 | **已完成（12:56）** | 干净目录 4.34→2.78s；部署路径 4.3→3.6s；包 +6.7MB | 去掉 `PublishReadyToRun` 即回退 |
+| CHG-20261212-23 | 发布 v1.39.0 | 发布 | P0 | **已完成（13:03）** | Release latest v1.39.0（zip 71,067,910B + manifest，sha `d2dcd59b…`） | 删 Release / 回退部署 exe |
 
 ### 普查方法备忘（下次直接复用）
 
