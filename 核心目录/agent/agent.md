@@ -55,7 +55,7 @@ WinForms 那版仍留在 `02_工位\50_客户端运维\双服切换\`，作为�
 
 **P2 · 长期**
 - [ ] B11 Velopack 更新链（**提案已出**：`核心目录\提案_Velopack更新链_20261212.md`，待裁决安装版方向）
-- [ ] **B16（P0）** 服务端启动前必需文件预检 + `gamecommon.json` 从旧安装导入（1.39.0 用户机实测缺该文件导致 EpinelPS 秒退）
+- [x] **B16** 服务端必需文件预检 + `gamecommon.json` 导入（已完成；服务端包 r2 已补全并更新 Release）
 - [x] B12 CI（build/test/gate 已绿；tag/手动触发打包 artifact）
 - [ ] B13 MVVM 切片迁移（UpdatePage / ShellWindow / GearsView）
 - [ ] B14 arm64 / 代码签名 / 安装包
@@ -519,7 +519,8 @@ WinForms 那版仍留在 `02_工位\50_客户端运维\双服切换\`，作为�
 | CHG-20261212-26 | B10 集成测试 + FlaUI 冒烟 | 测试 | P1 | **已完成（13:42）** | 安装链回环测试 2 条 + FlaUI 冒烟；79 用例 | 移除 FlaUI 包即回退 |
 | CHG-20261212-27 | B8 任务模型覆盖体检/扫描 | 任务/UI | P1 | **已完成（14:02）** | 体检/扫描走 JobManager；扫描可取消；80 用例 | 去掉 TryStart 即回退 |
 | CHG-20261212-28 | B15 诊断指标与 Job 历史 | 诊断/UI | P2 | **已完成（14:24）** | metrics.jsonl、运行指标页、诊断包含 jobs/metrics | 删 MetricsStore 即回退 |
-| CHG-20261212-29 | B11 Velopack 更新链提案 | 发布形态 | P2 | **提案已出（14:35），待裁决** | 方案对比/数据迁移/CI/风险/4.5 天计划 | 删提案 |
+| CHG-20261212-29 | B11 Velopack 更新链提案 | 发布形态 | P2 | **提案已出（14:35），裁决：接受安装版方向 + 配置迁 %APPDATA%，签名暂不做** | 方案对比/数据迁移/CI/风险/4.5 天计划 | 删提案 |
+| CHG-20261212-30 | B16 服务端必需文件预检 + 包补全 | 服务端/安装 | P0 | **已完成（14:58）** | 预检 6 文件、导入按钮、重装保留白名单；服务器包 r2 补 6 文件并更新 Release | 回退预检/白名单 |
 
 ### 普查方法备忘（下次直接复用）
 
@@ -829,3 +830,16 @@ UI 基座与模糊卡片：Tokens 抽取、WPF-UI 原生 Card/ContentDialog/Snac
 | 诊断包 | `DiagnosticsService.Export` 增加 `metrics.jsonl` 与 `jobs.json` |
 | 单测 | `MetricsStoreTests` 3 条 + `History_RecordsFinishedJob`；总数 **84** |
 | 证据 | 截图 `临时车间\i5-shots\b15-metrics-tab.png`：`startup.total · 3263.7ms`、`startup.ready · 1163.4ms`；实测日志同值 |
+
+---
+
+## 2026-12-12 下午 · B16 服务端必需文件 + 包补全（CHG-20261212-30，已完成）
+
+| 项 | 内容 |
+| :--- | :--- |
+| 根因 | 服务端包 `server-154.8.6.zip` 缺 `gamecommon.json`（EpinelPS 0.152 启动必需）、`appsettings.json`、`log4net.config`、`sodium.dll`、`web.config`；重装只保留 `db.json`，会顺带丢掉旧的 `gamecommon.json` |
+| 代码预检 | 新增 `ServerPreflight`（6 个必需文件 + `SmallNumber` 校验）；`EnvController.GoPrivate` 在改 hosts/拉服务前拦下并给三步修复指引 |
+| 重装白名单 | `ServerPackageManager.BuiltInKeep`：db.json、epinelps.db、gamecommon.json、appsettings*.json、log4net.config、site.pfx、serverselectorsettings.json、myCA.* 永远从备份还原 |
+| 导入 UI | 版更页服务端区：「导入服务端文件…」多选复制 + gamecommon 校验 + 缺失红字提示 |
+| 服务端包 r2 | 追加 6 个文件（106B~358KB），zip 226,502,117B / sha `441ba8d3…`；分卷 3 份（.003 更新为 `a3d613ce…`）；Release `server-154.8.6` 的 manifest 与 .003 已替换，本地 `20_交付` 同步 |
+| 测试 | `ServerPreflightTests` 5 条 + `BuiltInKeep` 断言；总数 **89** |

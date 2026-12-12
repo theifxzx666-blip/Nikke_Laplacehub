@@ -174,6 +174,21 @@ public static class EnvController
                 "如果这台机器只玩官服，直接点「启动官服」就行。\r\n" +
                 "要玩单机的话，到「设置 → 路径」把私服根目录指对。");
 
+        // B16：EpinelPS 0.152 缺 gamecommon.json 会直接退出，缺 sodium.dll/log4net 会运行期炸。
+        // 在改 hosts / 拉服务之前先拦，并给出明确的修复路径。
+        var serverDir = Path.GetDirectoryName(cfg.ServerExePath)!;
+        var missing = ServerPreflight.Missing(serverDir);
+        if (missing.Count > 0)
+            throw new EnvException(
+                "服务端缺少启动必需文件：" + string.Join("、", missing) + "\r\n\r\n" +
+                ServerPreflight.Guidance(serverDir));
+
+        var gameCommonError = ServerPreflight.ValidateGameCommon(Path.Combine(serverDir, "gamecommon.json"));
+        if (gameCommonError is not null)
+            throw new EnvException(
+                "gamecommon.json 内容不正确：" + gameCommonError + "\r\n\r\n" +
+                ServerPreflight.Guidance(serverDir));
+
         // 不认死 NIKKEG：一键包里客户端目录可能叫 NIKKE，或被改名塞进自建目录
         var launcher = LauncherFinder.Resolve(cfg);
         if (launcher is null)

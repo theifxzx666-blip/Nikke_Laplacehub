@@ -34,6 +34,15 @@ public sealed record ServerPackageState(
 /// <summary>私服服务端整包安装/重装；下载复用 ClientManager 的分卷下载+整包校验。</summary>
 public static class ServerPackageManager
 {
+    /// <summary>重装/更新时必须保留的本机文件（B16）。除 manifest 的 keepExisting 外，这些永远从备份还原。</summary>
+    public static readonly string[] BuiltInKeep =
+    {
+        "db.json", "epinelps.db",
+        "gamecommon.json", "appsettings.json", "appsettings.Development.json",
+        "log4net.config", "site.pfx", "serverselectorsettings.json",
+        "myCA.pem", "myCA.pfx"
+    };
+
     static readonly HttpClient Http = new() { Timeout = TimeSpan.FromMinutes(30) };
     static readonly JsonSerializerOptions JsonOpt = new() { PropertyNameCaseInsensitive = true };
 
@@ -136,11 +145,15 @@ public static class ServerPackageManager
         Directory.CreateDirectory(target);
 
         // 备份是把整个目录移走的，移完之后 target 里已经什么都没有了。
-        // 所以「保留 db.json」必须在覆盖前从备份里放回来，否则名单形同虚设 —— 存档会被包里的空档覆盖。
-        if (bak is not null && m.KeepExisting.Count > 0)
-            await Task.Run(() => RestoreKept(bak, target, m.KeepExisting), ct);
+        // 所以保留文件必须在覆盖前从备份里放回来，否则名单形同虚设 —— 存档/密钥会被包里的空档覆盖。
+        var keep = m.KeepExisting
+            .Concat(BuiltInKeep)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (bak is not null && keep.Count > 0)
+            await Task.Run(() => RestoreKept(bak, target, keep), ct);
 
-        await Task.Run(() => CopyDirOverlay(source, target, m.KeepExisting), ct);
+        await Task.Run(() => CopyDirOverlay(source, target, keep), ct);
         WriteStamp(target, m);
         try { Directory.Delete(stage, true); } catch (Exception ex) { LogService.Current?.Warn("清理暂存目录失败：" + ex.Message); }
     }

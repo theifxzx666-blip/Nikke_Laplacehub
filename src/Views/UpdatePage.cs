@@ -850,6 +850,51 @@ public sealed class UpdatePage : UserControl
             _right.Children.Add(new TextBlock { Text = "只写一个标记文件，不下载、不改动现有服务端文件。", FontSize = UiMetrics.F11, Opacity = 0.55, Margin = new Thickness(0, 6, 0, 0) });
     }
 
+    /// <summary>B16：从旧安装/压缩包来源挑选必需文件，复制进服务端目录并校验。</summary>
+    async Task ImportServerFilesAsync()
+    {
+        var dir = _cfg.ServerDir;
+        if (string.IsNullOrWhiteSpace(dir)) { AppServices.Dialog.Info(Window.GetWindow(this), "导入服务端文件", "先在设置里指定工作目录"); return; }
+
+        var dlg = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "选择服务端必需文件（可多选）",
+            Multiselect = true,
+            Filter = "服务端文件|EpinelPS.exe;gamecommon.json;appsettings.json;appsettings.Development.json;log4net.config;sodium.dll|所有文件|*.*"
+        };
+        if (dlg.ShowDialog() != true) return;
+
+        try
+        {
+            Directory.CreateDirectory(dir);
+            var copied = new List<string>();
+            foreach (var src in dlg.FileNames)
+            {
+                var name = Path.GetFileName(src);
+                if (name.Equals("gamecommon.json", StringComparison.OrdinalIgnoreCase))
+                {
+                    var err = ServerPreflight.ValidateGameCommon(src);
+                    if (err is not null)
+                    {
+                        AppServices.Dialog.Error(Window.GetWindow(this), "导入服务端文件", "gamecommon.json 不可用：" + err);
+                        return;
+                    }
+                }
+                File.Copy(src, Path.Combine(dir, name), overwrite: true);
+                copied.Add(name);
+            }
+
+            AppServices.Log.Info("已导入服务端文件：" + string.Join("、", copied), "server files imported");
+            AppServices.Toast.Show("已导入服务端文件", string.Join("、", copied));
+            await CheckServerAsync();
+            RefreshPanel();
+        }
+        catch (Exception ex)
+        {
+            AppServices.Log.Error("导入服务端文件失败：" + ex.Message);
+            AppServices.Dialog.Error(Window.GetWindow(this), "导入服务端文件", ex.Message);
+        }
+    }
     async Task MarkServerManagedAsync()
     {
         var pkg = _serverPkg;
