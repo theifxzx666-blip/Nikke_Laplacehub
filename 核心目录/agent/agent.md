@@ -990,3 +990,33 @@ Velopack 能装、能升、能卸，delta 体积优势明显（0.27MB vs 71.5MB�
 - `client-patches-154.8.6.zip` 补进 `sodium.dll`（现在靠服务端目录兜，服务端包 r2 起带）。
 - v1.40.7 Release 没发（本机无 gh / token），`20_交付\velopack-1.40.7\` 产物齐了等上传。
 - 应急手动包：`20_交付\客户端修复-154.8.6-sodium\`（sodium.dll + 说明.txt）。
+
+---
+
+## 2026-12-13 01:10 · v1.40.7 正式发布（Release 已上线）
+
+上一条「待办」里的两件事收掉一件：**v1.40.7 Release 已发**（此前本机没 gh，只能干等）。
+
+**发布内容**（tag `v1.40.7`，非草稿，现为 Latest）
+
+| 资产 | 大小 | 用途 |
+| :--- | ---: | :--- |
+| `Laplacehub-v1.40.7-win-x64.zip` | 72,337,062 | 便携版；sha256 `bd3ac3e7…`，`manifest.json` 记的就是它 |
+| `manifest.json` | 1,830 | 自更新清单（记 zip 的 size/sha256 + 镜像） |
+| `Laplacehub-win-Setup.exe` | 83,341,933 | 安装版 |
+| `Laplacehub-win-Portable.zip` | 75,431,200 | Velopack 便携包 |
+| `Laplacehub-1.40.7-full.nupkg` | 75,629,677 | 整包 |
+| `Laplacehub-1.40.7-delta.nupkg` | 1,007,748 | **1.40.5 → 1.40.7** 增量 |
+| `releases.win.json` / `assets.win.json` | 745 / 271 | Velopack 元数据 |
+
+**delta 基准改成 1.40.5（关键）**：原来那份产物是在 `velopack-1.40.7\` 里放了 1.40.6 整包打出来的，基准是**未发布的 1.40.6** —— 线上用户都在 1.40.5，Velopack 对不上基准就只能退回 75MB 整包。重打包时先往输出目录塞 `Laplacehub-1.40.5-full.nupkg` 当种子，vpk 才会按 1.40.5 算增量（日志确认 `Building delta 1.40.5 -> 1.40.7`，0264 unchanged / 0005 patched）。**以后打 velopack 包，种子必须是「线上已发布的最新整包」，不是本地上一份产物。**
+
+**踩坑**
+
+- `gh release create` 一次性挂 8 个资产（约 290MB）会被中途掐断（SIGTERM）。gh 的做法是先建**草稿**、逐个上传、最后 publish；被掐断就停在「草稿 + 只上去几个小资产」。补救：`gh release upload <tag> <file> --clobber` 逐个补，最后 `gh release edit <tag> --draft=false`。**查发布成没成，要看 `isDraft`，不能只看 `release view` 列得出。**
+- 本机 ExecutionPolicy 仍拦脚本（老坑）：走 `NoProfile + ExecutionPolicy Bypass + -File` 才跑得动 `发布.ps1` / `打包Velopack.ps1`。
+- `临时车间\release\1.40.7\` 与 `rel-check\` 在发布后被清空（原因未查明，疑似外部清理）；产物已先落 `20_交付\`，没丢东西。**打包产物别只留临时车间。**
+
+**未做（仍按原判断）**：`client-patches-154.8.6.zip` 没补 sodium.dll —— 它的 hash 记在 `client-manifest.json` 里，改包就得连清单一起换版本，而 `ApplyPatchesAsync` 现在末尾已经调 `ClientPatcher.EnsureSodium`（服务端目录 / r2 服务端包自带 358,400 版），补包不是必需。
+
+**验证**：远端 `releases.win.json` / `manifest.json` 均可下载且与本地一致；`manifest.assets[0].sha256 = bd3ac3e7…`；`gh release list` 首位 `Laplacehub v1.40.7  Latest`。
