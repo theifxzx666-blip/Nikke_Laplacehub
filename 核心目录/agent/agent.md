@@ -525,6 +525,7 @@ WinForms 那版仍留在 `02_工位\50_客户端运维\双服切换\`，作为�
 | CHG-20261212-32 | B11-P2 Velopack 试点 | 发布/更新 | P2 | **已完成（15:20）** | Setup/Portable/0.27MB delta；装 1.39.1→升级 1.39.2→卸载；无签名警告 | 移除 Velopack 包与 Program 即回退 |
 | CHG-20261212-33 | B11-P3 应用内更新 + CI 打包 | 发布/更新 | P2 | **已完成（15:40）** | 安装版版更页接 UpdateManager；CI 出 Setup/Portable/nupkg | 回退到旧自更新即可 |
 | CHG-20261212-34 | 发布 v1.39.1 | 发布 | P0 | **已完成（15:58）** | Release 7 个资产（legacy zip + Setup + Portable + nupkg + json） | 删 Release |
+| CHG-20261212-35 | v1.39.2 安装版反馈修复 | 服务端/UI/单实例 | P0 | **已完成（16:30）** | `.bak` 路径修复、结束全部同名进程、环境状态刷新、向导布局、启动器错误码；Release 8 资产（含 0.96MB delta） | 回退到 v1.39.1 |
 
 ### 普查方法备忘（下次直接复用）
 
@@ -890,3 +891,18 @@ Velopack 能装、能升、能卸，delta 体积优势明显（0.27MB vs 71.5MB�
 | 发布 v1.39.1 | 7 个资产：`Laplacehub-v1.39.1-win-x64.zip`（68.4MB）、`manifest.json`、`Laplacehub-win-Setup.exe`（78.9MB）、`Laplacehub-win-Portable.zip`（71.3MB）、`releases.win.json`、`assets.win.json`、`Laplacehub-1.39.1-full.nupkg`（71.5MB）；`latest=v1.39.1` |
 | 验证 | 部署机 `包内清单 v1.39.1`；CI run 48947926820（tag）与 48947918951（push）success；本地 `20_交付` 已同步 legacy zip 与 velopack 目录 |
 | 说明 | 安装版首次从 1.39.0 升 1.39.1 没有 1.39.0 的 nupkg，Velopack 会走 full（71.5MB）；之后版本可走 delta（试点 0.27MB）。无签名警告保留 |
+
+---
+
+## 2026-12-12 下午 · v1.39.2 安装版反馈修复（CHG-20261212-35，已完成）
+
+| 问题 | 根因 | 修复 |
+| :--- | :--- | :--- |
+| 私服启动失败 / 配置指向 `EpinelPS.bak-*` | 服务端重装先把旧目录改名备份，安装失败后只剩 `.bak`；`FindServerNear` 把备份当服务端 | `FindServerNear` 跳过 `.bak-*/.old-*/backup`；配置加载时把 `.bak` 修回 `EpinelPS`（只有备份时改名恢复）；安装失败自动还原本机备份 |
+| 「结束它」没结束旧进程 | Velopack 的 stub 与 `current\Laplacehub.exe` 同名；只杀无窗口的那个空壳，真正的锁还在 | 确认后结束**所有**同名进程（整树），最多等 3 秒重试抢锁；已在运行时文案改为「已经在运行」 |
+| 一直「环境检查中…」 | `RefreshEnvUi` 从未被调用，侧栏停在初始文案 | 外壳启动跑一次环境检查（8 秒预算）并刷新；体检窗关闭后再刷新 |
+| 路径页文本截断/字号不一致 | 重复的「工作目录」标签；输入框高 30、字号不统一 | 去重；输入框 34 高、字号 12.5、横向滚动 + 悬停看完整路径 |
+| 启动器失败原因不清 | `ProcessLauncher` 只报路径 | 带 Win32 错误码与系统文案 |
+| Setup 提示「已安装」 | Velopack 自带检测（取消/打开目录/修复） | 文档说明点「修复」即可覆盖升级；不做定制 Setup |
+
+**发布**：v1.39.2，8 个资产；1.39.1→1.39.2 delta **0.96MB**；`latest=v1.39.2`。
