@@ -367,6 +367,24 @@ public sealed class LaunchPage : UserControl
         catch (Exception ex) { LogService.Current?.Warn("已忽略非关键异常：" + ex.Message); }
     }
 
+    /// <summary>启动私服后看一眼游戏进程：启动器退出且没有游戏进程时，明确提示去重装客户端。</summary>
+    async Task MonitorGameStartAsync()
+    {
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(15));
+            static bool Running(string name) => System.Diagnostics.Process.GetProcessesByName(name).Length > 0;
+
+            var game = Running("NIKKE") || Running("nikke") || Running("game");
+            if (game) return;
+
+            if (Running("nikke_launcher") || Running("Launcher"))
+                AppServices.Toast.Show("启动器已打开", "如果一直没进游戏，到版更页点「重装客户端 · 整包」");
+            else
+                AppServices.Toast.Error("游戏没有启动", "启动器已退出；请到版更页点「重装客户端 · 整包」后再试");
+        }
+        catch { /* ignore: 监视失败不影响主流程 */ }
+    }
     void RefreshEnvBadge()
     {
         if (_envDot is null) return;
@@ -448,6 +466,7 @@ public sealed class LaunchPage : UserControl
             {
                 LauncherState.RequestAutoConnect();
                 _logPanel.SelectTab(1); // 启动私服后直接看服务端日志
+                _ = MonitorGameStartAsync();
             }
         }
         catch (Exception ex)
