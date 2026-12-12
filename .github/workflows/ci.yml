@@ -40,6 +40,9 @@ jobs:
 
       - name: Architecture gate
         shell: pwsh
+        env:
+          PYTHONUTF8: "1"
+          PYTHONIOENCODING: "utf-8"
         run: python "核心目录/工具/架构体检.py" --gate --baseline "核心目录/工具/架构基线.json"
 
       - name: Upload test results

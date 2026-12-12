@@ -22,6 +22,16 @@
 """
 from __future__ import annotations
 
+import sys as _sys
+
+# CI（Windows runner）默认 stdout 是 cp1252，打印中文会 UnicodeEncodeError；统一改 UTF-8
+for _stream in (_sys.stdout, _sys.stderr):
+    try:
+        if _stream and (_stream.encoding or "").lower() not in ("utf-8", "utf8"):
+            _stream.reconfigure(encoding="utf-8")
+    except Exception:
+        pass
+
 import argparse
 import hashlib
 import json
