@@ -943,6 +943,8 @@ public sealed class UpdatePage : UserControl
         }
         btns.Add(("检查更新", false, async () => await CheckServerAsync()));
         btns.Add(("开始更新", false, RunServerUpdateAsync));
+        btns.Add(("导入服务端文件…", false, ImportServerFilesAsync));
+        btns.Add(("清理静态缓存", false, ClearServerCacheAsync));
         AddButtons(btns.ToArray());
         if (installed && !managed)
             _right.Children.Add(new TextBlock { Text = "只写一个标记文件，不下载、不改动现有服务端文件。", FontSize = UiMetrics.F11, Opacity = 0.55, Margin = new Thickness(0, 6, 0, 0) });

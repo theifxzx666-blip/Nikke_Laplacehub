@@ -11,8 +11,8 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <!-- exe / 任务栏 / 资源管理器显示的图标 -->
     <ApplicationIcon>Resources\laplacehub.ico</ApplicationIcon>
-    <Version>1.40.4</Version>
-    <FileVersion>1.40.4.0</FileVersion>
+    <Version>1.40.5</Version>
+    <FileVersion>1.40.5.0</FileVersion>
     <Product>Laplacehub</Product>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <PublishSingleFile>true</PublishSingleFile>
