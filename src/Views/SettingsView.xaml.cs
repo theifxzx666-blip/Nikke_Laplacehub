@@ -1,0 +1,542 @@
+using System.Windows;
+using System.Windows.Media;
+using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text;
+using System.Windows.Controls;
+using Laplacehub.Core;
+using Laplacehub.Data;
+using Laplacehub.Services;
+
+namespace Laplacehub.Views;
+
+public partial class SettingsView : UserControl
+{
+    private bool _loading;
+
+    public SettingsView()
+    {
+        InitializeComponent();
+        Loaded += (_, _) => LoadFromSettings();
+    }
+
+    private void LoadFromSettings()
+    {
+        _loading = true;
+        var s = AppServices.Settings;
+
+        switch (s.BackgroundMode)
+        {
+            case "image": RbImage.IsChecked = true; break;
+            case "solid": RbSolid.IsChecked = true; break;
+            default: RbSystem.IsChecked = true; break;
+        }
+
+        switch (s.Theme)
+        {
+            case ThemeService.Light: RbThemeLight.IsChecked = true; break;
+            case ThemeService.System: RbThemeSystem.IsChecked = true; break;
+            default: RbThemeDark.IsChecked = true; break;
+        }
+
+        TxtImage.Text = string.IsNullOrWhiteSpace(s.BackgroundImage) ? "" : Path.GetFileName(s.BackgroundImage);
+        SldBlur.Value = Math.Clamp(s.BackgroundBlur, 0, 40);
+        SldDim.Value = Math.Clamp(s.BackgroundDim, 0, 80);
+        TxtColor.Text = s.BackgroundColor;
+
+        DbPathText.Text = AppServices.Archive.DbPath ?? "未定位到 db.json";
+
+        try
+        {
+            var cfg = ConfigStore.Load();
+            GmUserBox.Text = cfg?.GmUser ?? "";
+            GmPassBox.Password = "";
+            if (cfg is { GmRemember: true } && !string.IsNullOrWhiteSpace(cfg.GmPassword))
+            {
+                var raw = ProtectedData.Unprotect(Convert.FromBase64String(cfg.GmPassword), null, DataProtectionScope.CurrentUser);
+                GmPassBox.Password = Encoding.UTF8.GetString(raw);
+            }
+            ChkGmRemember.IsChecked = cfg?.GmRemember ?? true;
+            ChkGmClear.IsChecked = cfg?.GmClearOnExit ?? false;
+        }
+        catch { }
+
+        UpdatePanels();
+        RefreshCacheText();
+        BuildPathSection();
+        _loading = false;
+    }
+
+    private void UpdatePanels()
+    {
+        ImagePanel.Visibility = RbImage.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        ColorPanel.Visibility = RbSolid.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void RefreshCacheText()
+    {
+        int inMemory = 0, onDisk = 0;
+        var parts = new List<string>();
+        DateTime? newest = null;
+
+        foreach (var (type, title) in GameDataTypes.All)
+        {
+            int n = AppServices.Catalog.CachedCount(type);
+            if (n > 0) { inMemory++; parts.Add($"{title} {n}"); }
+
+            var at = AppServices.Catalog.CachedAt(type);
+            if (at is not null)
+            {
+                onDisk++;
+                if (newest is null || at > newest) newest = at;
+            }
+        }
+
+        int total = GameDataTypes.All.Length;
+
+        // 内存里没有不代表没预载：磁盘缓存同样可以直接用，不该报「尚未预载入」
+        if (inMemory == 0 && onDisk > 0)
+        {
+            string when = newest is null ? "" : $"，{AgoText(newest.Value)}更新";
+            CacheText.Text = $"磁盘缓存已就绪 {onDisk}/{total} 类{when}；未打开过的页面在首次进入时直接读缓存，不再请求服务端";
+            return;
+        }
+
+        CacheText.Text = inMemory == 0
+            ? "尚未预载入任何数据"
+            : $"已载入 {inMemory}/{total} 类：" + string.Join(" · ", parts.Take(6))
+              + (parts.Count > 6 ? " …" : "");
+    }
+
+    private static string AgoText(DateTime t)
+    {
+        var d = DateTime.Now - t;
+        if (d.TotalMinutes < 1) return "刚刚";
+        if (d.TotalHours < 1) return $"{(int)d.TotalMinutes} 分钟前";
+        if (d.TotalDays < 1) return $"{(int)d.TotalHours} 小时前";
+        return $"{(int)d.TotalDays} 天前";
+    }
+
+    // ───────────────────────────── 主题 ─────────────────────────────
+
+    private void Theme_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_loading) return;
+
+        string mode = RbThemeLight.IsChecked == true ? ThemeService.Light
+            : RbThemeSystem.IsChecked == true ? ThemeService.System
+            : ThemeService.Dark;
+
+        AppServices.Settings.Theme = mode;
+        ThemeService.Apply(mode);
+
+        // 图片背景的底色与纯色背景都要跟着主题走，重算一次
+        if (Window.GetWindow(this) is ShellWindow shell)
+            shell.ApplyBackground();
+
+        AppServices.SaveSettings();
+    }
+
+    // ───────────────────────────── 背景 ─────────────────────────────
+
+    private void BgMode_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_loading) return;
+
+        var s = AppServices.Settings;
+        s.BackgroundMode = RbImage.IsChecked == true ? "image"
+            : RbSolid.IsChecked == true ? "solid"
+            : "system";
+
+        UpdatePanels();
+        ApplyAndSave();
+    }
+
+    private void Sld_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_loading) return;
+
+        AppServices.Settings.BackgroundBlur = SldBlur.Value;
+        AppServices.Settings.BackgroundDim = SldDim.Value;
+        ApplyAndSave();
+    }
+
+    private void TxtColor_Changed(object sender, TextChangedEventArgs e)
+    {
+        if (_loading) return;
+
+        string v = TxtColor.Text?.Trim() ?? "";
+        if (v.Length == 0) return;
+
+        AppServices.Settings.BackgroundColor = v;
+        ApplyAndSave();
+    }
+
+    private void BtnPickImage_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "选择背景图片",
+            Filter = "图片|*.jpg;*.jpeg;*.png;*.bmp;*.webp;*.gif"
+        };
+
+        if (dlg.ShowDialog() != true) return;
+
+        try
+        {
+            string copied = AppServices.Background.Import(dlg.FileName);
+
+            string old = AppServices.Settings.BackgroundImage;
+            AppServices.Settings.BackgroundImage = copied;
+            AppServices.Settings.BackgroundMode = "image";
+
+            _loading = true;
+            RbImage.IsChecked = true;
+            TxtImage.Text = Path.GetFileName(copied);
+            UpdatePanels();
+            _loading = false;
+
+            ApplyAndSave();
+            AppServices.Background.DeleteIfUnused(old, copied);
+        }
+        catch (Exception ex)
+        {
+            AppServices.Log.Error("导入背景图失败：" + ex.Message);
+        }
+    }
+
+    private void BtnReset_Click(object sender, RoutedEventArgs e)
+    {
+        var s = AppServices.Settings;
+        s.BackgroundMode = "system";
+        s.BackgroundBlur = 18;
+        s.BackgroundDim = 45;
+        s.BackgroundColor = "#1B1B1F";
+
+        LoadFromSettings();
+        ApplyAndSave();
+    }
+
+    private void BtnSaveGmAccount_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var cfg = ConfigStore.Load() ?? new AppConfig();
+            bool remember = ChkGmRemember.IsChecked == true;
+            cfg.GmUser = GmUserBox.Text.Trim();
+            cfg.GmRemember = remember;
+            cfg.GmClearOnExit = ChkGmClear.IsChecked == true;
+            cfg.GmPassword = remember && GmPassBox.Password.Length > 0
+                ? Convert.ToBase64String(ProtectedData.Protect(
+                    Encoding.UTF8.GetBytes(GmPassBox.Password), null, DataProtectionScope.CurrentUser))
+                : "";
+            ConfigStore.Save(cfg);
+            AppServices.Log.Success("GM 账号已保存");
+        }
+        catch (Exception ex)
+        {
+            AppServices.Log.Error("保存 GM 账号失败：" + ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// 路径区只留真正需要人管的五项：工作目录、私服客户端、服务端、官服客户端、日志目录。
+    /// 启动器/补丁/备份/背景图这些以前也列在这里，但它们都是从上面几项派生的，
+    /// 列出来只能让人以为自己要一项项填（2026-12-12 反馈「没必要的文件夹入口可以不显示」）。
+    /// </summary>
+    void BuildPathSection()
+    {
+        PathSection.Children.Clear();
+        var cfg = ConfigStore.Load() ?? new AppConfig();
+        var card = new Border
+        {
+            CornerRadius = new CornerRadius(8),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(16, 14, 16, 14),
+            BorderBrush = (Brush)Application.Current.Resources["ControlStrokeColorDefaultBrush"]
+        };
+        var panel = new StackPanel();
+        card.Child = panel;
+
+        var head = new Grid();
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        head.Children.Add(new TextBlock { Text = "文件路径", FontSize = 13, FontWeight = FontWeights.SemiBold });
+        var redetect = new Wpf.Ui.Controls.Button { Content = "重新扫描", Height = 28, Padding = new Thickness(12, 0, 12, 0) };
+        redetect.Click += (_, _) => RedetectPaths();
+        Grid.SetColumn(redetect, 1);
+        head.Children.Add(redetect);
+        panel.Children.Add(head);
+        panel.Children.Add(new TextBlock
+        {
+            Text = "客户端、服务端可以各选各的目录（不在工作目录下也行）；改了立即生效，行尾 ⚠ 表示没对上。",
+            FontSize = 11, Opacity = 0.55, Margin = new Thickness(0, 4, 0, 8), TextWrapping = TextWrapping.Wrap
+        });
+
+        AddPathRow(panel, "工作目录", cfg.Root, "浏览", () => BrowseRoot(false), WarnPrivate(cfg));
+        AddPathRow(panel, "私服客户端", cfg.ClientRoot, "浏览", () => BrowseDir(true), WarnClient(cfg));
+        AddPathRow(panel, "服务端目录", cfg.ServerDir, "浏览", () => BrowseDir(false), WarnServer(cfg));
+        AddPathRow(panel, "官服客户端", cfg.OfficialRoot, "浏览", () => BrowseRoot(true), WarnOfficial(cfg));
+        AddPathRow(panel, "日志目录", ConfigStore.LogDir, null, null, null);
+
+        PathSection.Children.Add(card);
+    }
+
+    void AddPathRow(StackPanel panel, string name, string? path, string? browseText, Action? browseAction, string? warn)
+    {
+        var row = new Grid { Margin = new Thickness(0, 4, 0, 4) };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(120) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.Children.Add(new TextBlock { Text = name, FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
+
+        var tb = new TextBlock
+        {
+            Text = (string.IsNullOrWhiteSpace(path) ? "未设置" : path) + (warn is null ? "" : "  ⚠"),
+            FontFamily = new FontFamily("Consolas"),
+            FontSize = 11.5,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center,
+            ToolTip = warn ?? path
+        };
+        if (warn is not null) tb.Foreground = new SolidColorBrush(Color.FromRgb(0xE0, 0xA0, 0x30));
+        Grid.SetColumn(tb, 1);
+        row.Children.Add(tb);
+
+        var btns = new StackPanel { Orientation = Orientation.Horizontal };
+        if (browseText is not null && browseAction is not null)
+        {
+            var b = new Wpf.Ui.Controls.Button { Content = browseText, Height = 26, Padding = new Thickness(10, 0, 10, 0), Margin = new Thickness(0, 0, 6, 0) };
+            b.Click += (_, _) => browseAction();
+            btns.Children.Add(b);
+        }
+        var open = new Wpf.Ui.Controls.Button { Content = "打开", Height = 26, Padding = new Thickness(10, 0, 10, 0) };
+        open.IsEnabled = !string.IsNullOrWhiteSpace(path) && (File.Exists(path) || Directory.Exists(path));
+        open.Click += (_, _) => OpenPath(path, false);
+        btns.Children.Add(open);
+        Grid.SetColumn(btns, 2);
+        row.Children.Add(btns);
+        panel.Children.Add(row);
+    }
+
+    void BrowseRoot(bool official)
+    {
+        var dlg = new Microsoft.Win32.OpenFolderDialog { Title = official ? "选择官服客户端目录" : "选择工作目录" };
+        if (dlg.ShowDialog() != true) return;
+        var cfg = ConfigStore.Load() ?? new AppConfig();
+        if (official)
+        {
+            cfg.OfficialRoot = dlg.FolderName;
+        }
+        else
+        {
+            cfg.Root = dlg.FolderName;
+            ConfigStore.SetRoot(cfg.Root);
+            RootResolver.EnsureDirs(cfg.Root);
+            RootResolver.Remember(cfg.Root);
+            MessageBox.Show("已切换工作目录；客户端/服务端如果不在新目录下，请分别重选一次。",
+                "工作目录", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+        ConfigStore.Save(cfg);
+        BuildPathSection();
+        LauncherState.SetServerReady(LauncherState.ServerReady);
+        _ = RefreshEnvAsync();
+    }
+
+    /// <summary>单独选客户端或服务端目录（旧机器上两者经常不在同一个父目录里）。</summary>
+    void BrowseDir(bool client)
+    {
+        var dlg = new Microsoft.Win32.OpenFolderDialog
+        {
+            Title = client ? "选择私服客户端目录（含 sail_files 的那一层）" : "选择 EpinelPS 服务端目录（含 EpinelPS.exe）"
+        };
+        if (dlg.ShowDialog() != true) return;
+
+        var cfg = ConfigStore.Load() ?? new AppConfig();
+        if (string.IsNullOrWhiteSpace(cfg.Root))
+        {
+            MessageBox.Show("还没设置工作目录，先在「设置 → 文件路径」里选一个。", "路径");
+            return;
+        }
+
+        if (client)
+        {
+            var server = string.IsNullOrWhiteSpace(cfg.ServerRel) ? null : cfg.ServerDir;
+            var serverMissing = cfg.ServerExePath is null || !File.Exists(cfg.ServerExePath);
+            if (serverMissing) server = PathProbe.FindServerNear(dlg.FolderName) ?? server;
+            var (cl, sv) = RootResolver.RelFromDirs(cfg.Root, dlg.FolderName, server);
+            cfg.ClientRel = cl;
+            cfg.ServerRel = sv;
+        }
+        else
+        {
+            var (cl, sv) = RootResolver.RelFromDirs(cfg.Root, cfg.ClientRel, dlg.FolderName);
+            cfg.ClientRel = cl;
+            cfg.ServerRel = sv;
+            if (cfg.ClientRoot is null || !Directory.Exists(cfg.ClientRoot))
+            {
+                var near = PathProbe.FindServerNear(dlg.FolderName);
+                if (near is not null) cfg.ClientRel = RootResolver.RelFromDirs(cfg.Root, near, cfg.ServerRel).ClientRel;
+            }
+        }
+
+        ConfigStore.Save(cfg);
+        BuildPathSection();
+        LauncherState.SetServerReady(LauncherState.ServerReady);
+        _ = RefreshEnvAsync();
+    }
+
+    void BrowseBackground()
+    {
+        var dlg = new Microsoft.Win32.OpenFileDialog { Title = "选择背景图", Filter = "图片|*.png;*.jpg;*.jpeg;*.webp;*.bmp" };
+        if (dlg.ShowDialog() != true) return;
+        AppServices.Settings.BackgroundImage = dlg.FileName; AppServices.SaveSettings(); BuildPathSection();
+    }
+
+    void RedetectPaths()
+    {
+        System.Windows.Input.Mouse.OverrideCursor = System.Windows.Input.Cursors.Wait;
+        List<PathHit> hits;
+        try { hits = PathProbe.Scan(2, 3000); }
+        finally { System.Windows.Input.Mouse.OverrideCursor = null; }
+
+        var client = hits.FirstOrDefault(h => h.Kind == PathKind.Client);
+        var server = hits.FirstOrDefault(h => h.Kind == PathKind.Server);
+        var official = hits.FirstOrDefault(h => h.Kind == PathKind.Official);
+
+        var cfg = ConfigStore.Load() ?? new AppConfig();
+        var changed = new List<string>();
+
+        // 工作目录还没定：用扫到的位置推一个（客户端和服务端同父目录时就是那个父目录）
+        if (string.IsNullOrWhiteSpace(cfg.Root) || !Directory.Exists(cfg.Root))
+        {
+            var root = RootResolver.SuggestRoot(client?.Dir, server?.Dir);
+            try
+            {
+                Directory.CreateDirectory(root);
+                if (RootResolver.Validate(root).Ok)
+                {
+                    cfg.Root = root;
+                    ConfigStore.SetRoot(root);
+                    RootResolver.EnsureDirs(root);
+                    RootResolver.Remember(root);
+                    changed.Add("工作目录=" + root);
+                }
+            }
+            catch { }
+        }
+
+        if (!string.IsNullOrWhiteSpace(cfg.Root))
+        {
+            var (cl, sv) = RootResolver.RelFromDirs(cfg.Root,
+                client?.Dir ?? cfg.ClientRel, server?.Dir ?? cfg.ServerRel);
+            if (cl != cfg.ClientRel) { cfg.ClientRel = cl; changed.Add("客户端=" + (client?.Dir ?? cl)); }
+            if (sv != cfg.ServerRel) { cfg.ServerRel = sv; changed.Add("服务端=" + (server?.Dir ?? sv)); }
+        }
+        if (official is not null && official.Dir != cfg.OfficialRoot)
+        {
+            cfg.OfficialRoot = official.Dir;
+            changed.Add("官服=" + official.Dir);
+        }
+
+        if (changed.Count > 0) ConfigStore.Save(cfg);
+        BuildPathSection();
+        LauncherState.SetServerReady(LauncherState.ServerReady);
+        _ = RefreshEnvAsync();
+
+        MessageBox.Show(changed.Count > 0
+                ? "已更新：\r\n" + string.Join("\r\n", changed)
+                : "没扫到客户端或 EpinelPS。旧包如果装在别的盘或被改名，用行尾的「浏览」手动选一次。",
+            "重新扫描", MessageBoxButton.OK, MessageBoxImage.Information);
+    }
+
+    static void OpenPath(string? path, bool parent)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return;
+        var target = parent && File.Exists(path) ? Path.GetDirectoryName(path)! : path;
+        if (Directory.Exists(target) || File.Exists(target)) Process.Start(new ProcessStartInfo(target) { UseShellExecute = true });
+    }
+
+    static string? WarnOfficial(AppConfig cfg)
+    {
+        if (cfg.OfficialRoot is null || !Directory.Exists(cfg.OfficialRoot)) return "官服客户端目录不存在";
+        var nested = Path.Combine(cfg.OfficialRoot, @"NIKKE\sail_files\sail_version.dat");
+        var flat = Path.Combine(cfg.OfficialRoot, @"sail_files\sail_version.dat");
+        return File.Exists(nested) || File.Exists(flat) ? null : "这个目录下没找到 sail_files\\sail_version.dat";
+    }
+
+    static string? WarnPrivate(AppConfig cfg) =>
+        cfg.Root is null || !Directory.Exists(cfg.Root) ? "工作目录不存在" : null;
+
+    static string? WarnServer(AppConfig cfg) =>
+        cfg.ServerExePath is null || !File.Exists(cfg.ServerExePath) ? "缺少 EpinelPS.exe" : null;
+
+    static string? WarnClient(AppConfig cfg) =>
+        cfg.ClientRoot is null || !File.Exists(Path.Combine(cfg.ClientRoot, @"sail_files\sail_version.dat"))
+            ? "客户端未安装（缺 sail_files\\sail_version.dat）" : null;
+
+    async Task RefreshEnvAsync()
+    {
+        try { LauncherState.SetEnvReport(await EnvCheckService.RunAsync(ConfigStore.Load() ?? new AppConfig())); } catch { }
+    }
+
+    private void ApplyAndSave()
+    {
+        if (Window.GetWindow(this) is ShellWindow shell)
+            shell.ApplyBackground();
+
+        AppServices.SaveSettings();
+    }
+
+    // ───────────────────────────── 缓存 ─────────────────────────────
+
+    private async void BtnRefreshCache_Click(object sender, RoutedEventArgs e)
+    {
+        if (Window.GetWindow(this) is not ShellWindow shell) return;
+
+        var btn = sender as Wpf.Ui.Controls.Button;
+        if (btn is not null) btn.IsEnabled = false;
+
+        await shell.PreloadAsync(forceRefresh: true);
+
+        if (btn is not null) btn.IsEnabled = true;
+        RefreshCacheText();
+        shell.UpdateCacheStatus();
+    }
+
+    private void BtnClearCache_Click(object sender, RoutedEventArgs e)
+    {
+        AppServices.Catalog.ClearAll();
+        RefreshCacheText();
+
+        if (Window.GetWindow(this) is ShellWindow shell)
+            shell.UpdateCacheStatus();
+
+        AppServices.Log.Info("已清空数据缓存");
+    }
+
+    // ───────────────────────────── 存档路径 ─────────────────────────────
+
+    private void BtnChangeDb_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "选择服务端目录里的 db.json",
+            Filter = "db.json|db.json|所有文件|*.*",
+            CheckFileExists = true
+        };
+
+        if (dlg.ShowDialog() != true) return;
+
+        if (AppServices.Archive.Locate(dlg.FileName))
+        {
+            AppServices.Settings.DbPath = AppServices.Archive.DbPath!;
+            AppServices.SaveSettings();
+            DbPathText.Text = AppServices.Archive.DbPath!;
+        }
+        else
+        {
+            DbPathText.Text = "定位失败，请确认选择的是 EpinelPS 服务端目录下的 db.json";
+        }
+    }
+}

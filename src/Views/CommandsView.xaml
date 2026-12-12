@@ -1,0 +1,144 @@
+<UserControl x:Class="Laplacehub.Views.CommandsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml">
+
+    <Grid Margin="18,14,18,12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <StackPanel Grid.Row="0" Margin="0,0,0,10">
+            <TextBlock Text="GM 指令" FontSize="19" FontWeight="SemiBold" />
+            <TextBlock x:Name="SubText" FontSize="12" Opacity="0.66" Margin="0,4,0,0"
+                       Text="全部 27 条服务端命令；参数顺序与服务端定义一致" TextWrapping="Wrap" LineHeight="19" LineStackingStrategy="MaxHeight" />
+        </StackPanel>
+
+        <TabControl Grid.Row="1" Background="Transparent" BorderThickness="0">
+
+            <!-- ══════════ 指令表单 ══════════ -->
+            <TabItem Header="指令">
+                <Grid Margin="0,10,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="260" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <Border Grid.Column="0" CornerRadius="8" BorderThickness="1"
+                            BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}">
+                        <ListBox x:Name="CmdList" Background="Transparent" BorderThickness="0"
+                                 SelectionChanged="CmdList_SelectionChanged">
+                            <ListBox.GroupStyle>
+                                <GroupStyle>
+                                    <GroupStyle.HeaderTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Text="{Binding Name}" FontSize="11.5"
+                                                       FontWeight="SemiBold" Opacity="0.64"
+                                                       Margin="8,10,0,4" LineHeight="18" LineStackingStrategy="MaxHeight" />
+                                        </DataTemplate>
+                                    </GroupStyle.HeaderTemplate>
+                                </GroupStyle>
+                            </ListBox.GroupStyle>
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <StackPanel Margin="2,3">
+                                        <TextBlock Text="{Binding Title}" FontSize="13" LineHeight="20" LineStackingStrategy="MaxHeight" />
+                                        <TextBlock Text="{Binding Name}" FontSize="10.5" Opacity="0.62"
+                                                   FontFamily="Consolas" LineHeight="17" LineStackingStrategy="MaxHeight" />
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                    </Border>
+
+                    <ScrollViewer Grid.Column="1" Margin="14,0,0,0" VerticalScrollBarVisibility="Auto">
+                        <StackPanel>
+                            <TextBlock x:Name="CmdTitle" FontSize="17" FontWeight="SemiBold" />
+                            <TextBlock x:Name="CmdDesc" FontSize="12.5" Opacity="0.7"
+                                       Margin="0,6,0,0" TextWrapping="Wrap" LineHeight="19" LineStackingStrategy="MaxHeight" />
+                            <TextBlock x:Name="CmdNote" FontSize="11.5" Opacity="0.64"
+                                       Margin="0,6,0,0" TextWrapping="Wrap" Visibility="Collapsed" LineHeight="18" LineStackingStrategy="MaxHeight" />
+
+                            <StackPanel x:Name="ParamPanel" Margin="0,18,0,0" />
+
+                            <Grid Margin="0,20,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <ui:Button Grid.Column="1" x:Name="BtnRun" Content="执行" Height="38"
+                                           Padding="28,0" Appearance="Primary" Click="BtnRun_Click" />
+                            </Grid>
+
+                            <TextBlock x:Name="RunStatus" FontSize="12" Opacity="0.75"
+                                       Margin="0,14,0,0" TextWrapping="Wrap" LineHeight="19" LineStackingStrategy="MaxHeight" />
+                        </StackPanel>
+                    </ScrollViewer>
+                </Grid>
+            </TabItem>
+
+            <!-- ══════════ 一键预设 ══════════ -->
+            <TabItem Header="一键预设">
+                <ScrollViewer Margin="0,10,0,0" VerticalScrollBarVisibility="Auto">
+                    <StackPanel>
+                        <TextBlock Text="预设会把多条命令按顺序依次执行，结果见底部日志。" TextWrapping="Wrap"
+                                   FontSize="12" Opacity="0.66" Margin="0,0,0,12" LineHeight="19" LineStackingStrategy="MaxHeight" />
+                        <ItemsControl x:Name="PresetList">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border CornerRadius="8" BorderThickness="1" Padding="14,12" Margin="0,0,0,10"
+                                            BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+
+                                            <StackPanel Grid.Column="0">
+                                                <TextBlock Text="{Binding Title}" FontSize="14" FontWeight="SemiBold" LineHeight="22" LineStackingStrategy="MaxHeight" />
+                                                <TextBlock Text="{Binding Description}" FontSize="12" TextWrapping="Wrap"
+                                                           Opacity="0.7" Margin="0,4,0,0" LineHeight="19" LineStackingStrategy="MaxHeight" />
+                                                <TextBlock Text="{Binding StepsText}" FontSize="11"
+                                                           Opacity="0.62" FontFamily="Consolas"
+                                                           Margin="0,6,0,0" TextWrapping="Wrap" LineHeight="17" LineStackingStrategy="MaxHeight" />
+                                            </StackPanel>
+
+                                            <ui:Button Grid.Column="1" Content="执行" Height="34" Padding="20,0"
+                                                       VerticalAlignment="Center" Tag="{Binding}"
+                                                       Click="PresetRun_Click" />
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- ══════════ 控制台 ══════════ -->
+            <TabItem Header="控制台">
+                <StackPanel Margin="0,12,0,0">
+                    <TextBlock Text="命令名" FontSize="12" Opacity="0.7" Margin="0,0,0,5" LineHeight="19" LineStackingStrategy="MaxHeight" />
+                    <ui:TextBox x:Name="TxtCmd" Height="34" VerticalContentAlignment="Center"
+                                PlaceholderText="例如 add-item" FontFamily="Consolas" />
+
+                    <TextBlock Text="p1（用户 ID，留空用当前用户）" FontSize="12" Opacity="0.7" Margin="0,14,0,5" LineHeight="19" LineStackingStrategy="MaxHeight" />
+                    <ui:TextBox x:Name="TxtP1" Height="34" VerticalContentAlignment="Center"
+                                PlaceholderText="966409623" FontFamily="Consolas" />
+
+                    <TextBlock Text="p2（空格分隔的参数）" FontSize="12" Opacity="0.7" Margin="0,14,0,5" LineHeight="19" LineStackingStrategy="MaxHeight" />
+                    <ui:TextBox x:Name="TxtP2" Height="34" VerticalContentAlignment="Center"
+                                PlaceholderText="10001 10" FontFamily="Consolas" />
+
+                    <ui:Button x:Name="BtnConsoleRun" Content="执行" Height="38" Padding="28,0"
+                               HorizontalAlignment="Left" Margin="0,18,0,0"
+                               Appearance="Primary" Click="BtnConsoleRun_Click" />
+
+                    <TextBlock x:Name="ConsoleStatus" FontSize="12" Opacity="0.75"
+                               Margin="0,14,0,0" TextWrapping="Wrap" LineHeight="19" LineStackingStrategy="MaxHeight" />
+                </StackPanel>
+            </TabItem>
+        </TabControl>
+    </Grid>
+</UserControl>

@@ -1,0 +1,451 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Diagnostics;
+using System.Threading;
+using System.Windows.Threading;
+using Laplacehub.Core;
+using Laplacehub.Services;
+using Laplacehub.Views;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using Wpf.Ui.Appearance;
+using Wpf.Ui.Controls;
+
+namespace Laplacehub;
+
+public partial class App : Application
+{
+    static Mutex? _singleMutex;
+    static ServiceProvider? _services;
+    public static string? UpdatedFrom { get; private set; }
+    public static string? RolledBackTo { get; private set; }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        try { _services?.Dispose(); } catch { /* ignore: 退出阶段释放失败忽略 */ }
+
+        try
+        {
+            var cfg = ConfigStore.Load();
+            if (cfg is { GmClearOnExit: true, GmPassword.Length: > 0 })
+            {
+                cfg.GmPassword = "";
+                ConfigStore.Save(cfg);
+            }
+        }
+        catch { /* ignore: 清理/探测失败不影响主流程（I2 统一标注） */ }
+        try { _singleMutex?.ReleaseMutex(); } catch { /* ignore: 清理/探测失败不影响主流程（I2 统一标注） */ }
+        _singleMutex?.Dispose();
+        base.OnExit(e);
+    }
+
+    protected override async void OnStartup(StartupEventArgs e)
+    {
+        base.OnStartup(e);
+
+        // 关窗即退出这件事要等主窗口真的建好再开。首次向导也是进程里第一个窗口，
+        // WPF 会把它认成 MainWindow —— 向导点「下一步」一关，整个程序跟着退出（2026-12-12 报的闪退）。
+        // 所以在建 ShellWindow 之前一律用 OnExplicitShutdown，退出由代码显式调 Shutdown()。
+        try { ShutdownMode = ShutdownMode.OnExplicitShutdown; } catch { /* ignore: 清理/探测失败不影响主流程（I2 统一标注） */ }
+
+        // 隐藏环境修复 CLI：一次 UAC 干完 hosts + 证书，然后直接退出。
+        if (e.Args.Length >= 2 && e.Args[0].Equals("--env-fix", StringComparison.OrdinalIgnoreCase))
+        {
+            var mode = e.Args[1].ToLowerInvariant();
+            var logPath = Path.Combine(Path.GetTempPath(), "laplacehub-envfix.log");
+            try
+            {
+                var cfg = ConfigStore.Load() ?? new AppConfig();
+                var lines = new List<string> { $"mode={mode}", $"elevated={Elevation.IsElevated()}", $"time={DateTime.Now:O}" };
+                if (mode is "hosts" or "all") lines.Add("hosts=" + HostsManager.Enable(cfg));
+                if (mode is "cert" or "all") lines.Add("cert=" + CertManager.Install(cfg));
+                lines.Add("ok=true");
+                File.WriteAllLines(logPath, lines);
+                Environment.Exit(0);
+            }
+            catch (Exception ex)
+            {
+                try { File.WriteAllLines(logPath, new[] { $"mode={mode}", "ok=false", ex.ToString() }); } catch { /* ignore: 清理/探测失败不影响主流程（I2 统一标注） */ }
+                Environment.Exit(1);
+            }
+            return;
+        }
+        // updater 分支必须在配置/单实例之前；父进程退出后由这里完成替换。
+        if (e.Args.Length >= 5 && e.Args[0].Equals("--apply-update", StringComparison.OrdinalIgnoreCase))
+        {
+            int code;
+            try { code = SelfUpdater.ApplyUpdate(e.Args[1], e.Args[2], int.Parse(e.Args[3]), e.Args[4]); }
+            catch (Exception ex) { code = 1; try { File.AppendAllText(Path.Combine(Path.GetTempPath(), "Laplacehub-update", "updater-crash.log"), ex + "\r\n"); } catch { /* ignore: 清理/探测失败不影响主流程（I2 统一标注） */ } }
+            Environment.Exit(code);
+            return;
+        }
+        if (e.Args.Length >= 5 && e.Args[0].Equals("--apply-rollback", StringComparison.OrdinalIgnoreCase))
+        {
+            int code;
+            try { code = SelfUpdater.ApplyRollback(e.Args[1], e.Args[2], int.Parse(e.Args[3]), e.Args[4]); }
+            catch (Exception ex) { code = 1; try { File.AppendAllText(Path.Combine(Path.GetTempPath(), "Laplacehub-update", "rollback-crash.log"), ex + "\r\n"); } catch { /* ignore: 清理/探测失败不影响主流程（I2 统一标注） */ } }
+            Environment.Exit(code);
+            return;
+        }
+        // 补丁自检：--patch-check / --patch-apply <installDir> [manifestUrl]
+        if (e.Args.Length >= 2 &&
+            (e.Args[0].Equals("--patch-check", StringComparison.OrdinalIgnoreCase) ||
+             e.Args[0].Equals("--patch-apply", StringComparison.OrdinalIgnoreCase)))
+        {
+            int code;
+            try
+            {
+                var mf = e.Args.Length >= 3 ? e.Args[2] : null;
+                code = await PatchSmoke.RunAsync(e.Args[0].TrimStart('-'), e.Args[1], mf);
+            }
+            catch (Exception ex)
+            {
+                try { File.AppendAllText(Path.Combine(Path.GetTempPath(), "laplacehub-patch-crash.log"), ex + Environment.NewLine); } catch { /* ignore: 清理/探测失败不影响主流程（I2 统一标注） */ }
+                code = 3;
+            }
+            Environment.Exit(code);
+            return;
+        }
+        // 沙箱自检：--client-smoke <manifestUrl> <installDir>
+        if (e.Args.Length >= 3 && e.Args[0].Equals("--client-smoke", StringComparison.OrdinalIgnoreCase))
+        {
+            int code;
+            try { code = await ClientSmoke.RunAsync(e.Args[1], e.Args[2]); }
+            catch (Exception ex)
+            {
+                try { File.AppendAllText(Path.Combine(Path.GetTempPath(), "laplacehub-smoke-crash.log"), ex + Environment.NewLine); } catch { /* ignore: 清理/探测失败不影响主流程（I2 统一标注） */ }
+                Console.WriteLine(ex);
+                code = 3;
+            }
+            Environment.Exit(code);
+            return;
+        }
+
+        DispatcherUnhandledException += OnDispatcherUnhandledException;
+        AppDomain.CurrentDomain.UnhandledException += (_, args) =>
+        {
+            var ex = args.ExceptionObject as Exception;
+            TryLog("AppDomain", ex);
+            DiagnosticsService.WriteCrash("AppDomain", ex);
+        };
+        TaskScheduler.UnobservedTaskException += (_, args) =>
+        {
+            TryLog("Task", args.Exception);
+            DiagnosticsService.WriteCrash("Task", args.Exception);
+        };
+
+        // 离线自检：不开界面、不联网，验证核心逻辑并写报告
+        if (e.Args.Contains("--selftest", StringComparer.OrdinalIgnoreCase))
+        {
+            int code = SelfTest.Run(null);
+            Environment.ExitCode = code;
+            Shutdown();
+            return;
+        }
+
+        // 单实例 + 旧版进程保护；--selftest / --shot 是诊断路径，不抢正式实例。
+        var diagnostic = e.Args.Contains("--selftest", StringComparer.OrdinalIgnoreCase)
+            || e.Args.Contains("--shot", StringComparer.OrdinalIgnoreCase)
+            || e.Args.Contains("--dialog-demo", StringComparer.OrdinalIgnoreCase)
+            || e.Args.Contains("--hosts-demo", StringComparer.OrdinalIgnoreCase)
+            || e.Args.Contains("--check-demo", StringComparer.OrdinalIgnoreCase)
+            || e.Args.Contains("--firstrun-demo", StringComparer.OrdinalIgnoreCase);
+        if (!diagnostic)
+        {
+            if (Process.GetProcessesByName("NikkeDualClient").Length > 0)
+            {
+                System.Windows.MessageBox.Show("旧版工作台还开着，请先关闭。\r\n\r\n旧版进程名：NikkeDualClient.exe；关掉它再启动 Laplacehub。",
+                    "Laplacehub", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Warning);
+                Shutdown();
+                return;
+            }
+
+            _singleMutex = new Mutex(true, "Laplacehub.SingleInstance", out var created);
+            if (!created)
+            {
+                // 以前体检卡死会留下一个「活着但没窗口」的进程，单实例锁一直被它占着，
+                // 用户再点就一直提示「已经在运行」。这里先问能不能收掉没响应的那个。
+                if (!TryClearHungInstance())
+                {
+                    System.Windows.MessageBox.Show("Laplacehub 已经在运行，请不要重复打开。",
+                        "Laplacehub", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Information);
+                    Shutdown();
+                    return;
+                }
+            }
+        }
+
+        var fromArg = Array.FindIndex(e.Args, a => a.Equals("--updated-from", StringComparison.OrdinalIgnoreCase));
+        if (fromArg >= 0 && fromArg + 1 < e.Args.Length) UpdatedFrom = e.Args[fromArg + 1];
+        var rollbackArg = Array.FindIndex(e.Args, a => a.Equals("--rolled-back-to", StringComparison.OrdinalIgnoreCase));
+        if (rollbackArg >= 0 && rollbackArg + 1 < e.Args.Length) RolledBackTo = e.Args[rollbackArg + 1];
+
+        // 调试开关：强制走「实色兜底」分支，用于在支持 Mica 的机器上验证兜底样式
+        if (e.Args.Contains("--force-solid", StringComparer.OrdinalIgnoreCase))
+            BackdropService.ForceSolid = true;
+
+        AppConfig? earlyCfg = null;
+        try { earlyCfg = ConfigStore.Load(); } catch { /* ignore: 清理/探测失败不影响主流程（I2 统一标注） */ }
+
+        void SetupRoot(string root, string? clientDirOrRel, string? serverDirOrRel)
+        {
+            var v = RootResolver.Validate(root);
+            if (!v.Ok) throw new InvalidOperationException("这个目录不能写入：" + v.Error);
+            ConfigStore.SetRoot(root);
+            RootResolver.EnsureDirs(root);
+            RootResolver.Remember(root);
+
+            // 用户选的是「客户端目录 / 服务端目录」；在根目录下的存相对路径，外面的存绝对路径
+            var (clientRel, serverRel) = RootResolver.RelFromDirs(root, clientDirOrRel, serverDirOrRel);
+
+            var c = ConfigStore.Load() ?? new AppConfig();
+            c.Root = root;
+            c.ClientRel = clientRel;
+            c.ServerRel = serverRel;
+            c.LegacyPrivateRoot = null;
+            ConfigStore.Save(c);
+        }
+
+        for (var guard = 0; guard < 10; guard++)
+        {
+            var resolution = RootResolver.Resolve(earlyCfg);
+            if (resolution.Root is not null)
+            {
+                try { SetupRoot(resolution.Root, resolution.ClientRel, resolution.ServerRel); break; }
+                catch (Exception ex) { ShowStartupError(ex); earlyCfg = null; continue; }
+            }
+
+            // 向导期间 MainWindow 不能被 WPF 抢去：关它等于关程序
+            MainWindow = null;
+            var wizard = new Views.FirstRunWindow(resolution);
+            if (wizard.ShowDialog() != true) { Shutdown(); return; }
+            try
+            {
+                SetupRoot(wizard.Root,
+                    string.IsNullOrWhiteSpace(wizard.ClientDir) ? null : wizard.ClientDir,
+                    string.IsNullOrWhiteSpace(wizard.ServerDir) ? null : wizard.ServerDir);
+
+                // 官服路径以前只能到设置页补，向导里选了就一起落盘（CHG-10）
+                if (!string.IsNullOrWhiteSpace(wizard.OfficialDir))
+                {
+                    var c = ConfigStore.Load() ?? new AppConfig();
+                    c.OfficialRoot = wizard.OfficialDir;
+                    ConfigStore.Save(c);
+                }
+                break;
+            }
+            catch (Exception ex) { ShowStartupError(ex); }
+        }
+
+        // 配置里有根、但客户端/服务端已经挪走的机器：扫一次并把找到的位置接上，别让用户去猜。
+        string? repairNote = null;
+        try { repairNote = RepairMissingPaths(); } catch { /* ignore: 清理/探测失败不影响主流程（I2 统一标注） */ }
+
+        // 初始化可能要读客户端目录/名称字典，慢的时候界面会像卡死。
+        // 先popping一个置顶的「正在初始化」小窗，并把各步骤耗时写日志，便于定位真正的瓶颈。
+        var splash = BuildSplash();
+        splash.Show();
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        void Mark(string step) => TryLog("startup", new Exception($"{sw.ElapsedMilliseconds}ms {step}"));
+
+        try
+        {
+            Mark("init:start");
+            _services = BuildServices();
+            AppServices.Bind(_services);
+            AppServices.Init();
+            Mark("init:done");
+            if (repairNote is not null) AppServices.Log.Success(repairNote, "paths re-linked");
+            ThemeService.Apply(AppServices.Settings.Theme);
+            if (e.Args.Contains("--shot", StringComparer.OrdinalIgnoreCase))
+            {
+                AppServices.Log.Success("日志颜色演示：成功");
+                AppServices.Log.Warn("日志颜色演示：警告");
+                AppServices.Log.Error("日志颜色演示：错误");
+            }
+
+            var shell = new ShellWindow();
+            MainWindow = shell;
+            shell.Show();
+            splash.Close();
+
+            // 主窗口已经就位，现在才允许「关主窗=退出」
+            try { ShutdownMode = ShutdownMode.OnMainWindowClose; } catch { /* ignore: 清理/探测失败不影响主流程（I2 统一标注） */ }
+
+            AppServices.Log.Info($"就绪 · {AppServices.Names.Count} 条名称字典");
+            AppServices.Log.Info("背景：" + BackdropService.Describe());
+            var pkg = SelfUpdateChecker.LoadLocalManifest();
+            if (pkg is not null)
+                AppServices.Log.Info($"包内清单：v{pkg.Version} · {pkg.Channel}" +
+                    (pkg.PublishedAt is null ? "" : $" · {pkg.PublishedAt.Value.LocalDateTime:yyyy-MM-dd HH:mm}"),
+                    "packaged manifest");
+            if (AppServices.Settings.AutoPreload)
+                _ = shell.PreloadAsync();
+        }
+        catch (Exception ex)
+        {
+            try { splash.Close(); } catch { /* ignore: 清理/探测失败不影响主流程（I2 统一标注） */ }
+            ShowStartupError(ex);
+            try { if (!Dispatcher.HasShutdownStarted) Shutdown(); } catch { /* ignore: 清理/探测失败不影响主流程（I2 统一标注） */ }
+            return;
+        }
+    }
+
+    /// <summary>
+    /// 组合根：用 Microsoft.Extensions.DependencyInjection 建容器（+ Options 提供配置快照）。
+    ///
+    /// 为什么不用 IHost：WPF 已有 Application 生命周期，IHost 的通用宿主会多花约 1 秒做
+    /// 配置源/日志/生命周期装配；这里只要 DI 与 Options，直接用 ServiceCollection 更轻。
+    /// 服务仍是单例，具体实现类不变，只是「谁 new」从静态构造改成容器。
+    /// </summary>
+    static ServiceProvider BuildServices()
+    {
+        var services = new ServiceCollection();
+        services.AddOptions();
+
+        services.AddSingleton(_ => ConfigStore.Load() ?? new AppConfig());
+        services.AddSingleton<IOptions<AppConfig>>(sp => Options.Create(sp.GetRequiredService<AppConfig>()));
+        services.AddSingleton(_ => new LogService());
+        services.AddSingleton(_ => NameDb.Load());
+        services.AddSingleton(_ => SettingsStore.Load());
+        services.AddSingleton(sp => new SessionService(sp.GetRequiredService<LogService>()));
+        services.AddSingleton(sp =>
+        {
+            var settings = sp.GetRequiredService<GmSettings>();
+            return new Laplacehub.Data.CatalogCache(
+                sp.GetRequiredService<NameDb>(),
+                sp.GetRequiredService<LogService>())
+            {
+                MaxAge = TimeSpan.FromDays(Math.Clamp(settings.CacheDays, 1, 365))
+            };
+        });
+        services.AddSingleton(sp => new Laplacehub.Data.ArchiveService(sp.GetRequiredService<LogService>()));
+        services.AddSingleton<Laplacehub.Services.BackgroundService>();
+        services.AddSingleton<IDialogService, DialogService>();
+
+        return services.BuildServiceProvider();
+    }
+
+    /// <summary>
+    /// 单实例锁被占时调用：如果占着的是「没有响应 / 没有窗口」的旧进程，
+    /// 征得同意后结束它并重新抢锁，返回 true。
+    /// </summary>
+    static bool TryClearHungInstance()
+    {
+        Process[] others;
+        try { others = Process.GetProcessesByName("Laplacehub"); }
+        catch { return false; }
+        if (others.Length == 0) return false;
+
+        var hung = others.FirstOrDefault(p =>
+        {
+            try { return !p.Responding || p.MainWindowHandle == IntPtr.Zero; }
+            catch { return false; }
+        });
+        foreach (var p in others) { try { if (!ReferenceEquals(p, hung)) p.Dispose(); } catch { /* ignore: 清理/探测失败不影响主流程（I2 统一标注） */ } }
+        if (hung is null) return false;
+
+        var answer = System.Windows.MessageBox.Show(
+            $"Laplacehub 已经有一个没有响应的窗口（PID {hung.Id}）。\r\n\r\n" +
+            "这是上次卡死留下的进程，单实例锁还被它占着。\r\n结束它并继续启动吗？",
+            "Laplacehub", System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxImage.Warning);
+        if (answer != System.Windows.MessageBoxResult.Yes) return false;
+
+        try
+        {
+            hung.Kill(entireProcessTree: true);
+            hung.WaitForExit(5000);
+        }
+        catch { /* ignore: 清理/探测失败不影响主流程（I2 统一标注） */ }
+        finally { try { hung.Dispose(); } catch { /* ignore: 清理/探测失败不影响主流程（I2 统一标注） */ } }
+
+        try
+        {
+            _singleMutex?.Dispose();
+            _singleMutex = new Mutex(true, "Laplacehub.SingleInstance", out var created);
+            return created;
+        }
+        catch { return false; }
+    }
+
+    /// <summary>
+    /// 客户端/服务端被挪走或换了包名时，交给 <see cref="PathService.EnsureConfigured"/> 扫描并写回。
+    /// 只在「已配置根目录但目标文件不在了」时触发，正常机器一次文件判断就返回。
+    /// </summary>
+    static string? RepairMissingPaths() => PathService.EnsureConfigured();
+
+    private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
+    {
+        TryLog("Dispatcher", e.Exception);
+        DiagnosticsService.WriteCrash("Dispatcher", e.Exception);
+        try { AppServices.Log?.Error("未处理异常：" + e.Exception.Message); } catch { /* ignore: 清理/探测失败不影响主流程（I2 统一标注） */ }
+        e.Handled = true;
+    }
+
+    static void ShowStartupError(Exception ex)
+    {
+        DiagnosticsService.WriteCrash("startup", ex);
+        var log = Path.Combine(Path.GetTempPath(), "laplacehub-startup-crash.log");
+        try { File.WriteAllText(log, $"{DateTime.Now:O}\r\n{ex}\r\n"); } catch { /* ignore: 清理/探测失败不影响主流程（I2 统一标注） */ }
+        try
+        {
+            Directory.CreateDirectory(ConfigStore.LogDir);
+            File.AppendAllText(Path.Combine(ConfigStore.LogDir, "error.log"),
+                $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] startup: {ex}\r\n\r\n");
+        }
+        catch { /* ignore: 清理/探测失败不影响主流程（I2 统一标注） */ }
+        System.Windows.MessageBox.Show("启动失败：\r\n" + ex.Message + "\r\n\r\n日志：" + log, "Laplacehub",
+            System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Error);
+    }
+
+    /// <summary>极简启动遮罩：不拦截输入，只告诉用户「程序在干活」。</summary>
+    static Window BuildSplash()
+    {
+        var w = new Window
+        {
+            Title = "Laplacehub",
+            Width = 320,
+            Height = 120,
+            WindowStyle = WindowStyle.None,
+            ResizeMode = ResizeMode.NoResize,
+            WindowStartupLocation = WindowStartupLocation.CenterScreen,
+            Topmost = true,
+            ShowInTaskbar = false,
+            AllowsTransparency = true,
+            Background = Brushes.Transparent,
+        };
+        var card = new Border
+        {
+            CornerRadius = new CornerRadius(12),
+            Background = new SolidColorBrush(Color.FromRgb(0x1C, 0x1F, 0x26)),
+            Padding = new Thickness(20),
+            Child = new StackPanel
+            {
+                Children =
+                {
+                    new System.Windows.Controls.TextBlock { Text = "Laplacehub", FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White },
+                    new System.Windows.Controls.TextBlock { Text = "正在初始化，首次启动可能需要十几秒…", FontSize = 11.5, Margin = new Thickness(0, 8, 0, 0), Foreground = new SolidColorBrush(Color.FromRgb(0x9B, 0xA2, 0xAA)) }
+                }
+            }
+        };
+        w.Content = card;
+        return w;
+    }
+
+    private static void TryLog(string source, Exception? ex)
+    {
+        try
+        {
+            string dir = SettingsStore.Dir;
+            Directory.CreateDirectory(dir);
+            File.AppendAllText(
+                Path.Combine(dir, "error.log"),
+                $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {source}: {ex}\r\n\r\n");
+        }
+        catch
+        {
+            // 日志失败不影响程序
+        }
+    }
+}

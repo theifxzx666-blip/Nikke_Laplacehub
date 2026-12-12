@@ -1,0 +1,544 @@
+using System.Diagnostics;
+using System.IO;
+using System.IO.Compression;
+using System.Net.Http;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Laplacehub.Services;
+
+namespace Laplacehub.Core;
+
+public sealed class ClientArtifact
+{
+    public string Url { get; set; } = "";
+    public long Size { get; set; }
+    public string Sha256 { get; set; } = "";
+    /// <summary>分卷下载（国内源单文件有上限时用）：按顺序下载后拼接，再按整包 Sha256 校验。</summary>
+    public List<ClientPart> Parts { get; set; } = new();
+}
+
+public sealed class ClientPart
+{
+    public string Url { get; set; } = "";
+    public long Size { get; set; }
+    public string Sha256 { get; set; } = "";
+}
+
+public sealed class ClientDelta
+{
+    public string From { get; set; } = "";
+    public string Url { get; set; } = "";
+    public long Size { get; set; }
+    public string Sha256 { get; set; } = "";
+    public List<string> Deleted { get; set; } = new();
+}
+
+public sealed class ClientManifest
+{
+    public int Schema { get; set; }
+    public string Product { get; set; } = "";
+    public string Version { get; set; } = "";
+    public ClientArtifact Base { get; set; } = new();
+    public ClientArtifact Files { get; set; } = new();
+    public ClientArtifact Patches { get; set; } = new();
+    public List<ClientDelta> Deltas { get; set; } = new();
+    public List<string> Mirrors { get; set; } = new();
+}
+
+public sealed class ClientFileEntry
+{
+    public string Path { get; set; } = "";
+    public long Size { get; set; }
+    public string Sha256 { get; set; } = "";
+}
+
+public sealed class ClientFilesDoc
+{
+    public int Schema { get; set; }
+    public string Product { get; set; } = "";
+    public string Version { get; set; } = "";
+    public string Root { get; set; } = "";
+    public int TotalFiles { get; set; }
+    public long TotalSize { get; set; }
+    public List<ClientFileEntry> Files { get; set; } = new();
+}
+
+public enum ClientStatus { NotInstalled, UpdateAvailable, ClientNewer, InSync, NeedsRepair, Unknown }
+
+public sealed record ClientIssue(string Path, string Reason);
+
+public sealed record ClientPatchStatus(bool CaApplied, bool LauncherApplied, long SodiumSize, string? Error);
+
+public sealed record ClientState(
+    ClientStatus Status,
+    string? LocalVersion,
+    string TargetVersion,
+    ClientManifest? Manifest,
+    ClientFilesDoc? Files,
+    List<ClientIssue> Issues,
+    string? Error)
+{
+    public int TotalFiles => Files?.Files.Count ?? 0;
+    public int IssueCount => Issues.Count;
+    public bool NeedsUpdate => Status is ClientStatus.UpdateAvailable or ClientStatus.NotInstalled;
+    public bool VersionMismatch => LocalVersion is null ||
+        !string.Equals(LocalVersion, TargetVersion, StringComparison.OrdinalIgnoreCase);
+}
+
+/// <summary>私服客户端安装/增量/修复。下载复用 SelfUpdateDownloader 的通道选择与断点续传。</summary>
+public static class ClientManager
+{
+    static readonly HttpClient Http = new() { Timeout = TimeSpan.FromMinutes(30) };
+    static readonly JsonSerializerOptions JsonOpt = new() { PropertyNameCaseInsensitive = true };
+
+    /// <summary>客户端根；没配置时返回空串（不再兜底到某台机器的盘符），调用方先用 <see cref="PathService.IsConfigured"/> 判断。</summary>
+    public static string Root(AppConfig cfg) => cfg.ClientRoot ?? "";
+
+    public static async Task<ClientManifest> LoadManifestAsync(AppConfig cfg, CancellationToken ct)
+    {
+        var url = cfg.ClientManifestUrl;
+        if (string.IsNullOrWhiteSpace(url)) throw new InvalidOperationException("ClientManifestUrl 未配置");
+        var text = await ReadTextAsync(url, ct).ConfigureAwait(false);
+        var m = JsonSerializer.Deserialize<ClientManifest>(text, JsonOpt)
+                ?? throw new InvalidOperationException("client-manifest.json 解析失败");
+        ResolveRelative(m, url);
+        return m;
+    }
+
+    static void ResolveRelative(ClientManifest m, string baseUrl)
+    {
+        if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out var root)) return;
+        string Resolve(string u) => string.IsNullOrWhiteSpace(u) || Uri.TryCreate(u, UriKind.Absolute, out _)
+            ? u : new Uri(root, u).ToString();
+        m.Base.Url = Resolve(m.Base.Url);
+        m.Files.Url = Resolve(m.Files.Url);
+        m.Patches.Url = Resolve(m.Patches.Url);
+        foreach (var d in m.Deltas) d.Url = Resolve(d.Url);
+    }
+
+    public static async Task<ClientFilesDoc> LoadFilesAsync(ClientManifest m, CancellationToken ct)
+    {
+        var text = await ReadTextAsync(m.Files.Url, ct).ConfigureAwait(false);
+        return JsonSerializer.Deserialize<ClientFilesDoc>(text, JsonOpt)
+               ?? throw new InvalidOperationException("client-files.json 解析失败");
+    }
+
+    static async Task<string> ReadTextAsync(string url, CancellationToken ct)
+    {
+        if (SelfUpdateChecker.TryLocalPath(url, out var path)) return await File.ReadAllTextAsync(path, ct);
+        using var resp = await Http.GetAsync(url, ct).ConfigureAwait(false);
+        resp.EnsureSuccessStatusCode();
+        return await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+    }
+
+    /// <summary>读客户端版本；解析统一走 <see cref="VersionService"/>（UTF-8 / UTF-16LE / 偏移三种都试）。</summary>
+    public static string? ReadLocalVersion(string root) => VersionService.ReadClientRoot(root).Version;
+
+    public static async Task<ClientState> CheckAsync(AppConfig cfg, bool verify, CancellationToken ct)
+    {
+        try
+        {
+            var manifest = await LoadManifestAsync(cfg, ct);
+            // 客户端目标版本以「客户端清单」为准；gameconfig 的 TargetVersion 是服务端对游戏版本的口径，
+            // 拿它当客户端目标会让「153 客户端 + 153 服务端」显示成已是最新（CHG-10 修正）。
+            var target = manifest.Version;
+
+            if (!PathService.IsConfigured(cfg) || cfg.ClientRoot is null)
+                return new ClientState(ClientStatus.Unknown, null, target, manifest, null, [], PathService.RequireRootMessage);
+
+            var root = cfg.ClientRoot;
+            var client = VersionService.ReadClientRoot(root);
+            var local = client.Version;
+
+            if (local is null)
+                return new ClientState(ClientStatus.NotInstalled, null, target, manifest, null, [], client.Error);
+
+            if (Compare(local, target) < 0)
+                return new ClientState(ClientStatus.UpdateAvailable, local, target, manifest, null, [], null);
+            if (Compare(local, target) > 0)
+                return new ClientState(ClientStatus.ClientNewer, local, target, manifest, null, [], null);
+
+            if (!verify)
+                return new ClientState(ClientStatus.InSync, local, target, manifest, null, [], null);
+
+            var files = await LoadFilesAsync(manifest, ct);
+            var issues = await VerifyAsync(root, files, ct);
+            return new ClientState(issues.Count > 0 ? ClientStatus.NeedsRepair : ClientStatus.InSync,
+                local, target, manifest, files, issues, null);
+        }
+        catch (Exception ex)
+        {
+            // 网络/解析失败不再冒充「需修复」，交给界面如实显示
+            return new ClientState(ClientStatus.Unknown, ReadLocalVersion(Root(cfg)), "?", null, null, [], ex.Message);
+        }
+    }
+
+    // 这三个文件安装后会被 patches 改写（追加 CA / 换 841 启动器），
+    // 清单里记的是改写前的哈希，校验时跳过，避免"装完就报损坏"。
+    static readonly string[] PatchTouched =
+    {
+        "NIKKE/game/nikke_Data/Plugins/x86_64/intl_cacert.pem",
+        "Launcher/intl_service/intl_cacert.pem",
+        "Launcher/nikke_launcher.exe",
+        // 运行时会被游戏自己改写的文件（反作弊、崩溃收集），以及我们换过的 sodium：
+        // 清单里记的是打包时的哈希，装完必然对不上，校验时跳过。
+        "NIKKE/game/AntiCheatExpert/pld.dat",
+        "NIKKE/game/wesight/crashsight_data/NIKKE.exe_crashsight_data_db",
+        "NIKKE/game/nikke_Data/Plugins/x86_64/sodium.dll",
+    };
+
+    public static async Task<List<ClientIssue>> VerifyAsync(string root, ClientFilesDoc files, CancellationToken ct)
+    {
+        var issues = new List<ClientIssue>();
+        foreach (var f in files.Files)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (PatchTouched.Any(p => string.Equals(p, f.Path.Replace('\\', '/'), StringComparison.OrdinalIgnoreCase)))
+                continue;
+            var path = Path.Combine(root, f.Path.Replace('/', '\\'));
+            if (!File.Exists(path)) { issues.Add(new ClientIssue(f.Path, "缺")); continue; }
+            var fi = new FileInfo(path);
+            if (fi.Length != f.Size) { issues.Add(new ClientIssue(f.Path, "大小不符")); continue; }
+            var sha = await Task.Run(() => SelfUpdateDownloader.Sha256File(path), ct);
+            if (!string.Equals(sha, f.Sha256, StringComparison.OrdinalIgnoreCase))
+                issues.Add(new ClientIssue(f.Path, "sha256 不符"));
+        }
+        return issues;
+    }
+
+    public static async Task InstallAsync(AppConfig cfg, ClientManifest m, IProgress<SelfUpdateProgress>? progress,
+        Action<LauncherLogLevel, string, string, string>? log, CancellationToken ct)
+    {
+        var root = Root(cfg);
+        Directory.CreateDirectory(root);
+        var scope = LogScope.Begin("install.client", new { version = m.Version, root });
+        try
+        {
+            log?.Invoke(LauncherLogLevel.Normal, "UPD-5000", "..", $"开始安装客户端 {m.Version} → {root}");
+            var zip = await DownloadAsync(m.Base, "base-" + m.Version, m, progress, log, ct);
+            log?.Invoke(LauncherLogLevel.Normal, "UPD-5002", "..",
+                $"解压 {Path.GetFileName(zip)}（{new FileInfo(zip).Length / 1048576.0:0.0} MB）→ {root}");
+            var sw = Stopwatch.StartNew();
+            await Task.Run(() => ZipFile.ExtractToDirectory(zip, root, overwriteFiles: true), ct);
+            log?.Invoke(LauncherLogLevel.Success, "UPD-5002", "OK", $"解压完成 {sw.Elapsed.TotalSeconds:0.0}s");
+            scope.Step("extract", new { seconds = Math.Round(sw.Elapsed.TotalSeconds, 1) });
+
+            await ApplyPatchesAsync(cfg, m, progress, log, ct);
+            WriteStamp(root, m.Version, "install");
+            log?.Invoke(LauncherLogLevel.Success, "UPD-5000", "OK", $"客户端安装完成 {m.Version}");
+            scope.End(true);
+        }
+        catch (Exception ex)
+        {
+            scope.Fail("UPD-5001", ex);
+            throw;
+        }
+    }
+
+    public static async Task UpdateAsync(AppConfig cfg, ClientState state, IProgress<SelfUpdateProgress>? progress,
+        Action<LauncherLogLevel, string, string, string>? log, CancellationToken ct)
+    {
+        var m = state.Manifest ?? throw new InvalidOperationException("manifest 未加载");
+        var root = Root(cfg);
+        var delta = m.Deltas.FirstOrDefault(d =>
+            string.Equals(d.From, state.LocalVersion, StringComparison.OrdinalIgnoreCase));
+        var scope = LogScope.Begin("update.client", new { from = state.LocalVersion, to = m.Version, root });
+        try
+        {
+            if (delta is not null)
+            {
+                log?.Invoke(LauncherLogLevel.Normal, "UPD-5020", "..", $"增量更新 {delta.From} → {m.Version}");
+                var zip = await DownloadAsync(new ClientArtifact { Url = delta.Url, Size = delta.Size, Sha256 = delta.Sha256 },
+                    "delta-" + delta.From + "-" + m.Version, m, progress, log, ct);
+                var sw = Stopwatch.StartNew();
+                await Task.Run(() => ZipFile.ExtractToDirectory(zip, root, overwriteFiles: true), ct);
+                log?.Invoke(LauncherLogLevel.Success, "UPD-5002", "OK", $"增量解压完成 {sw.Elapsed.TotalSeconds:0.0}s");
+                scope.Step("extract", new { mode = "delta" });
+                foreach (var rel in delta.Deleted)
+                {
+                    var p = Path.Combine(root, rel.Replace('/', '\\'));
+                    if (File.Exists(p)) { try { File.Delete(p); } catch { } }
+                }
+            }
+            else
+            {
+                log?.Invoke(LauncherLogLevel.Normal, "UPD-5020", "..", $"整包更新 → {m.Version}（无匹配增量）");
+                var zip = await DownloadAsync(m.Base, "base-" + m.Version, m, progress, log, ct);
+                var sw = Stopwatch.StartNew();
+                await Task.Run(() => ZipFile.ExtractToDirectory(zip, root, overwriteFiles: true), ct);
+                log?.Invoke(LauncherLogLevel.Success, "UPD-5002", "OK", $"整包解压完成 {sw.Elapsed.TotalSeconds:0.0}s");
+                scope.Step("extract", new { mode = "base" });
+            }
+
+            await ApplyPatchesAsync(cfg, m, progress, log, ct);
+            WriteStamp(root, m.Version, delta is null ? "base" : "delta");
+            scope.End(true);
+            log?.Invoke(LauncherLogLevel.Success, "UPD-5000", "OK", $"客户端更新完成 {m.Version}");
+        }
+        catch (Exception ex)
+        {
+            scope.Fail("UPD-5001", ex);
+            throw;
+        }
+    }
+
+    public static async Task RepairAsync(AppConfig cfg, ClientState state, IProgress<SelfUpdateProgress>? progress,
+        Action<LauncherLogLevel, string, string, string>? log, CancellationToken ct)
+    {
+        var m = state.Manifest ?? throw new InvalidOperationException("manifest 未加载");
+        var root = Root(cfg);
+        var scope = LogScope.Begin("repair.client", new { version = m.Version, issues = state.Issues.Count });
+        try
+        {
+            log?.Invoke(LauncherLogLevel.Normal, "UPD-5030", "..", $"开始修复 {state.Issues.Count} 个文件");
+            var zipPath = await DownloadAsync(m.Base, "base-" + m.Version, m, progress, log, ct);
+            using var zip = ZipFile.OpenRead(zipPath);
+            bool full = false;
+            var repaired = 0;
+            await Task.Run(() =>
+            {
+                foreach (var issue in state.Issues)
+                {
+                    var entry = zip.GetEntry(issue.Path.Replace('\\', '/'));
+                    if (entry is null) { full = true; break; }
+                    var target = Path.Combine(root, issue.Path.Replace('/', '\\'));
+                    Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                    entry.ExtractToFile(target, true);
+                    repaired++;
+                }
+            }, ct);
+            log?.Invoke(LauncherLogLevel.Success, "UPD-5030", "OK", full ? "包内缺条目，退回整包覆盖" : $"已修复 {repaired} 个文件");
+            scope.Step("repair", new { repaired, full });
+            if (full) await Task.Run(() => ZipFile.ExtractToDirectory(zipPath, root, overwriteFiles: true), ct);
+            await ApplyPatchesAsync(cfg, m, progress, log, ct);
+            WriteStamp(root, m.Version, "repair");
+            scope.End(true);
+        }
+        catch (Exception ex)
+        {
+            scope.Fail("UPD-5001", ex);
+            throw;
+        }
+    }
+
+    static async Task ApplyPatchesAsync(AppConfig cfg, ClientManifest m, IProgress<SelfUpdateProgress>? progress,
+        Action<LauncherLogLevel, string, string, string>? log, CancellationToken ct)
+    {
+        var root = Root(cfg);
+        log?.Invoke(LauncherLogLevel.Normal, "UPD-6000", "..", "读取补丁包（证书 CA / 启动器 841）");
+        var zipPath = await DownloadAsync(m.Patches, "patches-" + m.Version, m, progress, log, ct);
+        // 注意：解压目录不能和下载目录同名，否则会把刚下好的 pkg.zip 一起删掉
+        var temp = Path.Combine(Path.GetTempPath(), "Laplacehub-update", "client-patches-extract-" + m.Version);
+        if (Directory.Exists(temp)) Directory.Delete(temp, true);
+        ZipFile.ExtractToDirectory(zipPath, temp);
+
+        var caPath = Path.Combine(temp, "myCA.pem");
+        if (File.Exists(caPath))
+        {
+            var ca = File.ReadAllText(caPath).Trim();
+            foreach (var rel in new[]
+            {
+                @"NIKKE\game\nikke_Data\Plugins\x86_64\intl_cacert.pem",
+                @"Launcher\intl_service\intl_cacert.pem"
+            })
+            {
+                var p = Path.Combine(root, rel);
+                if (!File.Exists(p))
+                {
+                    log?.Invoke(LauncherLogLevel.Warn, "UPD-6001", "WRN", $"证书文件不存在，跳过：{rel}");
+                    continue;
+                }
+                var text = File.ReadAllText(p);
+                if (text.Contains(ca, StringComparison.Ordinal))
+                {
+                    log?.Invoke(LauncherLogLevel.Normal, "UPD-6001", "..", $"证书已含 CA，跳过：{rel}");
+                    continue;
+                }
+                Backup(p);
+                File.AppendAllText(p, "\r\n" + ca + "\r\n");
+                log?.Invoke(LauncherLogLevel.Success, "UPD-6001", "OK", $"证书 CA 已追加：{rel}");
+            }
+        }
+
+        var launcherSrc = Path.Combine(temp, "Launcher", "nikke_launcher.exe");
+        var launcherDst = Path.Combine(root, "Launcher", "nikke_launcher.exe");
+        if (File.Exists(launcherSrc) && File.Exists(launcherDst))
+        {
+            var ver = FileVersionInfo.GetVersionInfo(launcherDst).FileVersion ?? "";
+            if (!ver.Contains("841", StringComparison.Ordinal))
+            {
+                Backup(launcherDst);
+                File.Copy(launcherSrc, launcherDst, true);
+                log?.Invoke(LauncherLogLevel.Success, "UPD-6002", "OK", $"启动器已替换（{ver} → 841）");
+            }
+            else
+            {
+                log?.Invoke(LauncherLogLevel.Normal, "UPD-6002", "..", "启动器已是 841，跳过替换");
+            }
+        }
+    }
+
+    public static async Task<ClientPatchStatus> GetPatchStatusAsync(AppConfig cfg, ClientManifest m,
+        Action<LauncherLogLevel, string, string, string>? log, CancellationToken ct)
+    {
+        var root = Root(cfg);
+        try
+        {
+            var zipPath = await DownloadAsync(m.Patches, "patches-" + m.Version, m, null, log, ct);
+            var temp = Path.Combine(Path.GetTempPath(), "Laplacehub-update", "client-patches-extract-" + m.Version);
+            if (Directory.Exists(temp)) Directory.Delete(temp, true);
+            ZipFile.ExtractToDirectory(zipPath, temp);
+            var ca = Path.Combine(temp, "myCA.pem");
+            var caText = File.Exists(ca) ? File.ReadAllText(ca).Trim() : "";
+            bool caApplied = caText.Length > 0 &&
+                CaContains(Path.Combine(root, @"NIKKE\game\nikke_Data\Plugins\x86_64\intl_cacert.pem"), caText) &&
+                CaContains(Path.Combine(root, @"Launcher\intl_service\intl_cacert.pem"), caText);
+            bool launcherApplied = false;
+            var launcher = Path.Combine(root, "Launcher", "nikke_launcher.exe");
+            if (File.Exists(launcher))
+                launcherApplied = (FileVersionInfo.GetVersionInfo(launcher).FileVersion ?? "").Contains("841", StringComparison.Ordinal);
+            var sodium = Path.Combine(root, @"NIKKE\game\nikke_Data\Plugins\x86_64\sodium.dll");
+            long sodiumSize = File.Exists(sodium) ? new FileInfo(sodium).Length : 0;
+            return new ClientPatchStatus(caApplied, launcherApplied, sodiumSize, null);
+        }
+        catch (Exception ex)
+        {
+            return new ClientPatchStatus(false, false, 0, ex.Message);
+        }
+    }
+
+    public static async Task ApplyPatchesOnlyAsync(AppConfig cfg, ClientManifest m,
+        Action<LauncherLogLevel, string, string, string>? log, CancellationToken ct)
+    {
+        await ApplyPatchesAsync(cfg, m, null, log, ct);
+    }
+
+    public static Task<int> RestorePatchesAsync(AppConfig cfg)
+    {
+        var root = Root(cfg);
+        var files = new[]
+        {
+            Path.Combine(root, @"NIKKE\game\nikke_Data\Plugins\x86_64\intl_cacert.pem"),
+            Path.Combine(root, @"Launcher\intl_service\intl_cacert.pem"),
+            Path.Combine(root, "Launcher", "nikke_launcher.exe")
+        };
+        int restored = 0;
+        foreach (var file in files)
+        {
+            if (!File.Exists(file)) continue;
+            var dir = Path.GetDirectoryName(file)!;
+            var name = Path.GetFileName(file);
+            var bak = Directory.GetFiles(dir, name + ".bak-*").OrderByDescending(x => x).FirstOrDefault();
+            if (bak is null) continue;
+            File.Copy(bak, file, true);
+            restored++;
+        }
+        return Task.FromResult(restored);
+    }
+
+    static bool CaContains(string path, string ca)
+        => File.Exists(path) && File.ReadAllText(path).Contains(ca, StringComparison.Ordinal);
+
+    static void Backup(string path)
+    {
+        if (!File.Exists(path)) return;
+        var bak = path + ".bak-" + DateTime.Now.ToString("yyyyMMdd-HHmmss");
+        if (File.Exists(bak)) return;
+        File.Copy(path, bak, true);
+    }
+    static void WriteStamp(string root, string version, string source)
+    {
+        try
+        {
+            var json = JsonSerializer.Serialize(new
+            {
+                schema = 1,
+                version,
+                installedAt = DateTimeOffset.Now,
+                source
+            }, new JsonSerializerOptions { WriteIndented = true });
+            File.WriteAllText(Path.Combine(root, ".laplacehub-client.json"), json);
+        }
+        catch { }
+    }
+
+    static async Task<string> DownloadAsync(ClientArtifact artifact, string tag, ClientManifest m,
+        IProgress<SelfUpdateProgress>? progress,
+        Action<LauncherLogLevel, string, string, string>? log, CancellationToken ct)
+    {
+        // 分卷：逐卷下载 → 顺序拼接 → 整包 sha256 校验
+        if (artifact.Parts.Count > 0)
+            return await DownloadPartsAsync(artifact, tag, log, progress, ct);
+
+        var asset = new SelfUpdateAsset
+        {
+            Os = "win-x64",
+            Url = artifact.Url,
+            Size = artifact.Size,
+            Sha256 = artifact.Sha256
+        };
+        foreach (var prefix in m.Mirrors)
+        {
+            if (string.IsNullOrWhiteSpace(prefix)) continue;
+            asset.Mirrors.Add(prefix.TrimEnd('/') + "/" + artifact.Url);
+        }
+        return await SelfUpdateDownloader.DownloadAsync(asset, "client-" + tag, progress, log, ct);
+    }
+
+
+    public static async Task<string> DownloadPartsAsync(ClientArtifact artifact, string tag,
+        Action<LauncherLogLevel, string, string, string>? log,
+        IProgress<SelfUpdateProgress>? progress, CancellationToken ct)
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "Laplacehub-update", "client-" + tag);
+        Directory.CreateDirectory(dir);
+        var joined = Path.Combine(dir, "joined.zip");
+        if (File.Exists(joined)) File.Delete(joined);
+
+        long done = 0;
+        var total = artifact.Size > 0 ? artifact.Size : artifact.Parts.Sum(p => p.Size);
+
+        using (var output = File.Create(joined))
+        {
+            for (var i = 0; i < artifact.Parts.Count; i++)
+            {
+                var part = artifact.Parts[i];
+                var index = i;
+                var tmp = Path.Combine(dir, $"part{index:D3}");
+                if (File.Exists(tmp)) File.Delete(tmp);
+
+                log?.Invoke(LauncherLogLevel.Normal, "UPD-7002", "..", $"第 {i + 1}/{artifact.Parts.Count} 卷 · {part.Size / 1048576.0:0.0} MB");
+                var asset = new SelfUpdateAsset { Os = "win-x64", Url = part.Url, Size = part.Size, Sha256 = part.Sha256 };
+                await SelfUpdateDownloader.DownloadAsync(asset, $"client-{tag}-p{index:D3}",
+                    new Progress<SelfUpdateProgress>(p =>
+                    {
+                        progress?.Report(new SelfUpdateProgress
+                        {
+                            Received = done + p.Received,
+                            Total = total
+                        });
+                    }), log, ct);
+
+                // DownloadAsync 返回的是它自己的缓存路径；这里以 sha256 校验结果为准，把内容并进总文件
+                var cached = Path.Combine(Path.GetTempPath(), "Laplacehub-update", $"client-{tag}-p{index:D3}", "pkg.zip");
+                using (var input = File.OpenRead(cached))
+                    await input.CopyToAsync(output, ct);
+                done += new FileInfo(cached).Length;
+                File.Delete(cached);
+            }
+        }
+
+        var actual = SelfUpdateDownloader.Sha256File(joined);
+        if (!string.IsNullOrWhiteSpace(artifact.Sha256) &&
+            !string.Equals(actual, artifact.Sha256, StringComparison.OrdinalIgnoreCase))
+            throw new SelfUpdateException("UPD-7002", $"分卷拼接后校验失败：{actual[..12]}… ≠ {artifact.Sha256[..12]}…");
+
+        log?.Invoke(LauncherLogLevel.Success, "UPD-7002", "OK", $"分卷下载完成（{artifact.Parts.Count} 卷，{done / 1048576.0:0.0} MB）");
+        return joined;
+    }
+    static int Compare(string a, string b)
+    {
+        if (Version.TryParse(a, out var va) && Version.TryParse(b, out var vb)) return va.CompareTo(vb);
+        return string.Compare(a, b, StringComparison.OrdinalIgnoreCase);
+    }
+}

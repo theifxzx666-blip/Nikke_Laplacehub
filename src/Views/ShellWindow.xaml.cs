@@ -1,0 +1,894 @@
+using System.Windows;
+using System.Security.Cryptography;
+using System.Text;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media.Animation;
+using System.Windows.Controls.Primitives;
+using System.Windows.Media.Imaging;
+using System.Windows.Media;
+using Laplacehub.Core;
+using Laplacehub.Services;
+using Wpf.Ui.Controls;
+
+namespace Laplacehub.Views;
+
+public partial class ShellWindow : FluentWindow
+{
+    private readonly List<NavItem> _nav;
+    private readonly Dictionary<string, System.Windows.Controls.Button> _navButtons = new();
+    private readonly Dictionary<string, (Border Host, RotateTransform Arrow, ToggleButton Header)> _groupViews = new();
+    private NavItem? _selectedNav;
+    private readonly Dictionary<string, FrameworkElement> _pageCache = [];
+    private bool _syncingUserBox;
+
+    public ShellWindow()
+    {
+        InitializeComponent();
+
+        // 实测：本机 150% 缩放下 SystemParameters.WorkArea 返回的是物理像素而非 DIP，
+        // 直接当 DIP 用会让窗口宽度超出屏幕、右侧按钮被切。
+        // 必须在窗口句柄建立后（此时 TransformToDevice 可用）按实际缩放比换算一次。
+        SourceInitialized += (_, _) => FitToScreen();
+
+        // F5 全局刷新。放在 PreviewKeyDown 而非 InputBindings：输入框/表格里聚焦时也能触发
+        PreviewKeyDown += OnPreviewKeyDown;
+
+        _nav = FeatureRegistry.Discover().Select(m => new NavItem(m)).ToList();
+        LauncherState.Changed += () => Dispatcher.BeginInvoke(() =>
+        {
+            RefreshSessionUi();
+            ApplyGates();
+            // 服务端就绪且还没登录 → 用已存的账密自动连一次（用户先登录了客户端也能接上）
+            if (!LauncherState.ServerReady) _autoConnectTried = false;
+            else if (!_autoConnectTried && !AppServices.Session.IsLoggedIn) _ = AutoConnectOnStartupAsync();
+        });
+        LauncherState.AutoConnectRequested += () => Dispatcher.BeginInvoke(async () => await TryAutoConnectAsync());
+        LauncherState.PageRequested += id => Dispatcher.BeginInvoke(() =>
+        {
+            var target = _nav.FirstOrDefault(n => n.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
+            if (target is not null) ShowPage(target);
+        });
+        BuildNavGroups();
+        MaybeScreenshot();
+
+        LogList.ItemsSource = AppServices.Log.Entries;
+        AppServices.Log.Added += OnLogAdded;
+        AppServices.Session.Changed += OnSessionChanged;
+
+
+        ApplyBackground();
+        RefreshSessionUi();
+        var cfgOffline = ConfigStore.Load();
+        ChkOffline.IsChecked = cfgOffline?.OfflineMode == true;
+        LauncherState.SetOffline(cfgOffline?.OfflineMode == true);
+        if (!string.IsNullOrWhiteSpace(App.UpdatedFrom))
+            AppServices.Log.Success($"已更新 v{App.UpdatedFrom} → v{SelfUpdateChecker.CurrentVersion}");
+        if (!string.IsNullOrWhiteSpace(App.RolledBackTo))
+            AppServices.Log.Success($"已回滚到 v{App.RolledBackTo}");
+
+        // 冷启动固定回「启动」页；--page 只给截图/诊断用。
+        var launch = _nav.FirstOrDefault(n => n.Id.Equals("launch", StringComparison.OrdinalIgnoreCase)) ?? _nav.FirstOrDefault();
+        if (launch is not null) ShowPage(launch);
+        SelectPageFromArgs();
+        ApplyGates();
+
+        Loaded += (_, _) =>
+        {
+            UpdateCacheStatus();
+            if (_refreshOnce) _ = RunRefreshOnceAsync();
+            _ = AutoConnectOnStartupAsync();
+
+            // 诊断：--dialog-demo 弹出「确认更新」对话框，配合 LH_DIALOG_SHOT 截图验收配色
+            if (Environment.GetCommandLineArgs().Any(a => a.Equals("--hosts-demo", StringComparison.OrdinalIgnoreCase)))
+                Dispatcher.BeginInvoke(() => new HostsWindow { Owner = this }.ShowDialog());
+
+            if (Environment.GetCommandLineArgs().Any(a => a.Equals("--check-demo", StringComparison.OrdinalIgnoreCase)))
+                Dispatcher.BeginInvoke(() => new CheckReportWindow(ConfigStore.Load() ?? new AppConfig()) { Owner = this }.ShowDialog());
+
+            if (Environment.GetCommandLineArgs().Any(a => a.Equals("--dialog-demo", StringComparison.OrdinalIgnoreCase)))
+                Dispatcher.BeginInvoke(() => AppDialog.Confirm(this, "确认更新",
+                    "Laplacehub 将更新到 v1.20.0\n\n更新包：58.9 MB\n更新会关闭并重启工作台，游戏不受影响。\n安装目录：" + AppContext.BaseDirectory));
+            // 启动即做一次版本检查（管理器 + 服务端），结果缓存 10 分钟给「更新与版本对齐」页复用
+            var cfgWatch = ConfigStore.Load();
+            if (cfgWatch is { SelfUpdateAutoCheck: true } && !LauncherState.OfflineMode)
+                _ = Task.Run(async () =>
+                {
+                    await Task.Delay(3000);
+                    await VersionWatch.CheckAsync(cfgWatch);
+                });
+        };
+    }
+
+    /// <summary>启动时自动登录只尝试一次：没有存凭据、服务端没起、或已经登录过都直接跳过。</summary>
+    private bool _autoConnectTried;
+
+    private async Task AutoConnectOnStartupAsync()
+    {
+        if (_autoConnectTried || AppServices.Session.IsLoggedIn) return;
+
+        var cfg = ConfigStore.Load();
+        if (cfg is null || string.IsNullOrWhiteSpace(cfg.GmUser) || string.IsNullOrWhiteSpace(cfg.GmPassword))
+            return;
+
+        // 先占位再等：Loaded 和 ServerReady 变化会同时叫到这里，不先置位就会连两次
+        _autoConnectTried = true;
+
+        // 服务端起监听有先后：最多等 15 秒。不能只看 ServerReady —— 直接 --page 进别页时启动页没 Loaded，
+        // 那个标志永远不会置位；这里补端口探测，端口有人听就当作服务端在跑。
+        for (var i = 0; i < 15 && !LauncherState.ServerReady && NetInfo.ListenerOwner(cfg.ServerPort) is null; i++)
+            await Task.Delay(1000);
+
+        var portAlive = NetInfo.ListenerOwner(cfg.ServerPort) is not null;
+        if ((!LauncherState.ServerReady && !portAlive) || AppServices.Session.IsLoggedIn) return;
+        AppServices.Log.Info("检测到已保存的 GM 凭据，自动连接服务端", "auto-connect with saved credentials");
+        await TryAutoConnectAsync();
+    }
+
+    /// <summary>调试用：<c>--refresh-once</c> 启动 1.5 秒后自动点一次刷新，便于截图核对效果。</summary>
+    private readonly bool _refreshOnce = Environment.GetCommandLineArgs()
+        .Any(a => a.Equals("--refresh-once", StringComparison.OrdinalIgnoreCase));
+
+    private async Task RunRefreshOnceAsync()
+    {
+        await Task.Delay(1500);
+        string summary;
+        try
+        {
+            summary = await RefreshAllAsync();
+        }
+        catch (Exception ex)
+        {
+            summary = "REFRESH_FAILED " + ex;
+            AppServices.Log.Error("自动刷新异常：" + ex.Message);
+        }
+
+        // 把结果落到文件，方便无人值守验证（界面上抓不到就走这里）
+        try
+        {
+            string dir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Laplacehub");
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(Path.Combine(dir, "refresh-once.txt"),
+                $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {summary}");
+        }
+        catch { /* 写不进去不影响主流程 */ }
+    }
+
+    /// <summary>开发期用：<c>--page &lt;模块 Id&gt;</c> 直接打开指定页（例如 gears），方便截图核对。</summary>
+    private void SelectPageFromArgs()
+    {
+        var args = Environment.GetCommandLineArgs();
+        int i = Array.FindIndex(args, a => a.Equals("--page", StringComparison.OrdinalIgnoreCase));
+        if (i < 0 || i + 1 >= args.Length) return;
+
+        var item = _nav.FirstOrDefault(n => n.Id.Equals(args[i + 1], StringComparison.OrdinalIgnoreCase));
+        if (item is not null) ShowPage(item);
+    }
+
+    /// <summary>把窗口限制在工作区内并居中。</summary>
+    private void FitToScreen()
+    {
+        // SystemParameters.WorkArea 在 WPF 中已经是 DIP，与 Width/Height 同单位，不能再除缩放比。
+        // （早期版本错误地除以 TransformToDevice.M11，导致 150% 缩放下窗口只有工作区的 65%。）
+        var wa = SystemParameters.WorkArea;
+        double areaW = wa.Width > 0 ? wa.Width : 1280;
+        double areaH = wa.Height > 0 ? wa.Height : 800;
+
+        Width = Math.Min(1340, areaW - 24);
+        Height = Math.Min(880, areaH - 24);
+
+        Left = Math.Max(0, wa.Left + (areaW - Width) / 2);
+        Top = Math.Max(0, wa.Top + (areaH - Height) / 2);
+    }
+
+    // ───────────────────────────── 会话 ─────────────────────────────
+
+    private void OnSessionChanged()
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(() => { RefreshSessionUi(); ApplyGates(); });
+            return;
+        }
+        RefreshSessionUi();
+        ApplyGates();
+    }
+
+    private void RefreshSessionUi()
+    {
+        var s = AppServices.Session;
+
+        _syncingUserBox = true;
+        UserBox.ItemsSource = null;
+        UserBox.ItemsSource = s.Users;
+        UserBox.SelectedItem = s.CurrentUser;
+        UserBox.IsEnabled = s.IsLoggedIn;
+        _syncingUserBox = false;
+
+        // 用户名/UID 比下拉宽度长时鼠标悬停看全文，别让人猜被截掉的是什么
+        UserBox.ToolTip = s.CurrentUser is null
+            ? "选择目标用户（GM 命令的 p1）"
+            : $"当前用户：{s.CurrentUser.Display}（点开切换）";
+
+        if (s.IsLoggedIn)
+        {
+            ConnState.Text = $"已连接 · {s.Users.Count} 个用户";
+            ConnHint.Text = "已连接 GM";
+            ConnDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "StatusOkBrush");
+        }
+        else if (LauncherState.GmConnecting)
+        {
+            ConnState.Text = "连接中…";
+            ConnHint.Text = "正在连接 GM";
+            ConnDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "StatusWarnBrush");
+        }
+        else if (!string.IsNullOrWhiteSpace(LauncherState.GmError))
+        {
+            ConnState.Text = "连接失败";
+            ConnHint.Text = "连接失败：" + LauncherState.GmError;
+            ConnDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "StatusWarnBrush");
+        }
+        else
+        {
+            ConnState.Text = "未连接";
+            ConnHint.Text = LauncherState.ServerReady ? "服务端已就绪，右上角登录 GM" : "先启动服务端，再登录 GM";
+            ConnDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "StatusBadBrush");
+        }
+        BtnLogin.Content = s.IsLoggedIn ? "重登" : "登录";
+        BtnLogout.Visibility = s.IsLoggedIn ? Visibility.Visible : Visibility.Collapsed;
+        BtnReconnect.Visibility = s.IsLoggedIn ? Visibility.Visible : Visibility.Collapsed;
+        BtnReconnect.IsEnabled = s.CurrentUser is not null;
+        ApplyGates();
+    }
+
+    /// <summary>
+    /// 让目标账号的客户端退回标题界面（会话失效），重新登录后会重新拉取数据。
+    /// 固定用「会话失效」这一种方式：客户端对 kicked-session 的反应就是回标题，另两种只会重试不刷新。
+    /// </summary>
+    private async void BtnReconnect_Click(object sender, RoutedEventArgs e)
+    {
+        if (AppServices.Session.CurrentUser is null)
+        {
+            AppServices.Log.Warn("请先在右上角选择目标用户");
+            return;
+        }
+
+        BtnReconnect.IsEnabled = false;
+        try { await AppServices.Session.ForceReconnectAsync(10, "alert"); }
+        finally { BtnReconnect.IsEnabled = true; }
+    }
+
+    private void UserBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_syncingUserBox) return;
+
+        var user = UserBox.SelectedItem as GameUser;
+        AppServices.Session.SetCurrentUser(user);
+        AppServices.SaveSettings();
+        AppServices.Log.Info(user is null ? "已取消目标用户" : $"目标用户切换为 {user.Display}");
+    }
+
+    private async void BtnRefreshAll_Click(object sender, RoutedEventArgs e) => await RefreshAllAsync();
+
+    private async void OnPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.F5) return;
+        e.Handled = true;
+        await RefreshAllAsync();
+    }
+
+    /// <summary>
+    /// 一键刷新：重拉用户列表 → 校正存档路径 → 丢弃所有页面缓存并重建当前页。
+    ///
+    /// <para>
+    /// 之所以要重建页面而不是只发事件：各页数据都在 <c>Loaded</c> 里读，页面实例被
+    /// <see cref="_pageCache"/> 缓存着，切回去不会再走 <c>Loaded</c>。想让它重新读盘，
+    /// 只能把实例丢掉重建。代价是丢失页面临时状态（筛选、选中行），换取「看到的都是最新的」。
+    /// </para>
+    /// </summary>
+    private async Task<string> RefreshAllAsync()
+    {
+        var log = AppServices.Log;
+        var session = AppServices.Session;
+
+        string userPart;
+        if (session.IsLoggedIn)
+        {
+            try
+            {
+                await session.ReloadUsersAsync();
+                userPart = $"{session.Users.Count} 个用户";
+            }
+            catch (Exception ex)
+            {
+                log.Warn("刷新用户失败：" + ex.Message);
+                userPart = "用户列表刷新失败";
+            }
+        }
+        else
+        {
+            userPart = "未登录";
+        }
+
+        // 存档：现路径还有效就复用，失效才重新探测（避免每次刷新都去扫盘）
+        string dbPart;
+        string? cur = AppServices.Archive.DbPath;
+        if (cur is not null && File.Exists(cur))
+            dbPart = "存档路径无变化";
+        else if (AppServices.Archive.Locate(
+                     string.IsNullOrWhiteSpace(AppServices.Settings.DbPath) ? null : AppServices.Settings.DbPath,
+                     scanDrives: false))
+        {
+            AppServices.Settings.DbPath = AppServices.Archive.DbPath!;
+            AppServices.SaveSettings();
+            dbPart = "已重新定位存档";
+        }
+        else
+        {
+            dbPart = "存档未找到";
+        }
+
+        RebuildAllPages();
+        UpdateCacheStatus();
+
+        string summary = $"已刷新 · {userPart} · {dbPart}";
+        log.Success(summary);
+        return summary;
+    }
+
+    /// <summary>丢弃全部页面实例，当前页立刻重建，其余页下次切入时重建。</summary>
+    private void RebuildAllPages()
+    {
+        _pageCache.Clear();
+        if (_selectedNav is not null) ShowPage(_selectedNav);
+    }
+
+    private void ShowLogin()
+    {
+        if (!LoginWindow.ShowAndLogin(this)) return;
+        RefreshSessionUi();
+        ApplyGates();
+        UpdateCacheStatus();
+    }
+
+    void RefreshEnvUi()
+    {
+        if (EnvState is null) return;
+        var r = LauncherState.EnvReport;
+        if (r is null)
+        {
+            // 自检没回来（超时/异常）也不要一直卡在「检查中」，给个可点的兜底文案
+            EnvState.Text = "环境未检测 · 点此体检";
+            EnvState.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty, "StatusWarnBrush");
+            return;
+        }
+        EnvState.Text = r.AllOk ? "环境正常" : $"{r.IssueCount} 项待处理";
+        EnvState.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty,
+            r.AllOk ? "TextSecondaryBrush" : "StatusWarnBrush");
+    }
+
+    private void EnvState_Click(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        if (LauncherState.EnvReport is null) return;
+        new CheckReportWindow(ConfigStore.Load() ?? new AppConfig()) { Owner = this }.ShowDialog();
+    }
+
+    private void ChkOffline_Click(object sender, RoutedEventArgs e)
+    {
+        var cfg = ConfigStore.Load() ?? new AppConfig();
+        cfg.OfflineMode = ChkOffline.IsChecked == true;
+        ConfigStore.Save(cfg);
+        LauncherState.SetOffline(cfg.OfflineMode);
+        AppServices.Log.Info(cfg.OfflineMode ? "离线模式已开启：跳过所有联网检查" : "离线模式已关闭");
+    }
+
+    /// <summary>
+    /// 一键结束：彻底关掉私服客户端、启动器和 EpinelPS 服务端。
+    /// 测试时反复改数据要清场，省得一个个去任务管理器里点。
+    /// </summary>
+    public void KillAllProcesses()
+    {
+        if (System.Windows.MessageBox.Show("结束 NIKKE 客户端、启动器与 EpinelPS 服务端进程？", "一键结束", System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxImage.Warning) != System.Windows.MessageBoxResult.Yes) return;
+        string[] targets = ["NIKKE", "nikke", "nikke_launcher", "Launcher", "EpinelPS"];
+        List<string> killed = [];
+
+        foreach (string name in targets)
+        {
+            foreach (System.Diagnostics.Process process in System.Diagnostics.Process.GetProcessesByName(name))
+            {
+                try
+                {
+                    process.Kill(true);
+                    killed.Add(name);
+                }
+                catch
+                {
+                    // 有些进程没权限或已经退出，忽略
+                }
+            }
+        }
+
+        string summary = killed.Count == 0 ? "没有找到需要结束的进程" : "已结束：" + string.Join("、", killed.Distinct());
+        AppServices.Log.Info(summary, "kill all processes");
+        AppDialog.Info(this, "一键结束", summary);
+    }
+    private void BtnLogin_Click(object sender, RoutedEventArgs e) => ShowLogin();
+
+    private async Task TryAutoConnectAsync()
+    {
+        if (AppServices.Session.IsLoggedIn) return;
+        var cfg = ConfigStore.Load();
+        if (cfg is null || string.IsNullOrWhiteSpace(cfg.GmUser) || string.IsNullOrWhiteSpace(cfg.GmPassword))
+        {
+            LauncherState.SetGmError(null);
+            return;
+        }
+
+        LauncherState.SetGmConnecting(true);
+        LauncherState.SetGmError(null);
+        try
+        {
+            var raw = ProtectedData.Unprotect(Convert.FromBase64String(cfg.GmPassword), null, DataProtectionScope.CurrentUser);
+            var pwd = Encoding.UTF8.GetString(raw);
+            var baseUrl = string.IsNullOrWhiteSpace(AppServices.Settings.BaseUrl) ? "https://localhost" : AppServices.Settings.BaseUrl;
+            var (ok, msg) = await AppServices.Session.LoginAsync(baseUrl, cfg.GmUser, pwd, AppServices.Settings.LastUserId);
+            if (!ok) LauncherState.SetGmError(string.IsNullOrWhiteSpace(msg) ? "登录失败" : msg);
+            else { AppServices.SaveSettings(); AppServices.Log.Success("已连接 GM"); }
+        }
+        catch (Exception ex)
+        {
+            LauncherState.SetGmError(ex.Message);
+        }
+        finally
+        {
+            LauncherState.SetGmConnecting(false);
+        }
+    }
+
+    private void BtnLogout_Click(object sender, RoutedEventArgs e)
+    {
+        AppServices.Session.Invalidate();
+        RefreshSessionUi();
+    }
+
+    // ───────────────────────────── 导航 ─────────────────────────────
+
+    private void BuildNavGroups()
+    {
+        NavStack.Children.Clear();
+        _navButtons.Clear();
+        _groupViews.Clear();
+
+        var defs = new (string Key, string Title, string[] Ids)[]
+        {
+            ("launcher", "启动器", new[] { "launch", "update" }),
+            ("players", "玩家数据", new[] { "playerdata", "items", "characters" }),
+            ("config", "游戏配置", new[] { "events", "gears", "soloraid", "union", "gacha" }),
+            ("tools", "工具", new[] { "commands", "archive", "settings" })
+        };
+
+        var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var def in defs)
+        {
+            var items = _nav.Where(n => def.Ids.Contains(n.Id, StringComparer.OrdinalIgnoreCase))
+                .OrderBy(n => Array.FindIndex(def.Ids, id => id.Equals(n.Id, StringComparison.OrdinalIgnoreCase)))
+                .ToList();
+            foreach (var item in items) used.Add(item.Id);
+            if (items.Count > 0) AddGroup(def.Key, def.Title, items);
+        }
+
+        var leftovers = _nav.Where(n => !used.Contains(n.Id)).ToList();
+        if (leftovers.Count > 0) AddGroup("other", "其他", leftovers);
+    }
+
+    private void ApplyGates()
+    {
+        var server = LauncherState.ServerReady;
+        var logged = AppServices.Session.IsLoggedIn;
+        var enabled = server && logged;
+        foreach (var id in new[] { "items", "characters", "gears", "events", "soloraid", "union", "gacha", "commands", "archive" })
+        {
+            if (_navButtons.TryGetValue(id, out var button))
+            {
+                button.IsEnabled = enabled;
+                button.Opacity = enabled ? 1 : 0.45;
+                button.ToolTip = !server ? "先启动服务端" : !logged ? "先登录 GM" : null;
+            }
+        }
+    }
+
+    private void AddGroup(string key, string title, List<NavItem> items)
+    {
+        var collapseAll = Environment.GetCommandLineArgs()
+            .Any(a => a.Equals("--collapse-all", StringComparison.OrdinalIgnoreCase));
+        var collapsed = collapseAll || AppServices.Settings.CollapsedGroups
+            .Contains(key, StringComparer.OrdinalIgnoreCase);
+        var expanded = !collapsed;
+
+        var header = new ToggleButton
+        {
+            IsChecked = expanded,
+            Height = 28,
+            Margin = new Thickness(0, 4, 0, 2),
+            Padding = new Thickness(7, 0, 6, 0),
+            Background = Brushes.Transparent,
+            BorderThickness = new Thickness(0),
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Cursor = Cursors.Hand
+        };
+
+        var titleText = new System.Windows.Controls.TextBlock
+        {
+            Text = title,
+            FontSize = 10.5,
+            Opacity = 0.84,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        // 箭头单独浮在右侧，不做按钮内容的一部分：
+        // 之前塞进按钮 Grid 里，按钮模板不拉伸内容时箭头就贴着文字，看起来像「启动器▾」连在一起。
+        var arrow = new System.Windows.Shapes.Path
+        {
+            Data = Geometry.Parse("M 0 0 L 4 4 L 8 0"),
+            Stroke = (Brush)FindResource("TextFillColorSecondaryBrush"),
+            StrokeThickness = 1.3,
+            Width = 8,
+            Height = 6,
+            Stretch = Stretch.None,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 10, 0),
+            IsHitTestVisible = false,
+            RenderTransformOrigin = new Point(0.5, 0.5),
+            RenderTransform = new RotateTransform(expanded ? 0 : -90)
+        };
+        header.Content = titleText;
+        header.Padding = new Thickness(7, 0, 24, 0);
+
+        // ToggleButton 的默认模板会画一个方框指示器（截图里那个空方块），
+        // 换成只渲染文字的极简模板。
+        var plainTemplate = new ControlTemplate(typeof(ToggleButton));
+        var border = new FrameworkElementFactory(typeof(Border));
+        border.SetValue(Border.BackgroundProperty, Brushes.Transparent);
+        var presenter = new FrameworkElementFactory(typeof(ContentPresenter));
+        presenter.SetValue(ContentPresenter.HorizontalAlignmentProperty, HorizontalAlignment.Left);
+        presenter.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Center);
+        border.AppendChild(presenter);
+        plainTemplate.VisualTree = border;
+        header.Template = plainTemplate;
+        header.Focusable = false;
+
+        var headerHost = new Grid();
+        headerHost.Children.Add(header);
+        headerHost.Children.Add(arrow);
+
+        var itemPanel = new StackPanel();
+        foreach (var item in items)
+        {
+            var button = new System.Windows.Controls.Button
+            {
+                Height = 34,
+                Margin = new Thickness(0, 1, 0, 1),
+                Padding = new Thickness(10, 0, 8, 0),
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                Background = Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                Tag = item,
+                ToolTip = item.Title
+            };
+            var content = new StackPanel { Orientation = Orientation.Horizontal };
+            content.Children.Add(new SymbolIcon
+            {
+                Symbol = item.Icon,
+                FontSize = 16,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            content.Children.Add(new System.Windows.Controls.TextBlock
+            {
+                Text = item.Title,
+                FontSize = 13,
+                Margin = new Thickness(10, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            button.Content = content;
+            button.Click += (_, _) => ShowPage(item);
+            _navButtons[item.Id] = button;
+            itemPanel.Children.Add(button);
+        }
+
+        var host = new Border
+        {
+            Child = itemPanel,
+            ClipToBounds = true,
+            Height = expanded ? double.NaN : 0,
+            Background = Brushes.Transparent
+        };
+
+        var rotation = (RotateTransform)arrow.RenderTransform;
+        header.Click += (_, _) =>
+        {
+            var expand = header.IsChecked == true;
+            var current = host.ActualHeight;
+            host.BeginAnimation(HeightProperty, null);
+            host.Height = current;
+
+            host.Height = double.NaN;
+            host.Measure(new Size(Math.Max(1, host.ActualWidth), double.PositiveInfinity));
+            var target = expand ? host.DesiredSize.Height : 0;
+            host.Height = current;
+
+            var anim = new DoubleAnimation(current, target, TimeSpan.FromMilliseconds(120))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseInOut },
+                FillBehavior = FillBehavior.Stop
+            };
+            anim.Completed += (_, _) => host.Height = expand ? double.NaN : 0;
+            host.BeginAnimation(HeightProperty, anim);
+
+            var angle = expand ? 0 : -90;
+            rotation.BeginAnimation(RotateTransform.AngleProperty,
+                new DoubleAnimation(angle, TimeSpan.FromMilliseconds(120))
+                {
+                    EasingFunction = new CubicEase { EasingMode = EasingMode.EaseInOut },
+                    FillBehavior = FillBehavior.Stop
+                });
+            rotation.Angle = angle;
+
+            var groups = AppServices.Settings.CollapsedGroups;
+            groups.RemoveAll(g => g.Equals(key, StringComparison.OrdinalIgnoreCase));
+            if (!expand) groups.Add(key);
+            AppServices.SaveSettings();
+        };
+
+        var group = new StackPanel();
+        group.Children.Add(headerHost);
+        group.Children.Add(host);
+        NavStack.Children.Add(group);
+        _groupViews[key] = (host, rotation, header);
+    }
+
+    private void ShowPage(NavItem item)
+    {
+        _selectedNav = item;
+        foreach (var (id, button) in _navButtons)
+        {
+            var selected = id.Equals(item.Id, StringComparison.OrdinalIgnoreCase);
+            button.Background = selected
+                ? new SolidColorBrush(Color.FromArgb(52, 0, 120, 212))
+                : Brushes.Transparent;
+            if (selected) button.Foreground = (Brush)FindResource("TextFillColorPrimaryBrush");
+            else button.ClearValue(ForegroundProperty);
+        }
+
+        if (!_pageCache.TryGetValue(item.Id, out var view))
+        {
+            try
+            {
+                view = item.Module.CreateView();
+                _pageCache[item.Id] = view;
+            }
+            catch (Exception ex)
+            {
+                AppServices.Log.Error($"打开「{item.Title}」失败：{ex.Message}");
+                return;
+            }
+        }
+
+        PageHost.Content = view;
+    }
+
+    private void MaybeScreenshot()
+    {
+        var args = Environment.GetCommandLineArgs();
+        int i = Array.FindIndex(args, a => a.Equals("--shot", StringComparison.OrdinalIgnoreCase));
+        if (i < 0 || i + 1 >= args.Length) return;
+        var path = args[i + 1];
+
+        Loaded += async (_, _) =>
+        {
+            var delay = int.TryParse(Environment.GetEnvironmentVariable("LH_SHOT_DELAY"), out var d) ? Math.Clamp(d, 200, 60000) : 1500;
+            await Task.Delay(delay);
+            try
+            {
+                var dpi = VisualTreeHelper.GetDpi(this);
+                var bmp = new RenderTargetBitmap(
+                    Math.Max(1, (int)(ActualWidth * dpi.DpiScaleX)),
+                    Math.Max(1, (int)(ActualHeight * dpi.DpiScaleY)),
+                    96 * dpi.DpiScaleX, 96 * dpi.DpiScaleY, PixelFormats.Pbgra32);
+                bmp.Render(this);
+                var enc = new PngBitmapEncoder();
+                enc.Frames.Add(BitmapFrame.Create(bmp));
+                using var fs = File.Create(path);
+                enc.Save(fs);
+            }
+            catch { }
+            Application.Current.Shutdown();
+        };
+    }
+    // ───────────────────────────── 日志 ─────────────────────────────
+
+    private void OnLogAdded(LogEntry entry)
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(() => OnLogAdded(entry));
+            return;
+        }
+        LastLog.Text = $"{entry.TimeText}  {entry.Text}";
+    }
+
+    private void BtnAbout_Click(object sender, RoutedEventArgs e) => AboutDialogs.ShowAbout(this);
+
+    private void BtnToggleLog_Click(object sender, RoutedEventArgs e)
+    {
+        bool showing = LogList.Visibility == Visibility.Visible;
+        LogList.Visibility = showing ? Visibility.Collapsed : Visibility.Visible;
+        BtnToggleLog.Content = showing ? "显示日志" : "隐藏日志";
+
+        if (!showing && LogList.Items.Count > 0)
+            LogList.ScrollIntoView(LogList.Items[^1]);
+    }
+
+    private void BtnClearLog_Click(object sender, RoutedEventArgs e) => AppServices.Log.Clear();
+
+    // ───────────────────────────── 缓存状态 ─────────────────────────────
+
+    /// <summary>
+    /// 预载入全部游戏数据。已有缓存且未过期时不会发网络请求。
+    /// 并发限制为 3，避免把服务端打满。
+    /// </summary>
+    public async Task PreloadAsync(bool forceRefresh = false)
+    {
+        if (!AppServices.Session.IsLoggedIn) return;
+
+        var types = Data.GameDataTypes.All.Select(x => x.Type).ToList();
+        using var gate = new SemaphoreSlim(3);
+
+        var tasks = types.Select(async type =>
+        {
+            await gate.WaitAsync();
+            try
+            {
+                await AppServices.Catalog.GetAsync(AppServices.Session.Api, type, forceRefresh);
+            }
+            catch (Exception ex)
+            {
+                AppServices.Log.Warn($"预载入 {Data.GameDataTypes.TitleOf(type)} 失败：{ex.Message}");
+            }
+            finally
+            {
+                gate.Release();
+                UpdateCacheStatus();
+            }
+        });
+
+        await Task.WhenAll(tasks);
+        UpdateCacheStatus();
+    }
+
+    /// <summary>刷新顶部缓存状态文案（预载入完成后调用）。</summary>
+    public void UpdateCacheStatus()
+    {
+        int total = 0, loaded = 0;
+        DateTime? latest = null;
+
+        foreach (var (type, _) in Data.GameDataTypes.All)
+        {
+            total++;
+            int n = AppServices.Catalog.CachedCount(type);
+            if (n <= 0) continue;
+            loaded++;
+            var at = AppServices.Catalog.CachedAt(type);
+            if (at is not null && (latest is null || at > latest)) latest = at;
+        }
+
+        CacheStatus.Text = loaded == 0
+            ? "缓存：未载入"
+            : $"缓存：{loaded}/{total} 类 · {(latest is null ? "" : Ago(latest.Value))}";
+    }
+
+    private static string Ago(DateTime t)
+    {
+        var d = DateTime.Now - t;
+        if (d.TotalMinutes < 1) return "刚刚";
+        if (d.TotalHours < 1) return $"{(int)d.TotalMinutes} 分钟前";
+        if (d.TotalDays < 1) return $"{(int)d.TotalHours} 小时前";
+        return $"{(int)d.TotalDays} 天前";
+    }
+
+    // ───────────────────────────── 背景 ─────────────────────────────
+
+    /// <summary>按设置应用背景：系统 Mica / 自定义图片 + 模糊 + 暗化 / 纯色。</summary>
+    public void ApplyBackground()
+    {
+        var s = AppServices.Settings;
+        bool dark = ThemeService.IsDark;
+
+        switch (s.BackgroundMode)
+        {
+            case "image":
+            {
+                BgScrim.Visibility = Visibility.Collapsed;
+                var img = AppServices.Background.LoadBlurred(s.BackgroundImage, Math.Clamp(s.BackgroundBlur, 0, 40));
+                if (img is null)
+                {
+                    // 图读不到就退回系统背景（拿不到 Mica 时是实色），不让窗口变全白
+                    BgImage.Visibility = Visibility.Collapsed;
+                    BgTint.Opacity = 0;
+                    BackdropService.Apply(this);
+                    return;
+                }
+
+                WindowBackdropType = WindowBackdropType.None;
+                Background = new SolidColorBrush(dark
+                    ? Color.FromRgb(0x14, 0x14, 0x18)
+                    : Color.FromRgb(0xF3, 0xF3, 0xF3));
+
+                BgImage.Source = img;
+                BgImage.Visibility = Visibility.Visible;
+                BgBlur.Radius = 0;   // 模糊已在 BackgroundService 里预渲染并缓存，这里不再实时采样
+
+                // 浅色主题下暗图会把窗口边缘（面板外那 10px）压成黑边，
+                // 这里改成「图压到很淡 + 白色提亮」，只当纹理用，边缘保持在浅色
+                BgImage.Opacity = dark ? 0.9 : 0.22;
+                BgTint.Fill = dark ? Brushes.Black : Brushes.White;
+                BgTint.Opacity = dark
+                    ? Math.Clamp(s.BackgroundDim, 0, 80) / 100.0
+                    : Math.Clamp(0.55 + s.BackgroundDim / 100.0 * 0.3, 0, 0.85);
+                break;
+            }
+
+            case "solid":
+            {
+                WindowBackdropType = WindowBackdropType.None;
+                BgImage.Visibility = Visibility.Collapsed;
+                BgTint.Opacity = 0;
+                BgScrim.Visibility = Visibility.Collapsed;
+                var solid = SafeBrush(s.BackgroundColor);
+                // 浅色主题配深色纯底同样会割裂：深底在浅色下改用页面浅灰
+                Background = !dark && IsDarkBrush(solid)
+                    ? (Brush)FindResource("WindowScrim")
+                    : solid;
+                break;
+            }
+
+            default: // system
+            {
+                BgImage.Visibility = Visibility.Collapsed;
+                BgTint.Opacity = 0;
+                BgScrim.Visibility = Visibility.Visible;
+                BackdropService.Apply(this);
+                // 系统提供 Mica/Acrylic 时，遮罩降到 0.45 让模糊透出来；纯色兜底时保持满遮罩保证对比度
+                BgScrim.Opacity = BackdropService.Preferred == Wpf.Ui.Controls.WindowBackdropType.None ? 1 : 0.45;
+                break;
+            }
+        }
+    }
+
+    static bool IsDarkBrush(Brush b)
+    {
+        if (b is not SolidColorBrush { Color: var c }) return false;
+        return 0.299 * c.R + 0.587 * c.G + 0.114 * c.B < 110;
+    }
+
+    private static Brush SafeBrush(string hex)
+    {
+        try { return new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex)); }
+        catch { return new SolidColorBrush(Color.FromRgb(0x1B, 0x1B, 0x1F)); }
+    }
+
+    // Windows 11 原生圆角：无边框窗口也能拿到系统级圆角，不用 AllowsTransparency。
+    [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+    static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+        try
+        {
+            var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+            int round = 2; // DWMWCP_ROUND
+            DwmSetWindowAttribute(hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, ref round, sizeof(int));
+        }
+        catch { }
+    }}

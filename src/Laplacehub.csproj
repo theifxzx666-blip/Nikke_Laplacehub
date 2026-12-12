@@ -1,0 +1,64 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <AssemblyName>Laplacehub</AssemblyName>
+    <RootNamespace>Laplacehub</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- exe / 任务栏 / 资源管理器显示的图标 -->
+    <ApplicationIcon>Resources\laplacehub.ico</ApplicationIcon>
+    <Version>1.37.0</Version>
+    <FileVersion>1.37.0.0</FileVersion>
+    <Product>Laplacehub</Product>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <SatelliteResourceLanguages>zh-Hans;en</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Remove="bootstrap-1.18.4\**" />
+    <Page Remove="bootstrap-1.18.4\**" />
+    <ApplicationDefinition Remove="bootstrap-1.18.4\**" />
+    <Resource Remove="bootstrap-1.18.4\**" />
+    <EmbeddedResource Remove="bootstrap-1.18.4\**" />
+    <None Remove="bootstrap-1.18.4\**" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- WPF 的隐式 using 集合不含 System.IO，这里补齐全局 using -->
+    <Using Include="System.IO" />
+    <Using Include="System.Threading.Tasks" />
+    <Using Include="System.Collections.ObjectModel" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="WPF-UI" Version="4.3.0" />
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0" />
+    <PackageReference Include="System.Management" Version="8.0.0" />
+    <!-- I4：组合根/DI/配置/日志抽象用官方宿主栈，不再手写 -->
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="11.0.1" />
+    <PackageReference Include="Microsoft.Extensions.Options" Version="11.0.1" />
+    <!-- I2：成熟日志栈（人读 + JSONL 双 sink），不再自写滚动/格式化 -->
+    <PackageReference Include="Serilog" Version="4.4.2" />
+    <PackageReference Include="Serilog.Sinks.File" Version="8.0.0" />
+    <PackageReference Include="Serilog.Formatting.Compact" Version="3.1.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Resources\gm_names.json" />
+    <EmbeddedResource Include="Resources\gm_char_tids.json" />
+    <!-- 客户端 Locale_*.lss 里导出的「key → 中文名」，用于把 boss 的原始 key 翻成中文 -->
+    <EmbeddedResource Include="name_map.json" />
+    <EmbeddedResource Include="Resources\gacha_catalog.json" />
+    <EmbeddedResource Include="Resources\jukebox_ids.json" />
+    <!-- 同一份 ico 交给 WPF 打包，窗口标题栏 / 侧边栏用 pack URI 取 -->
+    <Resource Include="Resources\**" />
+  </ItemGroup>
+
+</Project>

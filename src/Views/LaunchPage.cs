@@ -1,0 +1,458 @@
+using System.Diagnostics;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Shapes;
+using System.Windows.Threading;
+using Laplacehub.Core;
+using Laplacehub.Services;
+
+namespace Laplacehub.Views;
+
+/// <summary>
+/// 启动页：四格状态（服务端 / 端口 / 客户端 / 启动器）+ 双端按钮 + 日志三合一。
+/// 日志区是整个页面唯一的滚动体：运行日志、服务端 console、操作记录各一个 Tab，
+/// 不再把「最近日志」「上次操作结果」拆成两张卡。
+/// </summary>
+public sealed class LaunchPage : UserControl
+{
+    readonly AppConfig _cfg = ConfigStore.Load() ?? new AppConfig();
+    readonly DispatcherTimer _timer;
+
+    TextBlock _serverValue = null!, _serverHint = null!;
+    TextBlock _portValue = null!, _portHint = null!;
+    TextBlock _clientValue = null!, _clientHint = null!;
+    TextBlock _launcherValue = null!, _launcherHint = null!;
+    Ellipse _serverDot = null!, _portDot = null!, _clientDot = null!, _launcherDot = null!;
+    Button _playPrivate = null!, _playOfficial = null!, _check = null!;
+    TextBlock _clientGateHint = null!, _patchHint = null!;
+    System.Windows.Shapes.Ellipse _envDot = null!;
+    bool _clientMismatch, _clientMissing, _clientForce, _patchForce;
+    List<string> _patchMissing = new();
+    string? _clientLocal, _clientTarget;
+    LogPanel _logPanel = null!;
+    CheckBox _withClient = null!;
+    Border _busyPanel = null!;
+    TextBlock _busyText = null!;
+    ProgressBar _busyBar = null!;
+
+    public LaunchPage()
+    {
+        BuildUi();
+        _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+        _timer.Tick += (_, _) => RefreshStatus();
+        Loaded += (_, _) => { RefreshStatus(); _timer.Start(); };
+        Unloaded += (_, _) => _timer.Stop();
+    }
+
+    void BuildUi()
+    {
+        var root = new Grid { Margin = new Thickness(24, 20, 24, 18) };
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(104) });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+
+        var title = new TextBlock { Text = "启动" };
+        title.Style = (Style)Application.Current.FindResource("LhH1");
+        var sub = new TextBlock
+        {
+            Text = "服务端、客户端与启动器状态放在一起；日志按「运行 / 服务端 / 操作记录」分区，可导出。",
+            FontSize = 12,
+            Margin = new Thickness(0, 5, 0, 12)
+        };
+        sub.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
+        var head = new StackPanel();
+        head.Children.Add(title);
+        head.Children.Add(sub);
+        root.Children.Add(head);
+
+        var cards = new Grid();
+        for (var i = 0; i < 4; i++)
+            cards.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var server = Card("服务端", out _serverValue, out _serverHint, out _serverDot);
+        var port = Card("端口 443", out _portValue, out _portHint, out _portDot);
+        var client = Card("客户端版本", out _clientValue, out _clientHint, out _clientDot);
+        _patchHint = new TextBlock { Text = "", FontSize = 11, Margin = new Thickness(0, 1, 0, 0), TextWrapping = TextWrapping.Wrap, Cursor = System.Windows.Input.Cursors.Hand };
+        _patchHint.MouseLeftButtonUp += (_, _) => LauncherState.RequestPage("update");
+        ((StackPanel)client.Child).Children.Add(_patchHint);
+        var launcher = Card("启动器版本", out _launcherValue, out _launcherHint, out _launcherDot);
+        Grid.SetColumn(server, 0); Grid.SetColumn(port, 1);
+        Grid.SetColumn(client, 2); Grid.SetColumn(launcher, 3);
+        cards.Children.Add(server); cards.Children.Add(port);
+        cards.Children.Add(client); cards.Children.Add(launcher);
+        Grid.SetRow(cards, 1);
+        root.Children.Add(cards);
+
+        // ── 按钮行：左「双端启动 + 体检」，右「打开目录」 ──
+        // 8 列：玩私服 / 玩官服 / 一键体检 / ★复选框 / 一键结束 / Hosts / 客户端目录 / 数据目录。
+        // 之前只声明了 7 列，openData 的 Column=7 越界被折回第 6 列，
+        // 两颗按钮叠在同一格里，文字就糊成一团「打开客户端目录 / 打开数据目录」重影。
+        var actions = new Grid { Margin = new Thickness(0, 10, 0, 10) };
+        for (var i = 0; i < 8; i++)
+            actions.ColumnDefinitions.Add(new ColumnDefinition
+            {
+                Width = i == 3 ? new GridLength(1, GridUnitType.Star) : GridLength.Auto
+            });
+
+        _playPrivate = ActionButton("玩私服", true);
+        _playPrivate.Click += async (_, _) => await RunEnv("玩私服", true);
+        _playOfficial = ActionButton("玩官服", false);
+        _playOfficial.Click += async (_, _) => await RunEnv("玩官服", false);
+        _check = ActionButton("一键体检", false);
+        _check.Click += (_, _) => new CheckReportWindow(_cfg) { Owner = Window.GetWindow(this) }.ShowDialog();
+        _playPrivate.Margin = new Thickness(0, 0, 8, 0);
+        _playOfficial.Margin = new Thickness(0, 0, 8, 0);
+
+        _withClient = new CheckBox
+        {
+            Content = "同时启动客户端",
+            IsChecked = _cfg.LaunchClientWithServer,
+            FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(8, 0, 0, 0)
+        };
+        _withClient.Checked += (_, _) => SaveWithClient(true);
+        _withClient.Unchecked += (_, _) => SaveWithClient(false);
+
+        var openHosts = GhostButton("Hosts 管理", () => new HostsWindow { Owner = Window.GetWindow(this) }.ShowDialog());
+        var openClient = GhostButton("打开客户端目录", () => OpenFolder(_cfg.ClientRoot));
+        var openData = GhostButton("打开数据目录", () => OpenFolder(ConfigStore.DataDir));
+        var killAll = GhostButton("一键结束", () => (Window.GetWindow(this) as ShellWindow)?.KillAllProcesses());
+        killAll.Margin = new Thickness(8, 0, 0, 0);
+        openClient.Margin = new Thickness(8, 0, 0, 0);
+        openData.Margin = new Thickness(6, 0, 0, 0);
+
+        Grid.SetColumn(_playPrivate, 0); Grid.SetColumn(_playOfficial, 1);
+        Grid.SetColumn(_check, 2); Grid.SetColumn(_withClient, 3);
+        Grid.SetColumn(killAll, 4); Grid.SetColumn(openHosts, 5); Grid.SetColumn(openClient, 6); Grid.SetColumn(openData, 7);
+        actions.Children.Add(_playPrivate); actions.Children.Add(_playOfficial);
+        actions.Children.Add(_check); actions.Children.Add(_withClient);
+        _envDot = new System.Windows.Shapes.Ellipse { Width = 7, Height = 7, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0,4,4,0), Visibility = Visibility.Collapsed, IsHitTestVisible = false };
+        Paint(_envDot, "StatusWarnBrush");
+        Grid.SetColumn(_envDot, 2); actions.Children.Add(_envDot);
+        LauncherState.Changed += () => Dispatcher.BeginInvoke(RefreshEnvBadge);
+        RefreshEnvBadge();
+        actions.Children.Add(openHosts); actions.Children.Add(openClient); actions.Children.Add(openData); actions.Children.Add(killAll);
+        Grid.SetRow(actions, 2);
+        root.Children.Add(actions);
+
+        // ── 启动进度条：切换环境 / 拉起服务端时显示，避免「点了没反应」 ──
+        _busyPanel = new Border
+        {
+            CornerRadius = new CornerRadius(8),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(12, 8, 12, 9),
+            Margin = new Thickness(0, 0, 0, 10),
+            Visibility = Visibility.Collapsed
+        };
+        _busyPanel.SetResourceReference(Border.BackgroundProperty, "CardBg");
+        _busyPanel.SetResourceReference(Border.BorderBrushProperty, "CardBorder");
+        var busyStack = new StackPanel();
+        _busyText = new TextBlock
+        {
+            Text = "正在启动…",
+            FontSize = 12,
+            Margin = new Thickness(0, 0, 0, 7)
+        };
+        _busyBar = new ProgressBar
+        {
+            Height = 4,
+            IsIndeterminate = true
+        };
+        _busyBar.SetResourceReference(Control.ForegroundProperty, "AccentBrush");
+        _busyBar.SetResourceReference(Control.BackgroundProperty, "GlassStrong");
+        busyStack.Children.Add(_busyText);
+        busyStack.Children.Add(_busyBar);
+        _busyPanel.Child = busyStack;
+        Grid.SetRow(_busyPanel, 3);
+        root.Children.Add(_busyPanel);
+
+        var logCard = new Border
+        {
+            CornerRadius = new CornerRadius(10),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(14, 10, 14, 10),
+            Child = (_logPanel = new LogPanel(compact: true))
+        };
+        logCard.SetResourceReference(Border.BackgroundProperty, "CardBg");
+        logCard.SetResourceReference(Border.BorderBrushProperty, "CardBorder");
+        Grid.SetRow(logCard, 3);
+        root.Children.Add(logCard);
+
+        Content = root;
+    }
+
+    Border Card(string title, out TextBlock value, out TextBlock hint, out Ellipse dot)
+    {
+        var border = new Border
+        {
+            Padding = new Thickness(14, 10, 14, 10),
+            Margin = new Thickness(0, 0, 10, 0)
+        };
+        // I5：卡片走 Token 样式（12 圆角 + 1px 细边 + CardBg，无阴影）
+        border.Style = (Style)Application.Current.FindResource("LhCard");
+
+        var stack = new StackPanel();
+        var top = new StackPanel { Orientation = Orientation.Horizontal };
+        dot = new Ellipse { Width = 8, Height = 8, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 7, 0) };
+        dot.SetResourceReference(Shape.FillProperty, "StatusIdleBrush");
+        var cap = new TextBlock { Text = title, FontSize = 11, VerticalAlignment = VerticalAlignment.Center };
+        cap.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
+        top.Children.Add(dot); top.Children.Add(cap);
+        value = new TextBlock { Text = "—", FontSize = 15, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 6, 0, 0) };
+        hint = new TextBlock { Text = "", FontSize = 10.5, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 2, 0, 0) };
+        hint.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
+        stack.Children.Add(top); stack.Children.Add(value); stack.Children.Add(hint);
+        border.Child = stack;
+        return border;
+    }
+
+    Button ActionButton(string text, bool primary)
+    {
+        var b = new Button
+        {
+            Content = text,
+            Height = 38,
+            MinWidth = 104,
+            Padding = new Thickness(18, 0, 18, 0),
+            FontSize = 13,
+            FontWeight = primary ? FontWeights.SemiBold : FontWeights.Normal,
+            BorderThickness = new Thickness(1)
+        };
+
+        if (primary)
+        {
+            UiKit.ApplyAccent(b);
+        }
+        else
+        {
+            b.SetResourceReference(Control.BackgroundProperty, "GlassStrong");
+            b.SetResourceReference(Control.BorderBrushProperty, "GlassBorder");
+            b.SetResourceReference(Control.ForegroundProperty, "TextPrimaryBrush");
+        }
+
+        return b;
+    }
+
+    Button GhostButton(string text, Action click)
+    {
+        var b = new Button
+        {
+            Content = text,
+            Height = 32,
+            Padding = new Thickness(12, 0, 12, 0),
+            FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center,
+            Background = Brushes.Transparent,
+            BorderThickness = new Thickness(1)
+        };
+        b.Click += (_, _) => click();
+        return b;
+    }
+
+    static void OpenFolder(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path))
+        {
+            AppServices.Log.Warn($"目录不存在：{path ?? "(未配置)"}", "ENV-0110", "folder not found");
+            OpLog.Add("打开目录", false, path ?? "未配置");
+            return;
+        }
+        try
+        {
+            Process.Start(new ProcessStartInfo { FileName = "explorer.exe", Arguments = $"\"{path}\"", UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            AppServices.Log.Error($"打开目录失败：{ex.Message}", "ENV-0111", "failed to open folder");
+        }
+    }
+
+    void SaveWithClient(bool value)
+    {
+        _cfg.LaunchClientWithServer = value;
+        ConfigStore.Save(_cfg);
+        AppServices.Log.Info("同时启动客户端：" + (value ? "开" : "关"));
+    }
+
+    void RefreshStatus()
+    {
+        var stopped = LauncherState.SimulateStopped;
+        var owner = stopped ? null : NetInfo.ListenerOwner(_cfg.ServerPort);
+        var serverName = _cfg.ServerExePath is null ? null : System.IO.Path.GetFileNameWithoutExtension(_cfg.ServerExePath);
+        var ownerIsServer = owner is not null && (owner.Value.Name.Equals(serverName, StringComparison.OrdinalIgnoreCase) || owner.Value.Name.Equals("EpinelPS", StringComparison.OrdinalIgnoreCase));
+        var client = WorkbenchProbe.ReadClientVersion(_cfg);
+        var launcher = WorkbenchProbe.CheckLauncher(_cfg);
+
+        var serverReady = ownerIsServer;
+        LauncherState.SetServerReady(serverReady);
+
+        _serverValue.Text = !ownerIsServer ? "未运行" : $"运行中（外部启动，PID {owner!.Value.Pid}）";
+        _serverHint.Text = !ownerIsServer ? "点「玩私服」会拉起" : "外部启动，仅状态可见";
+        Paint(_serverDot, !ownerIsServer ? "StatusBadBrush" : "StatusOkBrush");
+
+        _portValue.Text = owner is null ? "空闲" : owner.Value.Name;
+        _portHint.Text = owner is null ? $"{_cfg.ServerPort} 没有监听" : $"PID {owner.Value.Pid}";
+        Paint(_portDot, owner is null ? "StatusIdleBrush" : "StatusOkBrush");
+
+        _clientValue.Text = client.Version ?? "读不到";
+        _clientHint.Text = client.Version is null ? (client.Error ?? "未读到") : "客户端文件已读取";
+        _clientValue.ToolTip = client.File ?? client.Error;
+        Paint(_clientDot, client.Version is null ? "StatusIdleBrush" : "StatusOkBrush");
+
+        _launcherValue.Text = launcher.LauncherVersion ?? "读不到";
+        _launcherHint.Text = launcher.Mismatched
+            ? $"会对不上 · 服务端 {launcher.ServerVersionName ?? launcher.ServerVersionId ?? "?"}"
+            : launcher.Matched ? "与服务端一致" : (launcher.Error ?? "未比对");
+        Paint(_launcherDot, launcher.Mismatched ? "StatusWarnBrush"
+            : launcher.LauncherVersion is null ? "StatusIdleBrush" : "StatusOkBrush");
+
+        var launchBusy = JobManager.IsRunning(JobKind.Launch);
+        _playOfficial.IsEnabled = !launchBusy;
+        _check.IsEnabled = !launchBusy;
+        _playPrivate.IsEnabled = !launchBusy;
+    }
+
+    async Task RefreshClientGateAsync()
+    {
+        try
+        {
+            var st = await ClientManager.CheckAsync(_cfg, false, CancellationToken.None);
+            _clientMissing = st.Status == ClientStatus.NotInstalled;
+            _clientMismatch = !_clientMissing && st.VersionMismatch;
+            _clientLocal = st.LocalVersion;
+            _clientTarget = st.TargetVersion;
+            _playPrivate.IsEnabled = !_clientMissing;
+            if (_clientMismatch)
+            {
+                _playPrivate.SetResourceReference(Control.BackgroundProperty, "StatusWarnBrush");
+                _playPrivate.Foreground = Brushes.Black;
+            }
+            else
+            {
+                UiKit.ApplyAccent(_playPrivate);
+            }
+            _clientGateHint.Text = _clientMissing
+                ? $"客户端未安装，去更新页安装后启动。  " 
+                : _clientMismatch
+                    ? $"客户端 {st.LocalVersion ?? "?"} ≠ 服务端 {st.TargetVersion}，先更新客户端"
+                    : "";
+            if (_clientMissing)
+            {
+                var link = new Button { Content = "去安装", FontSize = 11, Padding = new Thickness(0), Background = Brushes.Transparent, Foreground = new SolidColorBrush(Color.FromRgb(96, 165, 250)), BorderThickness = new Thickness(0), Cursor = System.Windows.Input.Cursors.Hand };
+                link.Click += (_, _) => LauncherState.RequestPage("update");
+                // 简单起见，把链接文本直接拼在提示里；点击整行提示也能跳。
+                _clientGateHint.Text += "  [去安装]";
+                _clientGateHint.Cursor = System.Windows.Input.Cursors.Hand;
+                _clientGateHint.MouseLeftButtonUp += (_, _) => LauncherState.RequestPage("update");
+            }
+        }
+        catch { }
+    }
+
+    void RefreshEnvBadge()
+    {
+        if (_envDot is null) return;
+        _envDot.Visibility = LauncherState.EnvReport is { AllOk: false } ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>状态点着色走主题资源（StatusOk/Warn/Bad/Idle），切深浅色自动跟着换。</summary>
+    static void Paint(Ellipse dot, string key) => dot.SetResourceReference(Shape.FillProperty, key);
+
+    async Task RunEnv(string name, bool privateMode)
+    {
+        if (privateMode && _patchMissing.Count > 0 && !_patchForce)
+        {
+            var dlg = new Window
+            {
+                Title = "客户端补丁未应用", Width = 470, Height = 230,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                Owner = Window.GetWindow(this), ResizeMode = ResizeMode.NoResize
+            };
+            var dp = new StackPanel { Margin = new Thickness(20) };
+            dp.Children.Add(new TextBlock
+            {
+                Text = $"客户端补丁未应用（{string.Join("、", _patchMissing)}），进游戏可能连接失败。\n\n仍要启动，还是先去打补丁？",
+                FontSize = 13, TextWrapping = TextWrapping.Wrap
+            });
+            var bp = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 20, 0, 0) };
+            var go = new Button { Content = "去打补丁", Width = 100, Height = 32, Margin = new Thickness(0, 0, 8, 0) };
+            go.Click += (_, _) => { LauncherState.RequestPage("update"); dlg.DialogResult = false; };
+            var start = new Button { Content = "仍要启动", Width = 100, Height = 32 };
+            start.Click += (_, _) => dlg.DialogResult = true;
+            bp.Children.Add(go);
+            bp.Children.Add(start);
+            dp.Children.Add(bp);
+            dlg.Content = dp;
+            if (dlg.ShowDialog() != true) return;
+            _patchForce = true;
+        }
+        // 客户端版本与服务端不一致：允许启动，但要用户明确确认一次
+        if (privateMode && _clientMismatch && !_clientForce)
+        {
+            var r = MessageBox.Show(
+                $"客户端 {_clientLocal ?? "?"} ≠ 服务端 {_clientTarget ?? "?"}。\n\n版本不一致可能导致进不去或运行报错，仍要启动吗？",
+                "客户端版本不一致",
+                MessageBoxButton.YesNo, MessageBoxImage.Warning);
+            if (r != MessageBoxResult.Yes) return;
+            _clientForce = true;
+        }
+        if (!JobManager.TryStart(JobKind.Launch, name, out var job))
+        {
+            AppServices.Log.Info($"已有启动任务在运行，忽略本次「{name}」", "launch busy");
+            return;
+        }
+
+        _playPrivate.IsEnabled = false;
+        _playOfficial.IsEnabled = false;
+        ShowBusy(privateMode ? $"{name}：正在补齐环境并拉起服务端…" : $"{name}：正在切换 hosts / 证书…");
+        var watch = Stopwatch.StartNew();
+        AppServices.Log.Info($"{name}：开始", privateMode ? "switch to private server" : "switch to official server");
+        try
+        {
+            job.SetStep(privateMode ? "拉起服务端" : "切换官服环境");
+            await Task.Run(() =>
+            {
+                if (privateMode)
+                    EnvController.GoPrivate(_cfg, Log, _cfg.LaunchClientWithServer);
+                else
+                    EnvController.GoOfficial(_cfg, Log);
+            });
+            job.Report(100, "完成");
+            AppServices.Log.Success($"{name}：完成", $"{name} finished");
+            OpLog.Add(name, true, "环境切换完成", watch.Elapsed.TotalSeconds);
+            RefreshStatus();
+            if (privateMode)
+            {
+                LauncherState.RequestAutoConnect();
+                _logPanel.SelectTab(1); // 启动私服后直接看服务端日志
+            }
+        }
+        catch (Exception ex)
+        {
+            AppServices.Log.Error($"{name} 失败：{ex.Message}", "ENV-0001", "environment switch failed");
+            OpLog.Add(name, false, ex.Message, watch.Elapsed.TotalSeconds);
+            AppDialog.Error(Window.GetWindow(this), name + "失败", ex.Message);
+        }
+        finally
+        {
+            HideBusy();
+            job.Dispose();
+            _playPrivate.IsEnabled = true;
+            _playOfficial.IsEnabled = true;
+            RefreshStatus();
+        }
+    }
+
+    /// <summary>显示启动进度（不确定态进度条 + 状态文案）。</summary>
+    void ShowBusy(string message)
+    {
+        _busyText.Text = message;
+        _busyBar.IsIndeterminate = true;
+        _busyPanel.Visibility = Visibility.Visible;
+    }
+
+    void HideBusy() => _busyPanel.Visibility = Visibility.Collapsed;
+    void Log(string message) => Dispatcher.BeginInvoke(() => AppServices.Log.Info(message));
+}

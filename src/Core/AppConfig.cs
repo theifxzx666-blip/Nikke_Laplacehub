@@ -1,0 +1,406 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace Laplacehub.Core;
+
+/// <summary>
+/// 全部路径都存“相对根目录”，换设备只需要改两个 root。
+/// 这样 153 版叫 NIKKEG、154 版改名、或者用户自定义安装目录都不影响。
+/// </summary>
+public sealed class AppConfig
+{
+    /// <summary>配置格式版本；改结构时加一，Load 里按版本迁移（I4 起为 4）。</summary>
+    public int SchemaVersion { get; set; } = 4;
+
+    /// <summary>项目根目录；客户端/服务端/配置/日志都在它下面，可整体搬走。</summary>
+    public string? Root { get; set; }
+
+    /// <summary>私服客户端相对根目录，例如 client\NIKKEG。</summary>
+    public string ClientRel { get; set; } = @"client\NIKKEG";
+
+    /// <summary>服务端相对根目录，例如 server\EpinelPS。</summary>
+    public string ServerRel { get; set; } = @"server\EpinelPS";
+
+    /// <summary>官服是游戏自己装的，仍是绝对路径；允许空。</summary>
+    public string? OfficialRoot { get; set; }
+
+    /// <summary>旧配置的 PrivateRoot，只用于迁移读取；新配置不再写。</summary>
+    [JsonPropertyName("PrivateRoot"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? LegacyPrivateRoot { get; set; }
+
+    public string OfficialLauncherRel { get; set; } = @"NIKKE\Launcher\nikke_launcher.exe";
+    public string OfficialFallbackRel { get; set; } = @"pc_2179\nikkeminiloader_official.wg.intl.exe";
+
+    public int ServerPort { get; set; } = 443;
+    public int ServerReadyTimeoutSec { get; set; } = 90;
+    public string CaSubject { get; set; } = "CN=EpinelPS-CA";
+    public string CaThumbprint { get; set; } = "";
+
+    /// <summary>GM 管理器（NIKKE_GM.exe）路径，可在「设置 → 路径」里改。</summary>
+    public string GmToolPath { get; set; } = "";
+
+    /// <summary>点「玩私服」时是否连客户端一起打开。不勾就只起服务端，客户端自己开。</summary>
+    public bool LaunchClientWithServer { get; set; } = true;
+
+    /// <summary>
+    /// 服务端控制台日志单文件上限（MB）。超过就改名归档、另起一份。
+    /// 之前没有上限，EpinelPS 的 stdout 一路追加到 200 多 GB。
+    /// </summary>
+    public int ServerLogMaxMB { get; set; } = 200;
+
+    /// <summary>
+    /// T2 一键更新的演练开关，默认开：下载/套补丁/编译/备份照跑，
+    /// 部署、静态表预热、客户端资源同步只打日志，不写游戏目录。
+    /// </summary>
+    public bool UpdateDryRun { get; set; } = true;
+
+    // ---------------------------------------------------------------- 自更新 M2
+
+    /// <summary>工作台自身更新的 manifest 地址；支持 https 和 file:// 本地测试。</summary>
+    public string SelfUpdateManifestUrl { get; set; } = SelfUpdateChecker.DefaultManifestUrl;
+
+    /// <summary>启动时自动检查工作台更新。</summary>
+    public bool SelfUpdateAutoCheck { get; set; } = true;
+
+    /// <summary>用户点过「跳过此版本」的版本号；只有更新版本才会再次提示。</summary>
+    public string? SelfUpdateSkippedVersion { get; set; }
+
+    /// <summary>镜像前缀模板；{url} 或直接拼原 URL。默认 ghfast / gh-proxy。</summary>
+    public string[] SelfUpdateMirrorTemplates { get; set; } = new[]
+    {
+        "https://ghfast.top/",
+        "https://gh-proxy.com/"
+    };
+
+    /// <summary>上次实测最快的通道名；下次优先使用，跳过探测。</summary>
+    public string? SelfUpdatePreferredChannel { get; set; }
+
+    /// <summary>私服客户端分发包 manifest；支持 file:// 沙箱。</summary>
+    public string ServerManifestUrl { get; set; } =
+        "https://github.com/theifxzx666-blip/Nikke_Laplacehub/releases/download/server-154.8.6/server-manifest.json";
+
+    /// <summary>私服客户端分发包 manifest；支持 file:// 沙箱。</summary>
+    public string ClientManifestUrl { get; set; } =
+        "https://github.com/theifxzx666-blip/Nikke_Laplacehub/releases/download/client-154.8.6/client-manifest.json";
+
+    public string[] PrivateHosts { get; set; } = DefaultHosts();
+
+    /// <summary>
+    /// 官服 lobby 的候选 IP，按顺序做 TLS 握手探测，选第一个通的。
+    ///
+    /// 为什么必须钉 IP：官方把国际服域名 CNAME 到 black.nikke-kr.com，解析结果是 0.0.0.0 级黑洞，
+    /// 公共 DNS（阿里/腾讯/Google/Cloudflare 实测）全部返回不可用地址。
+    ///
+    /// 为什么做成可编辑列表：官方入口会迁移。2026-11-11 实测：
+    ///   124.156.233.126 → 404 / 0.25s（腾讯云新加坡，正常）
+    ///   43.169.55.10    → 567 / 1.2s（AWS，被拒）
+    ///   43.152.186.225  → 418 / 0.8s（AWS 北美，被拒）
+    /// IP 失效时改这里即可，不用等新版本。
+    /// </summary>
+    public string[] LobbyCandidates { get; set; } = DefaultLobbyCandidates();
+
+    public static string[] DefaultLobbyCandidates() => new[]
+    {
+        "124.156.233.126",
+        "43.169.55.10",
+        "43.152.186.225"
+    };
+
+    // ---------------------------------------------------------------- 外观
+
+    /// <summary>自定义背景图，空表示纯色。路径失效自动回落，不报错。</summary>
+    public string? BackgroundImage { get; set; }
+
+    /// <summary>背景压暗程度 50~90（百分比），越大字越清楚。默认 66（自定义图）。</summary>
+    public int BackgroundDim { get; set; } = 66;
+
+    /// <summary>背景高斯模糊半径 0~24，默认 18。0 = 不模糊。</summary>
+    public int BackgroundBlur { get; set; } = 18;
+
+    /// <summary>cover=铺满裁切（默认）、contain=等比留边、stretch=拉伸</summary>
+    public string BackgroundMode { get; set; } = "cover";
+
+    /// <summary>裁切焦点水平位置 0~100（50 居中）。</summary>
+    public int BackgroundPosX { get; set; } = 50;
+
+    /// <summary>裁切焦点垂直位置 0~100（50 居中）。</summary>
+    public int BackgroundPosY { get; set; } = 50;
+
+    /// <summary>额外放大倍数 100~300，配合焦点位置可以框住想露出来的部分。</summary>
+    public int BackgroundZoom { get; set; } = 100;
+
+    /// <summary>dark / light / system，默认深色（工作台按深色设计稿走）</summary>
+    public string ThemeMode { get; set; } = "dark";
+    public int WindowW { get; set; } = 1280;
+    public int WindowH { get; set; } = 810;
+    public int WindowX { get; set; }
+    public int WindowY { get; set; }
+    public bool OfflineMode { get; set; }
+    public string GmUser { get; set; } = "";
+    public string GmPassword { get; set; } = "";
+    public bool GmRemember { get; set; } = true;
+    public bool GmClearOnExit { get; set; }
+
+    public string Author { get; set; } = "嗷润吉";
+
+    public string[] ExcludedDomains { get; set; } =
+    {
+        "na-community.playerinfinite.com",
+        "cloud.nikke-kr.com",
+        "cos-dev.nikke-kr.com"
+    };
+
+    [JsonIgnore] public string? PrivateRoot => Root;
+    [JsonIgnore] public string? ClientRoot => Join(Root, ClientRel);
+    [JsonIgnore] public string? ServerDir => Join(Root, ServerRel);
+    [JsonIgnore] public string? ServerExePath => Join(ServerDir, "EpinelPS.exe");
+    [JsonIgnore] public string? CaPath => Join(ServerDir, "myCA.pem");
+    [JsonIgnore] public string? NewsDirPath => Join(ServerDir, @"wwwroot\nikke_launcher");
+    [JsonIgnore] public string? PrivateLauncherPath => Join(ClientRoot, @"Launcher\nikke_launcher.exe");
+    [JsonIgnore] public string? OfficialLauncherPath => Join(OfficialRoot, OfficialLauncherRel);
+    [JsonIgnore] public string? OfficialFallbackPath => Join(OfficialRoot, OfficialFallbackRel);
+    [JsonIgnore] public string? ServerLogDir => Join(ServerDir, "logs");
+    [JsonIgnore] public string? DbPath => Join(ServerDir, "db.json");
+    [JsonIgnore] public string? GmBackupDir => Join(ServerDir, "_gm-backup");
+    [JsonIgnore] public string? GameVersionPath => Join(ServerDir, "gameversion.json");
+    [JsonIgnore] public string? GameConfigPath => Join(ServerDir, "gameconfig.json");
+    [JsonIgnore] public string? ServerBackupDir => Join(ServerDir, "_backup");
+
+    /// <summary>进程扫描根：客户端根 / 服务端目录 / 官服根。</summary>
+    [JsonIgnore]
+    public string[] Roots
+    {
+        get
+        {
+            var list = new List<string>();
+            if (ClientRoot is not null) list.Add(ClientRoot);
+            if (ServerDir is not null) list.Add(ServerDir);
+            if (OfficialRoot is not null) list.Add(OfficialRoot);
+            return list.Where(r => !string.IsNullOrWhiteSpace(r))
+                .Select(r => r.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        }
+    }
+    /// <summary>客户端版本文件：sail_files\sail_version.dat。</summary>
+    [JsonIgnore] public string? SailVersionPath => Join(ClientRoot, @"sail_files\sail_version.dat");
+
+    /// <summary>...\NIKKEG\Launcher\nikke_launcher.exe → ...\NIKKEG</summary>
+    public static string GameRootOf(string exe)
+    {
+        var dir = Path.GetDirectoryName(exe);
+        if (dir is null) return exe;
+
+        return string.Equals(Path.GetFileName(dir), "Launcher", StringComparison.OrdinalIgnoreCase)
+            ? Path.GetDirectoryName(dir) ?? dir
+            : dir;
+    }
+
+    static string? Join(string? root, string rel) =>
+        string.IsNullOrWhiteSpace(root) ? null : Path.Combine(root, rel);
+
+    public static string[] DefaultHosts() => new[]
+    {
+        "global-lobby.nikke-kr.com",
+        "jp-lobby.nikke-kr.com",
+        "us-lobby.nikke-kr.com",
+        "kr-lobby.nikke-kr.com",
+        "sea-lobby.nikke-kr.com",
+        "hmt-lobby.nikke-kr.com",
+        "aws-na-dr.intlgame.com",
+        "sg-vas.intlgame.com",
+        "aws-na.intlgame.com",
+        "common-web.intlgame.com",
+        "li-sg.intlgame.com",
+        "data-aws-na.intlgame.com",
+        "www.jupiterlauncher.com"
+    };
+
+    public AppConfig Clone() =>
+        JsonSerializer.Deserialize<AppConfig>(JsonSerializer.Serialize(this))!;
+}
+
+public static class ConfigStore
+{
+    static readonly JsonSerializerOptions Options = new()
+    {
+        WriteIndented = true,
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
+
+    public static string ExeDir => AppContext.BaseDirectory;
+    public static string? Root { get; private set; }
+    public static void SetRoot(string? root) => Root = root;
+    public static string PrimaryPath => Path.Combine(ExeDir, "Laplacehub.json");
+
+    /// <summary>改名前的配置，只在迁移时读。</summary>
+    public static string LegacyPrimaryPath => Path.Combine(ExeDir, "NikkeDualClient.json");
+
+    public static string FallbackPath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "Laplacehub", "config.json");
+
+    public static string LegacyFallbackPath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "NikkeDualClient", "config.json");
+
+    public static string DataDir => Directory.Exists(ExeDir) && IsWritable(ExeDir)
+        ? ExeDir
+        : Path.GetDirectoryName(FallbackPath)!;
+
+    /// <summary>runtime.log / console*.log / update-*.log 都放这里。</summary>
+    public static string LogDir => Path.Combine(DataDir, "logs");
+
+    /// <summary>自更新备份目录（M1 先建好占位）。</summary>
+    public static string BackupDir => Path.Combine(DataDir, "backup");
+
+    static bool IsWritable(string dir)
+    {
+        try
+        {
+            var probe = Path.Combine(dir, $".w{Guid.NewGuid():N}.tmp");
+            File.WriteAllText(probe, "");
+            File.Delete(probe);
+            return true;
+        }
+        catch { return false; }
+    }
+
+    /// <summary>
+    /// 幂等迁移：旧配置 → Laplacehub.json，旧 runtime.log → logs\runtime.log，
+    /// 并确保 logs\ / backup\ 存在。启动时先调一次，再开日志。
+    /// </summary>
+    public static void MigrateIfNeeded()
+    {
+        try { Directory.CreateDirectory(LogDir); } catch { /* ignore: 清理/探测失败不影响主流程（I2 统一标注） */ }
+        try { Directory.CreateDirectory(BackupDir); } catch { /* ignore: 清理/探测失败不影响主流程（I2 统一标注） */ }
+
+        MigrateRuntimeLog();
+        MigrateConfig();
+    }
+
+    static void MigrateRuntimeLog()
+    {
+        var target = Path.Combine(LogDir, "runtime.log");
+        if (File.Exists(target)) return;
+
+        var candidates = new[]
+        {
+            Path.Combine(ExeDir, "runtime.log"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "NikkeDualClient", "runtime.log")
+        };
+
+        foreach (var old in candidates)
+        {
+            try
+            {
+                if (!File.Exists(old)) continue;
+                Directory.CreateDirectory(LogDir);
+                File.Move(old, target);
+                return;
+            }
+            catch
+            {
+                // 旧工作台还开着，日志文件被占；等下次启动再移
+            }
+        }
+    }
+
+    static void MigrateConfig()
+    {
+        // 新配置已经存在（任意一个位置）就什么都不做
+        if (File.Exists(PrimaryPath) || File.Exists(FallbackPath)) return;
+
+        var old = File.Exists(LegacyPrimaryPath) ? LegacyPrimaryPath
+            : File.Exists(LegacyFallbackPath) ? LegacyFallbackPath
+            : null;
+        if (old is null) return;
+
+        try
+        {
+            var cfg = JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(old));
+            if (cfg is null) return;
+
+            var target = DataDir == ExeDir ? PrimaryPath : FallbackPath;
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            File.WriteAllText(target, JsonSerializer.Serialize(cfg, Options));
+
+            var bak = old + ".bak-" + DateTime.Now.ToString("yyyyMMdd-HHmmss");
+            try { File.Move(old, bak); } catch { /* 旧文件被占用就留着，新配置已经写好 */ }
+        }
+        catch
+        {
+            // 迁移失败不阻断启动：旧配置留着，下次再试
+        }
+    }
+
+    public static AppConfig? Load()
+    {
+        MigrateIfNeeded();
+
+        foreach (var p in new[] { PrimaryPath, FallbackPath })
+        {
+            try
+            {
+                if (!File.Exists(p)) continue;
+                var text = File.ReadAllText(p);
+
+                // schema 迁移：v2/v3 → v4；迁移前原文备份为 *.v{old}.json
+                var migration = ConfigMigrator.Migrate(text);
+                if (migration.Changed)
+                {
+                    try
+                    {
+                        File.Copy(p, Path.Combine(Path.GetDirectoryName(p)!,
+                            $"{Path.GetFileNameWithoutExtension(p)}.v{migration.FromVersion}.json"), overwrite: true);
+                        File.WriteAllText(p, migration.Json);
+                        AppServices.Log?.Info("配置已迁移：" + string.Join("、", migration.Notes), "config migrated");
+                    }
+                    catch { /* ignore: 迁移写回失败时继续用内存里的迁移结果 */ }
+                }
+
+                var cfg = JsonSerializer.Deserialize<AppConfig>(migration.Json);
+                if (cfg is null) continue;
+
+                // 旧配置：PrivateRoot → Root + 相对段；不移动文件
+                if (string.IsNullOrWhiteSpace(cfg.Root) && !string.IsNullOrWhiteSpace(cfg.LegacyPrivateRoot))
+                {
+                    var (root, client, server) = RootResolver.DeriveOld(cfg.LegacyPrivateRoot);
+                    cfg.Root = root; cfg.ClientRel = client; cfg.ServerRel = server; cfg.LegacyPrivateRoot = null;
+                    try { File.WriteAllText(p, JsonSerializer.Serialize(cfg, Options)); } catch { /* ignore: 清理/探测失败不影响主流程（I2 统一标注） */ }
+                    try { AppServices.Log?.Info("已按旧布局推导根目录：" + root); } catch { /* ignore: 清理/探测失败不影响主流程（I2 统一标注） */ }
+                }
+                return cfg;
+            }
+            catch { /* 配置损坏就当没有，走重新发现 */ }
+        }
+        return null;
+    }
+
+
+    /// <summary>
+    /// 原子写：先写 .tmp，再把旧文件复制成 .bak，最后 Move 覆盖。
+    /// 直接 WriteAllText 时，写到一半断电/被杀就是一个半截 JSON，下次启动等于配置全丢。
+    /// </summary>
+    public static string Save(AppConfig cfg)
+    {
+        MigrateIfNeeded();
+
+        cfg.SchemaVersion = ConfigMigrator.CurrentVersion;
+        var target = DataDir == ExeDir ? PrimaryPath : FallbackPath;
+        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+
+        var tmp = target + ".tmp";
+        File.WriteAllText(tmp, JsonSerializer.Serialize(cfg, Options));
+
+        try
+        {
+            if (File.Exists(target)) File.Copy(target, target + ".bak", overwrite: true);
+        }
+        catch { /* 备份失败不能挡住保存 */ }
+
+        File.Move(tmp, target, overwrite: true);
+        return target;
+    }
+
+}

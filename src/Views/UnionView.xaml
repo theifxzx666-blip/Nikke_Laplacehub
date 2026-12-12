@@ -1,0 +1,90 @@
+<UserControl x:Class="Laplacehub.Views.UnionView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml">
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="18,16,18,18">
+
+            <TextBlock Text="联盟 / 联盟射击场" FontSize="19" FontWeight="SemiBold" />
+            <TextBlock Text="客户端只有在本会话里调用过「创建联盟」之后，才会初始化联盟内部结构；否则联盟页会空引用，进不去射击场。"
+                       FontSize="12" Opacity="0.66" Margin="0,4,0,16" TextWrapping="Wrap"
+                       LineHeight="19" LineStackingStrategy="MaxHeight" />
+
+            <!-- 状态 -->
+            <Border CornerRadius="8" BorderThickness="1" Padding="16,14" Margin="0,0,0,14"
+                    BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}">
+                <StackPanel>
+                    <TextBlock Text="当前存档里的联盟" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,10"
+                               LineHeight="20" LineStackingStrategy="MaxHeight" />
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="110" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="26" />
+                            <RowDefinition Height="26" />
+                            <RowDefinition Height="26" />
+                            <RowDefinition Height="26" />
+                            <RowDefinition Height="26" />
+                            <RowDefinition Height="26" />
+                        </Grid.RowDefinitions>
+
+                        <TextBlock Grid.Row="0" Grid.Column="0" Text="联盟名称" Opacity="0.7" FontSize="12.5" />
+                        <TextBlock Grid.Row="0" Grid.Column="1" x:Name="TxtName" FontSize="12.5" />
+
+                        <TextBlock Grid.Row="1" Grid.Column="0" Text="Gsn / 等级" Opacity="0.7" FontSize="12.5" />
+                        <TextBlock Grid.Row="1" Grid.Column="1" x:Name="TxtGsn" FontSize="12.5" />
+
+                        <TextBlock Grid.Row="2" Grid.Column="0" Text="成员 / 身份" Opacity="0.7" FontSize="12.5" />
+                        <TextBlock Grid.Row="2" Grid.Column="1" x:Name="TxtMembers" FontSize="12.5" />
+
+                        <TextBlock Grid.Row="3" Grid.Column="0" Text="绑定状态" Opacity="0.7" FontSize="12.5" />
+                        <TextBlock Grid.Row="3" Grid.Column="1" x:Name="TxtBinding" FontSize="12.5" TextWrapping="Wrap" />
+
+                        <TextBlock Grid.Row="4" Grid.Column="0" Text="射击场记录" Opacity="0.7" FontSize="12.5" />
+                        <TextBlock Grid.Row="4" Grid.Column="1" x:Name="TxtRange" FontSize="12.5" />
+
+                        <TextBlock Grid.Row="5" Grid.Column="0" Text="存档路径" Opacity="0.7" FontSize="12.5" />
+                        <TextBlock Grid.Row="5" Grid.Column="1" x:Name="TxtDb" FontSize="11.5" Opacity="0.72" TextTrimming="CharacterEllipsis" />
+                    </Grid>
+                    <TextBlock x:Name="TxtMeta" Margin="0,8,0,0" FontSize="11" Opacity="0.55" TextWrapping="Wrap" />
+                </StackPanel>
+            </Border>
+
+            <!-- 操作 -->
+            <Border CornerRadius="8" BorderThickness="1" Padding="16,14" Margin="0,0,0,14"
+                    BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}">
+                <StackPanel>
+                    <TextBlock Text="操作" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,10"
+                               LineHeight="20" LineStackingStrategy="MaxHeight" />
+                    <StackPanel Orientation="Horizontal">
+                        <ui:Button x:Name="BtnRefresh" Content="刷新" Height="34" Padding="18,0" Margin="0,0,10,0"
+                                   Click="Refresh_Click" />
+                        <ui:Button x:Name="BtnUnbind" Content="解绑（保留联盟）" Height="34" Padding="16,0" Margin="0,0,10,0"
+                                   Click="Unbind_Click" />
+                        <ui:Button x:Name="BtnClear" Content="清空联盟数据" Height="34" Padding="16,0" Margin="0,0,10,0"
+                                   Click="Clear_Click" />
+                        <ui:Button x:Name="BtnReload" Content="热重载存档" Height="34" Padding="16,0"
+                                   Click="Reload_Click" />
+                    </StackPanel>
+                    <TextBlock Margin="0,10,0,0" FontSize="11.5" Opacity="0.62" TextWrapping="Wrap"
+                               Text="解绑只会把 Users[].Guild.guildId 归零（联盟本体保留），用于清理异常绑定；清空会删除整个 Guilds 数组。两者都会先自动备份 db.json。改完记得点「热重载存档」。"
+                               LineHeight="18" LineStackingStrategy="MaxHeight" />
+                </StackPanel>
+            </Border>
+
+            <!-- 日志 -->
+            <Border CornerRadius="8" BorderThickness="1" Padding="16,12"
+                    BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}">
+                <StackPanel>
+                    <TextBlock Text="输出" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,8" />
+                    <TextBox x:Name="TxtLog" Height="120" IsReadOnly="True" AcceptsReturn="True"
+                             TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" FontSize="11.5" />
+                </StackPanel>
+            </Border>
+
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

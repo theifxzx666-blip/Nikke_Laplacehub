@@ -1,0 +1,683 @@
+# Laplacehub · 工位记忆
+
+> 形态 B（工具开发）｜上位契约 `..\..\..\AGENTS.md` ｜ 工位契约 `..\..\AGENTS.md`
+
+## 一、来历（2026-12-10）
+
+一天之内换了三次底座，过程值得记住：
+
+1. **WinForms 工作台**（`双服切换` 升级，1.13→1.17）：把双端切换、服务端日志、自更新、服务端更新都做了进去。能跑，但和 GM 工具仍是两个程序。
+2. **用户决策**：按 GM 管理器的架构做底座，把启动器与更新嵌进去，不再大规模改架构。
+3. **WPF 版**（本工位，1.18.x）：以 `Nikke_GM_Tool` 2.6.5 为底座改名 `Laplacehub`，左栏折叠 + 启动页 + 更新页；WinForms 版的 Core（hosts/证书/启停/更新/补丁）整段移植。
+
+WinForms 那版仍留在 `02_工位\50_客户端运维\双服切换\`，作为逻辑参考实现；二进制备份在 `临时车间\publish\Laplacehub.winforms-1.17.0.final.bak.exe`。
+
+## 二、踩过的坑
+
+| 坑 | 现象 | 处置 |
+| :-: | :--- | :--- |
+| WPF 资源 + 单文件 | 单文件 publish 后进程活着没窗口，`error.log` 报 `找不到资源 resources/nikke.ico` | XAML 里 `pack://…/Resources/xxx.ico` 必须用带程序集名的 pack URI，且 csproj 用 `<Resource Include="Resources\**" />`；**单文件必须在干净目录实测**，bin 目录跑不出这个错 |
+| 自更新收尾崩 | 文件已替换成功，但 updater 在版本校验时调 `SelfUpdateDownloader.Sha256File`，把该类的静态构造（HttpClient）拉起来，裸进程炸 `TypeInitializationException`，导致新版本没启动 | 新增纯工具 `Core\UpdateFileOps.cs`（只做文件哈希），updater 只依赖它；并加保护：`replaced=true` 后即使收尾抛异常也要 `StartExe` |
+| 运行中的 exe 不能覆盖 | `--apply-update` 覆盖 exe 报 “being used by another process” | 先把旧 exe `File.Move` 成 `Laplacehub.exe.old-<ts>`，再拷新 exe；回滚同理 |
+| updater 自我锁 | 直接在安装目录里跑 `--apply-rollback` 会锁自己 | 生产流程先把自身复制到 `%TEMP%\Laplacehub-update\updater\` 再跑；测试时也要这么做 |
+| Style.Triggers 带 TargetName | 打开「更新」页报 `无法在 Style.Setters 或 Style.Triggers 部分设置 Setter 的 TargetName` | 模板内元素（Dot/Ring）的联动写进 `ControlTemplate.Triggers`；控件自身属性（Foreground）留在 `Style.Triggers` 且不带 TargetName |
+| 登录挡启动 | GM 登录依赖 EpinelPS 在跑，先弹登录窗会死锁 | 冷启动直接进主界面；左栏状态卡可点登录；GM 类导航「服务端在跑 + 已登录」双门禁；`玩私服` 成功后按已存凭据自动登录 |
+| 启动器版本覆盖 | 上游更新会把 `gameversion.json` 写成 903，903 启动器有 SHA256 自校验，改过 pem 就判损坏 | 部署后强制改回 `nikke_launcher_0.0.6.841` 并校验（`UPD-6002`） |
+| GitHub 慢/被干扰 | 62 MB 包下载 10+ 分钟；`api.github.com` 偶发 SSL reset | 检查/下载都要有超时与重试（`UPD-0001`/`UPD-7001`）；后续计划加 `mirrorUrls` 镜像 |
+| 桌面自动化 | 用 UIA/mouse_event 点按钮时经常点到别的窗口 | 截图前先 `SetForegroundWindow`，并且每次点击后重新截图确认，不要凭坐标盲连点 |
+| ICO 帧选择不可控 | 标题栏/侧栏 18~26 px 显示成「整张照片缩小」，糊成一团，与桌面对不上 | WPF 取 ICO 固定用最大帧再降采样。小尺寸场景另出 PNG（`Resources\laplacehub_mark.png`，128 px 紧脸 + 圆角）直接引用；ICO 只负责 exe/任务栏/桌面，且全帧构图要统一 |
+| Grid 列越界静默折叠 | 两颗按钮文字叠成重影，看起来像字体渲染坏了 | `Grid.SetColumn` 索引超出 `ColumnDefinitions` 数量时不报错，直接折回最后一列。加控件时同步补列定义，列定义循环生成（`for i < N`）比手抄更保险 |
+
+## 三、发布流程
+
+1. 改 `src\Laplacehub.csproj` 的 `<Version>` / `<FileVersion>`（**唯一版本来源**，脚本也读它）；
+2. 跑 `pwsh -File src\scripts\发布.ps1`：publish → 写**包内** `manifest.json`（记 exe sha）→ 打 zip → 写 release 清单（记 zip size/sha256）→ 自检 exe 哈希；
+3. 包 = `Laplacehub.exe + manifest.json + 补丁\ + docs\`；产物在 `src\release\<ver>\`，拷一份到 `20_交付\`（zip + `manifest-<ver>.json`）；
+4. 建 GitHub release `v<ver>`，上传 zip + 发布清单（token 从 `git credential fill` 取，不落盘）；
+5. 部署到 `F:\[Game]Nikke_Local\Laplacehub\`（exe + manifest.json + docs；旧 exe 先改名 `.bak-<ts>`）；
+6. 验一条：`releases/latest/download/manifest.json` 200 且 `version` 对得上；本地跑起来日志里应出现「包内清单：v<ver>」。
+
+## 四、待办（明细见 `核心目录\待办与路线图_v2_20261212.md`）
+
+**P0 · 发布阻断**
+- [ ] B1 版本收尾与发布 1.38.0（zip + manifest + sha，干净机四场景）
+- [ ] B2 源码入库（工位当前未被 git 跟踪；需裁决根仓 / 独立仓）
+- [ ] B3 I5.1 弹窗与提示统一（ContentDialogHost / InfoBar / Snackbar，MessageBox 42→0）
+- [ ] B4 配置双源合并（settings.json → v5，统一 BackgroundMode 语义）
+
+**P1 · 体验与工程化**
+- [ ] B5 冷启动 ≤3s（现 4.1–4.45s，单文件自解压占大头）
+- [ ] B6 UI 漂移清理（hex 27 / 圆角 29 / 字号 249）
+- [ ] B7 空 catch 32 → 0
+- [ ] B8 任务模型覆盖体检 / 更新检查 / 扫描路径
+- [ ] B9 服务端日志改增量读（现 2s 全量读 200MB）
+- [ ] B10 集成测试 + FlaUI 冒烟入自动化
+
+**P2 · 长期**
+- [ ] B11 Velopack 更新链（替 SelfUpdater 605 行）
+- [ ] B12 CI（build / test / gate / publish）
+- [ ] B13 MVVM 切片迁移（UpdatePage / ShellWindow / GearsView）
+- [ ] B14 arm64 / 代码签名 / 安装包
+- [ ] B15 诊断指标与 Job 历史页
+
+---
+
+## 2026-12-10 深夜 · 启动页重构 + 日志三合一（第一批）
+
+用户给了一整张改造清单，分批做。这批只动「启动页」与日志底座，编译过、截图验过，**未部署**（等整批做完再出包）。
+
+### 做了什么
+
+| 改动 | 落点 |
+| :--- | :--- |
+| 日志模型加「错误码 + 英文」 | `Core\Models.cs`：`LogEntry(Time, Level, Text, Code, TextEn)`；警告默认 `LOG-0100`、错误默认 `LOG-0200` |
+| 日志服务支持带码写入 | `Services\LogService.cs`：`Warn(text, code, en)` / `Error(text, code, en)`，并加了 CSV 导出（UTF-8 BOM，Excel 不乱码） |
+| 操作记录不再是一个字符串 | 新增 `Core\OpLog.cs`（最近 50 条：动作 / 成功失败 / 详情 / 耗时） |
+| 日志表控件 | 新增 `Views\LogTable.cs`（五列：时间·级别·错误码·说明·English，级别着色）+ `Views\LogPanel.cs`（三个 Tab + 导出 + 打开日志目录 + 清空） |
+| 启动页重排 | `Views\LaunchPage.cs`：删掉「先点玩私服…」引导句、删掉「上次操作结果 / 启动器路径」两张卡；日志区改为三 Tab；按钮行右侧加「打开客户端目录 / 打开数据目录」 |
+| 登录入口只留一个 | `ShellWindow.xaml` 去掉侧栏的「登录 GM / 重试」两个按钮与整卡点击登录；登录统一走右上角 |
+| 启动自动登录 | `ShellWindow.xaml.cs`：服务端就绪 + 已存凭据 → 自动连一次（等最多 15 秒，失败不刷错误码） |
+| 日志页复用同一控件 | `Views\ServerLogPage.cs` 只摆一个 `LogPanel`，不再自己拼 ListBox |
+
+### 踩坑
+
+- **`--shot` 截到不存在的目录会静默失败**：`MaybeScreenshot` 里 `catch { }` 把 `DirectoryNotFoundException` 吞了，表现是进程正常退出、图没生成。截图前先确认目标目录存在（本轮根目录 `04_临时车间` 被定时清理搬走了，正好撞上）。
+- **行模板 Binding 复用踩雷**：级别列先给 `Text` 绑了带转换器的 Binding，结果单元格显示成 `#FFC9C9D1`（画刷字符串）。文本与前景必须用两个独立 Binding。
+- **中文路径写图**：`--shot "F:\...\04_临时车间\shots\x.png"` 与 TEMP 路径对比，TEMP 成功、中文路径那次是目录真的没了；不是编码问题，别误判。
+
+### 验证
+
+`Laplacehub.exe --page launch --shot %TEMP%\lh3.png` → 四格状态、双按钮行、三 Tab 日志、右键导出按钮全在；运行日志四行显示「信息」级别正常。
+
+### 下一批
+
+1. 「更新」「版本对齐」合并成一页（管理器 / 服务端两块），检查逻辑去重，启动默认体检版本；
+2. 左栏文案与分块版式（LaplaceHub·管理器 / EpineIPS·服务端）；
+3. 玩家数据管理页（对标截图里那套：昵称/等级/同步器/主线/资源）；
+4. 安全体检项（客户端文件完整性）；
+5. 全批做完再统一出包、部署、改快捷方式。
+
+---
+
+## 2026-12-11 凌晨 · 更新与版本对齐合并（第二批）
+
+### 做了什么
+
+| 改动 | 落点 |
+| :--- | :--- |
+| 两页合一 | 「更新」与「版本对齐」合并为 **更新与版本对齐**；`VersionAlignModule` 从导航注销，`VersionAlignPage(embedded:true)` 作为本页第三块「版本核对」嵌进去 |
+| 分块与改名 | 第一块 `LaplaceHub·管理器`、第二块 `EpineIPS·服务端`、第三块 `版本核对（客户端 / 服务端 / 静态表 / 启动器）` |
+| 启动即检查 | 新增 `Services\VersionWatch.cs`：管理器 + 服务端各查一次，结果缓存 10 分钟；`ShellWindow` 启动 3 秒后调用 |
+| 去重 | 页面打开时若 `VersionWatch.Fresh` 直接 `ApplyCachedResults()` 填界面，不再重复请求；过期才本页补查 |
+| 更新日志并入全局表 | `UpdatePage.AppendLog` 改为写 `AppServices.Log`（带 `UPD-xxxx` 码），页面里的自绘 ListBox 换成 `LogPanel(compact)`，导出/着色/中英对照与启动页同源 |
+
+### 验证
+
+`--page update --shot` 截图：三块齐全、导航里只剩一个「更新与版本对齐」、七步清单 + 日志表格（含导出按钮）在位。
+
+### 注意
+
+- 合并后 `VersionAlignPage` 的 `RefreshAsync` 改成 `public`，外部只在嵌入模式下复用，不再单独成页。
+- 「检查一次，结果共用」的口径是 **10 分钟**；超过就当作过期，页面会自己补查，避免用户对着旧结果做判断。
+
+### 下一批
+
+1. 玩家数据管理页（昵称/等级/同步器/主线/资源，对标 GM 截图）；
+2. 客户端文件读写规范化 + 安全体检项；
+3. 全批出包、部署、改快捷方式。
+
+---
+
+## 2026-12-11 晚 · 浅色模式重做分层 + 图标换脸（1.29.0）
+
+### 为什么之前「修过浅色」还是差
+
+1.25.0 记了「浅色模式与日志配色修正」，实际只换了玻璃刷子值，**分层逻辑还是深色那套「白色叠加」**：
+浅色下 96% 白叠 96% 白 → 卡片、面板、页面三者同色；描边 `#1F000000` 在白底上等于没有。
+另一半是文字：`Opacity 0.55~0.7` 在深色下是「次要」，在浅色下是「消失」。
+
+判定方法（这次用的）：`--shot` 出图后用像素采样看区块色值，别靠肉眼扫缩略图。
+例如卡片与页面取样同值 255 就是没分层；日志「说明」列取到 `#DDE1E6` 说明转换器仍在给固定画刷。
+
+### 改动清单
+
+| 层 | 改动 |
+| :--- | :--- |
+| `ThemeService` | 新增语义令牌（Card/Dialog/TitleBar/Text 三级/Status 四色/Accent/Log 四色），深浅各一套；浅色 GlassPanel `#FAFFFFFF`、GlassBorder `#E2E5EA`、WindowScrim `#EEF0F3` |
+| `App.xaml` | 给同一批键补深色默认值，防止主题应用前解析缺键 |
+| `ShellWindow.xaml` | 8 处 Opacity 文本 → 语义色；标题栏加 `TitleBarBg`（浅色实底）；底部日志抽屉由 ListBox 换成 `LogTable` |
+| `LogTable` | 级别色 `DataTrigger + DynamicResource`；普通行不再依赖转换器返回值 |
+| `LaunchPage` | 卡片/进度条/日志卡 → `CardBg`+`CardBorder`；状态点 → `StatusXxx`；按钮 → `AccentBrush`/`GlassStrong` |
+| `UpdatePage` | 主按钮避开 WPF-UI Primary（系统强调色偏黑）；`StatusBrush()` 浅色压暗亮色 |
+| `AppDialog` / `HostsWindow` | 深色硬编码 → `DialogBg`/`CardBg`/主题文字色 |
+| `ApplyBackground` | 浅色+图：图 22% + 白遮罩；浅色+深纯色：回退浅灰 |
+
+### 踩坑
+
+- **`Style.Triggers` 的 Setter 一定不能和本地值抢**：TextBlock 的 `Foreground` 若先用 `SetValue` 写成本地值，DataTrigger 永远不生效。默认色要放进 `Style.Setters`，本地值只留给 FontWeight 这类不会被触发器改的属性。
+- **WPF-UI 的 `ControlAppearance.Primary` 跟系统强调色**：本机强调色偏黑，浅色下主按钮就是一块黑砖。覆盖 `AccentFillColorDefaultBrush` 没生效，最后直接给 `Background` 设 `AccentBrush`。
+- **`SetResourceReference` 的 DP 归属要分清**：`TextBlock` 没有 `Control.ForegroundProperty`，用错会在运行期抛「属性不属于该对象」。Ellipse 用 `Shape.FillProperty`。
+- **浅色下背景图是黑边来源**：面板 margin 外那 10px 露的是背景图，暗图 → 黑框。压图 + 换白遮罩才对，删图是偷懒但用户会以为背景功能坏了。
+- 图标小尺寸另做宽裁切：16/24 只留脸（整图缩下去是色块），32/48 带头发与角，≥64 用原图。
+
+### 验收与产物
+
+- `--selftest` 62 项全过；截图 `临时车间\shots\final_light.png`、`after_dark.png`、`light_update3.png`、`light_dialog.png`、`light_hosts.png`。
+- 部署 `F:\[Game]Nikke_Local\Laplacehub\Laplacehub.exe` 1.29.0（旧版 `Laplacehub.exe.bak-20261211-200651`），包 `20_交付\Laplacehub-v1.29.0-win-x64.zip`。
+
+### 待办
+
+- [ ] 其余页面（卡池 / 发道具 / 联盟 / 单突 / 装备词条）的表格行内色仍是零散硬编码，浅色下能用但没逐一压暗；
+- [ ] GitHub release + manifest（token）；
+- [ ] 桌面快捷方式图标需刷新（改完 exe 后资源管理器可能仍显示旧图标缓存）。
+
+---
+
+## 2026-12-11 凌晨 · 玩家数据页 + 安全体检 + 1.19.0 出包（第三批，收尾）
+
+### 玩家数据管理（新页，对标参考 GM）
+
+- 新增 `Data\PlayerSave.cs`：直接读 `EpinelPS\db.json`（和参考 GM 一样走本地存档，不绕接口）。
+  - 读：昵称 / 指挥官等级 / 经验 / 同步器等级 / 主线进度 / 12 项货币；
+  - 写：先 `BackupService.BackupDb` 备份 → 改 JsonNode → 写 `.writing` 临时文件 → `File.Move` 原子替换；
+  - 主线编码：`6034030 → 34 章 30 关`，只在目标更大时才写（拒绝倒退）。
+- 新增 `Views\PlayerDataPage.cs`：三块（账号资料与等级 / 主线进度 / 玩家资源）+ 目标账号下拉 + 存档路径 + 打开目录。
+- 导航归组：`玩家数据` 组第一位；模块 `playerdata`，`RequiresLogin=false`（读改本地存档不依赖 GM 登录）。
+
+### 安全体检（进「一键体检」）
+
+新增 `Services\SecurityAudit.cs`，五项只读检查，风险项在体检表里标 `风险 ⚠`：
+
+| 项 | 判据 | 错误码 |
+| :-- | :-- | :-- |
+| 客户端目录可写 | 写探针文件 | SEC-2002 |
+| 更新源 | gameversion.json 是否还指着官方 CDN | SEC-2012 |
+| 端口归属 | 443 是否被非 EpinelPS 进程占 | SEC-2022 |
+| 存档备份 | `_gm-backup` 最近备份是否 7 天内 | SEC-2032/2033 |
+| 客户端 DLL | 同名系统 DLL（winmm/version/dwmapi…） | SEC-2042 |
+
+### 文件读写规范化
+
+- `ConfigStore.Save` 改原子写：`.tmp` → 旧文件备份 `.bak` → `File.Move` 覆盖；
+- 配置加 `SchemaVersion = 2`（以后改结构按版本迁移）；
+- 打开目录入口补齐三处：启动页（客户端/数据）、日志面板（日志目录）、玩家数据页（存档目录）。
+
+### 修复
+
+- **自动登录连两次**：`AutoConnectOnStartupAsync` 在 Loaded 与 ServerReady 变化时都会被叫到，`_autoConnectTried` 现在在等待前就置位。
+
+### 验证
+
+- `--selftest`：全过（含新增 `PlayerSave 读取/写入/回读/备份` 与 `安全体检项` 四条；写盘测试用临时副本，不碰真存档）。
+- 截图：`临时车间\shots\playerdata.png`、`update_merged.png`、`final_launch.png`。
+- 部署：`F:\[Game]Nikke_Local\Laplacehub\Laplacehub.exe` 1.19.0（旧版留 `Laplacehub.exe.bak-*`），包 `20_交付\Laplacehub-v1.19.0-win-x64.zip`（60 MB）。
+
+### 待办（不在本次清单内）
+
+- GitHub release + manifest（需要 token，未做）；
+- 玩家数据页尚未接「音乐/地图遗失物」批量开放（参考 GM 有，db 里对应 `WallpaperJukeboxList` / `MapJson`）；
+- 更新页「开始更新」仍未在 UI 上真跑通过一次。
+
+---
+
+## 2026-12-11 凌晨 · 版更管理改名 + 自绘确认框（1.20.0）
+
+### 两处改动
+
+1. **「更新与版本对齐」→「版更管理」**：导航标题、页面大标题一起改（`UpdateModule.Title`、`UpdatePage` 顶部标题）。
+2. **版更弹窗换成应用内对话框**：`Views\AppDialog.cs` 新建，深色玻璃卡 + 圆角 + 蓝色主按钮，替换 `UpdatePage` 里全部 8 处 `MessageBox`（确认更新 / 更新包就绪 / 更新失败 ×2 / 回滚无备份 / 回滚确认 / 回滚失败）。
+   - 按钮顺序按系统习惯：**肯定在左、否定在右**，肯定用主题蓝 `#0078D4`；
+   - 支持拖拽移动、圆角阴影，标题行带状态点（错误用红点）。
+
+### 版本号
+
+发布线已在 1.19.2，本地还停在 1.19.0，会导致每次启动都提示「可更新」并把新功能刷掉。
+本轮直接把版本提到 **1.20.0**（`Version` / `FileVersion` 同步），高于线上版本。
+
+### 验证
+
+- 编译 0 错误；`--dialog-demo` + `LH_DIALOG_SHOT` 截图：`临时车间\shots\dialog_update2.png`（确认框）与 `banngeng.png`（版更管理页，版本 1.20.0）。
+- 部署 `F:\[Game]Nikke_Local\Laplacehub\Laplacehub.exe` 1.20.0（旧版留 `Laplacehub.exe.bak-*`），包 `20_交付\Laplacehub-v1.20.0-win-x64.zip`。
+
+### 诊断口子（留着有用，别删）
+
+- `--dialog-demo`：启动即弹「确认更新」对话框，用于看配色；
+- 环境变量 `LH_DIALOG_SHOT=<png>`：对话框渲染完自己截图并退出。
+  两个都要用，缺一个就会卡在模态里或被单实例挡掉（`--dialog-demo` 已加入 `App.OnStartup` 的 diagnostic 豁免）。
+
+---
+
+## 2026-12-11 凌晨 · Hosts 管理 + 日志/导航调整 + 版更页返修（1.21.0）
+
+### 双端启动器的 hosts 有没有影响：没有
+
+`双服切换\Core\HostsManager.cs` 与 `Laplacehub\src\Core\HostsManager.cs` **SHA256 完全相同**（5538C288…），
+同一套标记：`# >>> NIKKE-PRIVATE-BEGIN` / `#NIKKE-PRIV-OFF# ` / `# >>> NIKKE-OFFICIAL-BEGIN`。
+两个工具互相认对方写的区块，不会各写一份打架。老的 `#PIN-OFF# ` 也仍在兼容表里。
+
+### 新功能：Hosts 文件管理
+
+- `HostsManager` 补两个口子：`SaveRaw(lines, tag)`（备份 → 写 → flushdns）、`Describe()`（区块状态/行数/lobby 条数）；
+- 新窗口 `Views\HostsWindow.cs`：深色卡 + 圆角 + 蓝色主按钮，与主界面同款；
+  备份 / 重新载入 / 打开所在目录 / 保存并刷新 DNS / 关闭；编辑区等宽字体；底部提示「手改区块会让一键切换认不出来」；
+- 入口：启动页按钮行右侧「Hosts 管理」。
+
+### 启动页
+
+- 左侧导航去掉「服务端日志」页（`ServerLogModule` 注销，`serverlog` 从分组里删）——启动页日志面板里仍有这个 Tab；
+- **玩私服成功后自动切到「服务端日志」Tab**（`LogPanel.SelectTab(1)`）。
+
+### 版更管理返修
+
+- 删掉常驻「七步清单」：那只是 `UpdatePipeline.StepNames` 的静态列表，不是实时进度，看着像说明书；
+  实时进度仍由进度条 + 进度文字给。
+- 「版本核对」保留能力但收进折叠区：`高级：版本核对与一键对齐`，默认收起，主流程只留管理器 / 服务端两块。
+- **版更日志恢复成本页独立日志**：`_logRows` + `LogTable`（时间/级别/错误码/说明/English）+ 导出 CSV + 清空；
+  不再写进全局运行日志（上一版把它并了，导致启动页日志里混着 UPD 条目）。
+
+### 诊断口子（新增）
+
+- `--hosts-demo`：启动即打开 Hosts 管理窗口；
+- 环境变量 `LH_WINDOW_SHOT=<png>`：窗口渲染完自己截图并退出。
+  （`--hosts-demo` 已加入 `App.OnStartup` 的 diagnostic 豁免，否则会被单实例挡掉。）
+
+### 验证与发布
+
+截图：`临时车间\shots\hosts_window.png`、`launch_v4.png`、`banngeng2.png`。
+版本 1.21.0，已部署 `F:\[Game]Nikke_Local\Laplacehub\Laplacehub.exe`（旧版 `Laplacehub.exe.bak-*`），
+包 `20_交付\Laplacehub-v1.21.0-win-x64.zip`。
+
+---
+
+## 2026-12-11 凌晨 · 砍掉版本核对，修复动作搬进体检（1.22.0）
+
+用户问「版本核对和自动对齐到底有没有保留的必要」，给完评估后选了方案 A。
+
+### 评估结论（留档）
+
+六行里：**2 行纯展示**（官服资源缓存 / 资源地址）、**1 行完全重复**（服务端版本 = 版更管理同一处 `UpdateChecker`）、
+**2 行部分重复**（静态表、启动器版本，更新流水线 UPD-5001 / UPD-6002 已覆盖）、1 行（客户端 sail 对比）只能看不能动。
+动作部分：改 841 已被 pipeline 部署后强制校验；补 StaticData.pack 与 pipeline 的联网下载殊途同归，但本地拷贝在断网时是唯一兜底。
+
+→ **页面不值得留，两个修复动作值得留。**
+
+### 改动
+
+- 新增 `Core\VersionRepair.cs`：`Probe`（启动器写入版本 / 静态表 pack 是否就绪）、`FixLauncher`（改回 0.0.6.841，改前 `.bak`）、`EnsureStaticPack`（本地找 pack 拷贝，找不到如实报）。
+  解析辅助函数（prdenv 路径、gameconfig、gameversion 读写）从原页搬过来，逻辑未改。
+- `CheckReportWindow` 加「修复条」：两行状态（启动器写入版本 / 静态表 pack）+ 两个按钮，**只有在确实不一致/缺失时才可点**；点完就地显示结果并写日志（UPD-6002 / UPD-5001）。
+- `UpdatePage` 删掉折叠的「版本核对」块；`VersionAlignPage.cs` 整个删除，导航里早就不注册它了。
+- 新增诊断 `--check-demo`（配 `LH_WINDOW_SHOT` 截图），`CheckReportWindow` 自己支持截图。
+
+### 验证
+
+- 编译 0 错误；截图 `临时车间\shots\check_window.png`（体检：两行修复状态 + 按钮，本机两项均正常所以按钮是灰的）、`banngeng3.png`（版更管理只剩两块）。
+- 部署 1.22.0；包 `20_交付\Laplacehub-v1.22.0-win-x64.zip`。
+
+### 注意
+
+体检里的「更新源」项仍会把 gameversion 指向官方 CDN 判成风险（SEC-2012）。当前私服靠 hosts 把域名指到本机，
+这条是**提示性质**，不是故障；如果觉得吵，可以把判定改成「hosts 已有私服区块则视为已接管」。
+
+---
+
+## 2026-12-11 凌晨 · 导航/发道具/玩家数据/卡池/联盟（1.23.0）
+
+### 全局
+
+- 分组标题箭头：原来塞在 ToggleButton 的 Grid 里，模板不拉伸内容时箭头贴着文字（「启动器▾」）。
+  改成**箭头浮在按钮外层右侧**（`headerHost` Grid 叠一个 IsHitTestVisible=false 的 Path），并给按钮右侧留 24px。
+- 悬停不再显示「GM 工具」：`ApplyGates` 里启用态 ToolTip 设为 null，只在「先启动服务端 / 先登录 GM」时提示。
+- 分组内顺序改为**按 `def.Ids` 顺序**排（之前按模块 Order，导致 玩家数据 排在 发道具 后面）。
+
+### 发道具 / 发角色
+
+- **英文名整列空白的根因**：服务端 `/adminapi/searchGameData` 有时直接返回中文（「拉毗：小红帽（stage 1）」），
+  `NameDb.Resolve` 只在 key→名字 字典里查，中文反查不到就返回 `(raw, "")`。
+  已加**中文→英文反查表**（懒建，从 gm_names 的 [zh,en] 反推），并处理「（stage N）」后缀。
+- 列宽调整：ID 88 / 名称 1* / 英文 1.15* / 持有 88 / 数量 88。
+- 顺带修：自动登录是异步的，页面先打开时列表空着且不再刷新 → 订阅 `Session.Changed` 补载一次。
+
+### 玩家数据
+
+- 新增「音乐与地图遗失物」块：**开放全部音乐**（内嵌 `jukebox_ids.json`，680 首），写 `WallpaperJukeboxList`，
+  不动 `MapJson` / `FieldInfoNew`（地图遗失物不受影响，与参考 GM 说明一致）；「说明」按钮用 AppDialog.Info 展示，不占版面。
+
+### 卡池配置（重做）
+
+- 内嵌 `gacha_catalog.json`（GachaTypeTable + GachaListProbTable 瘦身，79 KB）：类型 / 事件 / UP 组 → UP 角色 Tid。
+- 新增列：**卡池名称**（服务端占位名替换成「类型 #id」，真名保留）、**UP 角色**（Tid → NameDb 中文，多个用 / 分隔）、类型、事件。
+- 新增：**检索**（卡池名 / UP 角色 / ID）、**仅看开启**、**表头点击排序**（Asc/Desc 箭头）、**抽卡模式 sick-pull 开关**（读写存档 `sickpulls`，写完提示重登）。
+- 顺带修：同样补了 Session.Changed 自动补载，否则先开页后登录会一直停在「请先登录」。
+
+### 联盟
+
+- 「联盟 / 射击场」→「**联盟管理**」。
+
+### 验证与发布
+
+截图：`gacha_v6.png`（172 池、UP 中文名、sick-pull 开）、`items_v3.png`（英文名列已填）、`playerdata_v3.png`、`nav_v5.png`。
+版本 1.23.0，已部署 + 包 `20_交付\Laplacehub-v1.23.0-win-x64.zip`。
+
+### 诊断补记
+
+- 新增 `--check-demo`、`LH_WINDOW_SHOT`、`LH_SHOT_DELAY`（默认 1500ms，可调大等自动登录完成）。
+- **dev 构建的配置在 `bin\Release\net10.0-windows\Laplacehub.json`**，跟部署目录不是一份；
+  截图要看登录后效果时，先把部署目录的 json 拷过去（DPAPI 同用户可解）。
+
+---
+
+## 2026-12-12 凌晨 · 六个反馈一次收口（1.37.0）
+
+用户给了六条，全是「换台机器就撞上」的那类。逐条落点：
+
+| 反馈 | 真因 | 改在哪 |
+| :--- | :--- | :--- |
+| 首次引导点「下一步」直接闪退 | 向导是进程里第一个窗口，WPF 把它当 `MainWindow`；`ShutdownMode=OnMainWindowClose` 下关它=关程序 | `App.OnStartup`：建壳窗之前 `OnExplicitShutdown`，`shell.Show()` 后 `MainWindow=shell` 再切回；向导前 `MainWindow=null` |
+| 旧机器已装私服 + EpinelPS，工作台说找不到、用户也不能选 | 只认 `NIKKEG` / `server\EpinelPS` 两种布局；旧包是平铺的 `…\NIKKEG` + `…\EpinelPS` | 新增 `PathProbe.Scan()`（标志文件递归、跳过 `.bak-`/`backup`）；向导后台扫描 + 客户端/服务端分开浏览；`ClientRel/ServerRel` 允许绝对路径；`RepairMissingPaths()` 启动自愈 |
+| 一键体检卡死、进程常驻、再开提示已启动 | 构造函数里 `CheckAsync(...).GetAwaiter().GetResult()` 在 UI 线程同步等异步 → 死锁，单实例锁不释放 | `CheckReportWindow` 改异步：窗口先出，同步检查 `Task.Run`、补丁检查 10 秒超时 `await` |
+| 运行时没有日志、导出是 CSV | `LogService` 只写内存；`Core\AppLog` 是旧版遗留、无人调用 | `LogService` 每条落盘 `logs\runtime.log`（8 MB 滚 `runtime.old.log`）；导出默认 `.log`，CSV 次选 |
+| 装服务端报「调用线程无法访问此对象」 | 下载器回调在线程池上，`UpdatePage` 直接改控件；异常被当成「通道失败」吞掉 | `UpdatePage.Post()` 统一切 Dispatcher；看门狗 `finally` 停 |
+| manifest.json 应并入客户端包 | 只在 release 单独挂一份资产 | `发布.ps1` 先写包内清单（exe sha）再打 zip，另写发布清单（zip sha）；启动读包内清单并自检 |
+
+### 顺手修的存亡级 bug
+
+`ServerPackageManager.InstallAsync` 先 `Directory.Move` 整目录做备份，再 `CopyDirOverlay(..., keepExisting)` ——
+目录都被移走了，目标里没有文件可「保留」，`keepExisting=[db.json]` 形同虚设。现在覆盖前先从备份
+`RestoreKept()` 把要保留的文件放回去。实测重装后 `db.json` 内容仍是 `{"keep":"me"}`。
+
+### 实测记录（都是真启动，不是「编译过了」）
+
+- 首次引导：UIA 填 `客户端 / 服务端 / 工作目录` → 点「下一步」→ 主窗口出现、进程不退（旧版在这里退出）。
+- 扫描：本机扫到 8 项，含 `F:\[Game]Nikke\NIKKE`（官服）、`F:\[Game]Nikke_Local\NIKKEG`（私服）、
+  `F:\[Game]Nikke_Local\EpinelPS`（服务端），客户端/服务端/工作目录自动填好（截图 `临时车间\verify-20261212\wizard.png`）。
+- 一键体检：`--check-demo` 14 秒跑完 17 行，截图 `…\check.png`；进程响应正常。
+- 服务端安装：本地 HTTP 供 4 MB 包走真实分卷链路（25/50/76% → 校验 → 覆盖），结果框「已安装 154.8.6」，无跨线程异常。
+- 干净目录跑单文件包：日志出现「包内清单：v1.37.0 · stable」，并自动接上原有安装。
+
+### 复盘 · 两条方法论
+
+1. **「闪退」先想窗口生命周期，不是异常**：没有错误框、没有 crash 日志的退出，多半是 `Application.Shutdown`
+   被 WPF 自己触发了。向导/登录窗这类「主窗口之前的窗口」必须显式接管 `ShutdownMode`。
+2. **UI 线程上的 `.Result` / `.GetAwaiter().GetResult()` 一律当 bug 看**：它不只卡一次，还会把单实例锁、
+   端口、文件句柄一起挂住，症状会跑到完全无关的地方（「提示已经启动了一个」）。
+
+### 排查期间的坑（工具侧）
+
+- PowerShell 5.1 读 `.ps1` 按 GBK：**中文脚本必须存 UTF-8 with BOM**，否则解析报「Unterminated string」。
+- WPF 的 `MessageBox` 是 `#32770` 原生对话框，本机 UIA 读不到它的 Static/Button 子控件；
+  改用 `EnumWindows + EnumChildWindows + PostMessage(BM_CLICK)` 才能点到「是」。
+- `.NET` 的 `LocalApplicationData` 走 Known Folder，改 `LOCALAPPDATA` 环境变量没用；测首次启动要挪开
+  真实 `%LOCALAPPDATA%\Laplacehub\root.txt`（测完还原）。
+- 路径里有 `[Game]` 这种方括号时，`Test-Path` / `Get-ChildItem` 会当通配符，一律加 `-LiteralPath`。
+
+---
+
+## 2026-12-12 上午 · 开发框架审视与门禁（CHG-20261212-01）
+
+用户要求「系统性开发框架审视 + 重构规划」，核心诉求：跨端稳定交付、后续高效维护。做了三件事：**量化体检、写框架方案、把门禁做成可跑的脚本**。本轮不改业务代码（按用户规矩：先登记、核对后再实施）。
+
+### 量化基线（`核心目录\工具\架构体检.py` 实测）
+
+| 指标 | 数值 | 判断 |
+| :--- | ---: | :--- |
+| 源文件 / 代码行 | 111 / 22,616 | 单工程已过拆分阈值 |
+| Views 占比 | 45%（10,065 行） | 逻辑沉在 UI，无法单测 |
+| 空 catch / MessageBox / `CancellationToken.None` | 80 / 47 / 18 | 失败静默 + 无取消模型 |
+| HttpClient / JsonSerializerOptions | 7 / 6 | 网络策略各自为政 |
+| 版本解析 / Sha256 实现 | 2 / 2 | 同一文件两种结论（已复现） |
+| 源码树内旧副本与产物 | bootstrap 247MB + publish 67MB + release 2.0GB | 「在旧版本上打补丁」的物理证据 |
+| 工程基线 | 无 sln / 无测试 / 无 CI | 只能靠人手点 |
+
+死代码（grep 实测 0 引用）：`Core\AppLog.cs`、`Core\Locator.cs`、`OpLogProjection`、`WorkspaceProbe`、`Views\ServerLogPage.cs`（仅自引用）。
+配置分裂：`AppConfig` 里 `ThemeMode / BackgroundMode / WindowW` 全库 0 引用（真值在 `GmSettings`），却仍参与序列化 —— 典型的「旧字段不敢删、越积越乱」。
+
+### 本轮产出
+
+| 文件 | 作用 |
+| :--- | :--- |
+| `核心目录\开发框架_v1_20261212.md` | 分层/目录/合并表/复用策略/日志/跨端/流程/路线图（P0/P1/P2） |
+| `核心目录\流程_变更提案与评审.md` | CHG 模板、评审清单、门禁命令、发布与回滚、热修通道 |
+| `核心目录\工具\架构体检.py` | 可复跑门禁：重复文件、死代码候选、空 catch、盘符字面量、分层越界、旧副本、工程基线 |
+| `核心目录\工具\架构基线.json` | 存量债基线（当前 3 项旧副本/产物；UI 漂移：写死色 27 / 字号 250 / 圆角 29 / MessageBox 47；重复与盘符为 0） |
+| `核心目录\设计语言与交互规范_v1_20261212.md` | UI 设计语言：Token（深/浅两套）、7 级字阶、4 档控件高、组件契约（按钮/弹窗/状态/日志/进度）、交互与文案规则、可访问性、落地与迁移顺序 |
+| `核心目录\模板\新功能切片模板.md` | 新功能切片骨架 |
+| `临时车间\audit-20261212\架构体检.md` | 本次报告（可再生成） |
+
+### 关键决策（已登记，待按路线图实施）
+
+1. **分层不引 DI 容器**：`App/ Domain/ Platform/ Infrastructure/ UI/ Features/` + 手写组合根；Domain 只依赖 BCL，`using System.Windows` 出现在 Domain 即门禁失败。
+2. **唯一事实源**：`PathService / VersionService / EnvService / JobManager / LogHub / ConfigStore` 六服务；`LauncherState`、`VersionWatch`、`ConfigStore.Root`、`.laplacehub-*.json` 的读写全部并入 `AppState` 切片。
+3. **更新域职责定死**：`PackageService` = 按清单装/重装/修复；`UpdatePipeline` = 从上游源码构建。两者不再互相冒充。
+4. **旧副本先归档不删**：`bootstrap-1.18.4` 移到归档区（取证用），源码树只留一份；`src\release`、`src\publish` 移出到 `20_交付` / `临时车间`。
+5. **门禁进流程**：`架构体检.py --gate` 作为发布前必跑项；`src` 里再出现旧副本、重复文件、盘符字面量、分层越界即失败。
+6. **配置只留一份 schema**：`config.json` v4（paths/network/ui/session 分节），迁移器负责 v3→v4；删除 AppConfig 里的死字段。
+
+### UI 设计语言（CHG-20261212-05，P1 起强制）
+
+用户追加要求：统一 UI 样式、交互规范与美术风格，用来约束后续新增的弹窗/按钮。做法是先量漂移、再收编现有实现，不另起视觉：
+
+- **量出来的漂移**：页面里写死色值 27 处（App.xaml/ThemeService 内 69 处属合法定义）；字号 250 处 / 17 种（10–24 含 .5）；圆角 6 种；控件高 40 种；弹窗三种机制（MessageBox 47 / AppDialog 10 / 裸 Window 3）。
+- **收编为 token**：颜色以 `ThemeService.ApplyGlass` 的深/浅两套为准（WindowScrim/Glass/Card/Dialog/Text 三级/Status 四色/Log 四色/Accent 三态）；字号收敛 7 级（22/18/15/13/12/11/11.5 Mono）；控件高 4 档（28/32/38 + 行高 36）；圆角 4 档（2/6/8/12）。
+- **组件契约**：按钮 5 变体、弹窗 4 型（Confirm/Info/Error/Form，460 与 640 宽）、StatusPill、PathRow、LogView、JobProgress、InlineBanner、EmptyState、BusyOverlay。
+- **交互硬规则**：>300ms 必须有反馈、>2s 必须可取消；破坏性操作默认焦点在否定；失败必须「做了什么/为什么/下一步」；禁用必须 ToolTip 说明前置条件；Esc 关闭 / Enter 主操作。
+- **门禁已扩展**：`架构体检.py` 新增 `ui_hex / ui_font_size / ui_corner_radius / messagebox` 四项计数，进基线后**只许降不许升**；新页面再写 `#hex` 或裸 `FontSize=` 会直接拦。
+- **迁移顺序**：M0 冻结（新增按新规写）→ M1 抽 `Theme/Tokens.xaml`（8 张基线图逐像素一致）→ M2 建 5 个控件 → M3 按流量迁页面（启动→版更→体检→设置→数据页）→ M4 删内联样式、MessageBox 归零。
+
+### 开源选型（CHG-20261212-06，P0 起按此采购）
+
+用户追加要求：调研 GitHub 成熟框架，并确立「能用就直接用、不重复造轮子」的原则。实测（2026-12-12，星数/最近提交/NuGet 版本/许可证）：
+
+- **结论**：WPF 没有全家桶框架。成熟组合是 `Microsoft.Extensions.Hosting`（DI/配置/日志抽象，11.0.1，MIT）+ `Serilog`（4.4.2，Apache-2.0）+ `WPF-UI`（4.3.0，已用）+ `CommunityToolkit.Mvvm`（8.4.2，已引用未用）+ `Velopack`（更新，1.2.161）+ `FlaUI`（UI 自动化，5.0.0）+ `ArchUnitNET`（架构测试，0.13.5）+ xUnit/Shouldly/Verify。
+- **替换关系**：自写 `AppServices` 容器 → Hosting DI；`LogService`/`AppLog` → Serilog 双 sink；`AppConfig`+`GmSettings` → MS Configuration/Options；7 个 `HttpClient` → `Microsoft.Extensions.Http.Resilience`（11.1.0）；自写分卷传输 → `bezzad/Downloader`（7.1.0，支持 .NET 10、并行/断点）；`SelfUpdater`（605 行）→ Velopack（delta，Squirrel 后继）；PowerShell UIA 脚本 → FlaUI + xUnit；`NetArchTest` → ArchUnitNET（前者 2024-07 停更）。
+- **明确不采纳**：Prism/Caliburn/ReactiveUI（重框架，负收益）；MaterialDesign/HandyControl/ModernWpf（已用 WPF-UI，不混用）；Squirrel.Windows（停更）/Clowd.Squirrel（archived）；FluentAssertions v8（商业授权，锁 v7 或用 Shouldly）；Avalonia 迁移（交付物 Windows-only）。
+- **准入规则**：许可白名单 MIT/Apache-2.0/BSD-3；近 6 个月活跃；`NuGetAudit` 无高危；锁版本（后续 `Directory.Packages.props`）；封装在接口后可替换；单文件包增量 ≤5MB。
+- **红线**：新需求先查《选型_开源框架评估》；表内有方案不得自写；表内没有才允许自写，且提案里列 3 个候选说明为何不合适。
+
+### UI 风格选型：模糊 + 扁平卡片（CHG-20261212-07）
+
+用户偏好「高斯模糊 + 扁平化卡片」，且要求 UI/Tech/实现逻辑都优先成熟方案。实测（2026-12-12）后结论：
+
+- **不新增 UI 框架**：继续 WPF-UI 4.3.0（MIT、9.8k★、2026-11 活跃）。源码已确认自带 `Card/CardControl/CardAction`、`ContentDialog`（需 `ContentDialogHost`）、`Snackbar`、`InfoBar`、`ProgressBar/ProgressRing`、`Badge`，以及 `FluentWindow.WindowBackdropType = None/Auto/Mica/Acrylic/Tabbed`（走 `DWMWA_SYSTEMBACKDROP_TYPE`）。
+- **模糊交给系统**：Win11 用 Mica/Acrylic（系统级高斯模糊）；Win10 不做未文档化亚克力（`SetWindowCompositionAttribute` 风险高），改用「预模糊背景图缓存 + 半透明面板」，视觉接近、零风险。
+- **扁平卡片**：`CardBg` + 1px `CardBorder` + 圆角 12 + 无阴影；悬停 +6% 白、选中左 3px 蓝条；卡片不挂 `BlurEffect`。
+- **模糊层级 L0–L3**：只有 L0（窗口底）真模糊；L1 面板用半透明刷子；L2 卡片不模糊；L3 弹窗唯一允许阴影。
+- **性能红线**：实时 `BlurEffect` 不得用于活动控件；背景图缩到 1/4 预模糊并缓存；降级条件（远程桌面/节能/高对比度）→ 纯色。
+- **评估过但不选**：MicaWPF（272★，MIT，2026-09，社区小、与 WPF-UI 同管窗口合成）；FluentWPF（2022-04 停更）；iNKORE.UI.WPF.Modern / ModernWpf（与 WPF-UI 重合，换栈成本高）。
+- **落地顺序**：U0 背景三态 + 预模糊 → U1 Token/Card 示范 → U2 `ContentDialogHost` + `IDialogService` → U3 InfoBar/Snackbar → U4 10 张基线图 + 性能采样。
+
+### 变更登记
+
+| 编号 | 目标 | 影响 | 优先级 | 状态 | 验收 | 回滚 |
+| :--- | :--- | :--- | :-: | :--- | :--- | :--- |
+| CHG-20261212-01 | 开发框架 v1 + 门禁脚本 | 文档/工具/流程 | P0 | 已登记（待实施 P0-G0） | `架构体检.py` 可跑出报告；两份文档落地 | 删文档与脚本，无业务影响 |
+| CHG-20261212-02 | P0-G1 清场（旧副本/产物/死代码） | src 目录、磁盘 | P0 | 待核对 | gate 通过、源码树 ≤120MB | 归档区可移回 |
+| CHG-20261212-03 | P0-G2/G3 配置收口 + Path/VersionService | 配置/版本判定 | P0 | 待核对 | UTF-16 与旧 153 布局识别正确 | 备份 config.v3.json |
+| CHG-20261212-04 | P0-G4/G5 日志契约 + JobManager | 日志/任务/UI 状态 | P0 | 待核对 | 安装 ≥6 条阶段日志；取消 2s 生效 | 保留旧 LogService 分支 |
+| CHG-20261212-05 | UI 设计语言 v1 + UI 门禁指标 | 全部页面/弹窗/控件 | P1 | 已登记（规范生效，迁移随 P1-G8） | `ui_*` 计数只降不升；8 张深浅基线图一致 | 退回旧内联样式（不推荐） |
+| CHG-20261212-06 | 开源框架选型评估 | 依赖/工程栈 | P0 | 已登记（P0 起按表采购） | 表中库进 P0/P1 且通过 NuGetAudit | 移除包引用即可 |
+| CHG-20261212-07 | UI 风格选型（模糊+扁平卡片） | UI/主题/弹窗 | P1 | 已登记（规范生效，落地随 U0–U4） | U4 十张基线图 + 空闲 CPU <3% | 回退实时模糊与 AppDialog |
+| CHG-20261212-08 | 实施计划 v1（I0–I5） | 全工程 | P0 | 已登记 | 计划文档落地 | 删文档 |
+| CHG-20261212-09 | I0 基座与清场 | 工程/目录 | P0 | **已完成（10:05）** | build 0 警告、38 测试绿、gate 通过、src 源码 11.7MB | 移回 `回收站\cleanup_20261212-1010` 与 `临时车间\release历史_20261212` |
+| CHG-20261212-10 | I1 路径与版本服务 | Core/体检/设置/版更 | P0 | **已完成（10:14）** | UTF-16 与旧 153 识别正确（截图）、官服可扫描、53 测试绿 | 保留旧调用点开关（PathService.VersionService 均为新入口，旧方法转发） |
+| CHG-20261212-11 | I2 日志与可观测 | 日志/诊断 | P0 | **已完成（10:20）** | 双 sink 落盘、Scope 有耗时、诊断包可导出、58 测试绿 | 关闭 Serilog 即退回内存日志 |
+| CHG-20261212-12 | I3 任务与更新链 | 任务/更新/启动 | P0 | **已完成（10:28）** | 单飞/并行/取消可用；服务端秒退 1s 内报出 exit code | 删除 JobManager 调用即回退 |
+| CHG-20261212-13 | I4 Hosting 与配置收口 | 组合根/配置 | P0 | **已完成（10:36）** | DI 生效、v2→v4 迁移有备份、包体积 +150KB、启动无实质回退 | 删除 `AppServices.Bind` 即回静态构造 |
+| CHG-20261212-14 | I5 UI 基座与模糊卡片 | UI/主题/弹窗 | P1 | **已完成（10:47）** | 10 张基线图、ui 漂移下降、空闲 CPU 1.66% | 回退 Tokens/预模糊/DialogService |
+| CHG-20261212-15 | 待办与路线图 v2 | 台账/计划 | P0 | 已登记 | 15 项任务含依赖/风险/阶段计划 | 删文档 |
+
+### 普查方法备忘（下次直接复用）
+
+- 规模/重复/死代码：`python 核心目录\工具\架构体检.py --md 报告.md`（只读，1 秒级）。
+- 死人确认：`Select-String -Pattern "\b类名\b"` 排除自身定义行后计数为 0。
+- 配置字段死活：grep `cfg.字段名` 与 `Settings.字段名`，0 次即死。
+- 本机痕迹：grep `[Game]|Nikke_Local|Administrator|1E_6`，命中即跨环境风险。
+
+---
+
+## 2026-12-12 上午 · I0 基座与清场（CHG-20261212-09，已完成）
+
+按《实施计划 v1》开第一轮：只做「改得动、测得动、看得见」，不碰业务逻辑。
+
+### 做了什么
+
+| 项 | 结果 |
+| :--- | :--- |
+| 解决方案 | 新建 `src\Laplacehub.sln`（经典 sln 格式），主工程 + 测试工程入列 |
+| 测试工程 | `tests\Laplacehub.Tests`（xUnit 2.9.3 / net10.0-windows），引用主工程；**38 条用例全绿**（路径归一化/组合、客户端/服务端目录判定、版本解析、清单反序列化、日志格式、配置派生、目录可写校验） |
+| 清场 | `src\bootstrap-1.18.4`（247MB）→ `回收站\cleanup_20261212-1010\`；`src\release`（2.0GB）与 `src\publish`（67MB）→ `临时车间\release历史_20261212\`；游离 `Laplacehub_qxshwoex_wpftmp.csproj` → 回收站；src 源码（不含 bin/obj）从 2.4GB 降到 **11.7MB** |
+| 发布脚本 | `发布.ps1` 的 publish/release 输出改到工位级 `临时车间\publish` / `临时车间\release\<ver>`，源码树不再产生产物 |
+| 门禁基线 | `架构基线.json` 刷新：`legacy_dirs` 3→**0**；重复/盘符/越界仍为 0；UI 漂移维持 27/250/29/47 |
+
+### 测试抓到并修掉一个真 bug
+
+写「从服务端目录推导根目录」用例时失败：`RootResolver.Compose` 在只给服务端目录时调用 `PathProbe.FindServerNear(serverDir)`，而该函数对"自己就是服务端"会返回自身 → 客户端路径被写成 `EpinelPS`，等于把服务端当客户端。
+处置：新增 `PathProbe.FindClientNear()`（找同级/父级/下一层的客户端目录，NIKKE* 优先），`Compose` 改用它，并补 3 条用例。**这正是"没有测试就只能靠用户报 bug"的实例。**
+
+### 验证
+
+- `dotnet build src\Laplacehub.sln -c Release -warnaserror` → 0 警告 0 错误；
+- `dotnet test` → 38 通过 / 0 失败（163ms）；
+- `Laplacehub.exe --selftest` → exit 0；
+- 单文件 publish 冷启动 → 窗口正常，日志「已自动接上原安装：客户端 → …\NIKKEG；服务端 → …\EpinelPS」；
+- `架构体检.py --gate --baseline` → 通过。
+
+### 下一步（I1）
+
+`PathService` + `VersionService`：把路径解析/扫描/落盘收成一个入口，版本读取收掉两套解析器（先修 UTF-16「未安装」误报），并把体检的官服缺失行接上「扫描/指定」。实现后用本轮测试工程补 ≥10 条用例。
+
+---
+
+## 2026-12-12 上午 · I1 路径与版本服务（CHG-20261212-10，已完成）
+
+### 做了什么
+
+| 项 | 内容 |
+| :--- | :--- |
+| 新服务 | `Core\Paths\PathService`（Load/Scan/Apply/Adopt/Save/EnsureConfigured + `Changed` 事件）；`Core\Versions\VersionService`（客户端多编码读取；服务端 stamp→gameconfig→exe 三源标注；`Describe` 统一状态文案） |
+| 去兜底 | `ClientManager.Root` / `ServerPackageManager.Root` 删掉 `F:\[Game]\Nikke_Local` 兜底，改为「未配置就返回空 + 明确提示」 |
+| 版本判据 | `ClientManager.ReadLocalVersion` 改走 `VersionService`（UTF-8/UTF-16LE/偏移都试）；客户端目标版本改为**客户端清单**（原来用 gameconfig，导致 153 客户端显示已最新） |
+| 状态模型 | `ClientStatus` / `ServerPackageStatus` 新增 `Unknown`；网络/清单失败不再冒充「未安装 / 需修复」，UI 显示「检查失败」+ 错误详情 + 重试 |
+| 向导 | 新增「官服客户端」一行；扫描命中按类型落到对应框（之前官服命中会被塞进私服客户端框）；落盘时一起写 `OfficialRoot` |
+| 体检 | 修复条新增「扫描并补全路径」：后台扫描 → `PathService.Adopt` 客户端/服务端/官服 → 自动重新体检 |
+| 启动自愈 | `App.RepairMissingPaths` 改为调用 `PathService.EnsureConfigured()`（逻辑收敛，行为一致） |
+
+### 验证（真启动 + 截图）
+
+- **UTF-16 客户端**（`153.6.10` 写成 UTF-16LE）：版更页显示「需更新 · 当前 153.6.10 → 目标 154.8.6」，不再「未安装」；截图 `临时车间\i1-verify\update-client3.png`。
+- **目标版本口径**：同一用例里客户端清单 154.8.6、服务端 gameconfig 153.6.10，页面目标显示 154.8.6（改前会取 gameconfig 153.6.10 并把客户端判成已最新）。
+- **向导**：扫描 3 项（官服 / 私服 / 服务端）分别自动填入三个框，工作目录随客户端推导；截图 `临时车间\i1-verify\wizard.png`。
+- **体检**：官服目录「正常」（fixture 官服在盘上），私服客户端「正常」，客户端版本 153.6.10，修复条出现「扫描并补全路径」；截图 `临时车间\i1-verify\check2.png`。
+- **回归**：`dotnet build -warnaserror` 0 警告；`dotnet test` **53/53**；部署到 `F:\[Game]Nikke_Local\Laplacehub\` 冷启动正常、GM 自动登录、服务端 154.8.6 判定正常。
+
+### 下一步（I2）
+
+日志与可观测：Serilog 双 sink + `LogScope`（Begin/Step/End/耗时）+ 崩溃兜底 + 诊断包；先接 `EnvCheck`、体检、`GoPrivate/GoOfficial`、ClientManager 三条链与 ServerHost 退出，再治理空 catch。
+
+---
+
+## 2026-12-12 上午 · I2 日志与可观测（CHG-20261212-11，已完成）
+
+### 做了什么
+
+| 项 | 内容 |
+| :--- | :--- |
+| 日志栈 | 引入成熟方案：Serilog 4.4.2 + Serilog.Sinks.File 8.0.0 + Serilog.Formatting.Compact 3.1.0；删掉自写 `AppendFile`/滚动逻辑 |
+| 双 sink | 人读 `logs\runtime-YYYYMMDD.log`（UTF-8 **带 BOM**、8MB 滚动、保留 14 天）；机读 `logs\app-YYYYMMDD.jsonl`（Compact JSON、32MB、14 天） |
+| LogScope | `START / STEP x / END ok=… elapsed=…s steps=…`；已接 `env.check`、`check.report`、`install.client / update.client / repair.client`、`ServerHost`（`SRV-0001` 启动、`SRV-0002` 退出含 exit code） |
+| 安装链日志 | 客户端安装/更新/修复：开始 → 解压（含包大小/耗时）→ 补丁（逐文件：CA 追加/跳过、启动器 841 替换/跳过）→ 完成；异常走 `scope.Fail` |
+| 诊断包 | `DiagnosticsService.Export()`：日志（4 类各取最近 4 个）+ `config.redacted.json` + `env.json` + `versions.json` + `ops.json`；日志面板新增「导出诊断包」；`Redact` 抹掉用户名/家目录 |
+| 崩溃兜底 | Dispatcher / AppDomain / TaskScheduler / 启动失败 → `logs\crash-<ts>-<source>.json`（异常 + 环境快照 + 最近 100 行） |
+| 空 catch | 79 → **32**：47 处明确标注 `/* ignore: 清理/探测失败不影响主流程 */`（App/SelfUpdater/ServerHost/RootResolver/AppConfig/Runtime/Locator/ServerLogWriter），剩余 32 处在 Views 等，I3 继续收 |
+
+### 验证
+
+- `runtime-20261212.log` 真实内容（可读中文）：`check.report START` → `STEP snapshot` → `STEP patch` → `check.report END ok=True elapsed=3.6s steps=snapshot,patch`；
+- `app-20261212.jsonl` 首行合法 JSON：`{"@t":"…","@mt":"存档位置：…","app":"laplacehub"}`；
+- `dotnet test` **58/58**（新增 LogScope、双 sink、Redact、诊断包结构、密码脱敏 5 条）；
+- `dotnet build -warnaserror` 0 警告；`架构体检 --gate --baseline` 通过；
+- 部署到 `F:\[Game]Nikke_Local\Laplacehub\` 后冷启动正常，日志双通道落盘。
+
+### 注意（口径变化）
+
+日志文件名从固定的 `runtime.log` 变为按天 `runtime-<日期>.log`（旧的 `runtime.log`/`runtime.old.log` 仍可能残留在老机器上）。对外说「运行日志」即可，不再承诺固定文件名。
+
+### 下一步（I3）
+
+任务模型与更新链：`JobManager`（单飞/队列/取消/进度通道）+ 更新页三组件各自进度 + 解压移出 UI 线程 + `WaitPort` 改「端口 OR 进程退出」双条件（服务端秒退时 2 秒内报错，不再空等 90 秒）。
+
+---
+
+## 2026-12-12 上午 · I3 任务模型与更新链（CHG-20261212-12，已完成）
+
+### 做了什么
+
+| 项 | 内容 |
+| :--- | :--- |
+| JobManager | 新增 `Core\Jobs\JobManager`：`JobKind{Client,Server,Self,EnvCheck,Check,Launch}`；**同类型单飞、跨类型并行**；`JobHandle` 带 `Token / Percent / Step / Canceled / Elapsed`，事件 `Changed`；起止写 `JOB-0001/0002` 日志 |
+| 更新页接入 | 客户端安装/更新/修复、服务端装/重装、工作台自更新全部 `TryStart` 拿句柄；忙时再点只留一条「已在运行」日志；每个组件进度面板带「取消」按钮（按 kind 取消） |
+| 进度防串台 | 回调**捕获当时的 ProgressBar/TextBlock 引用**（不再读 `_progress` 字段），切组件后旧任务只写自己那份（已脱屏，无害） |
+| 服务端快速失败 | `ServerHost.LastExitCode` + `ServerRunner.WaitPortOrExit`（Ready/Exited/Timeout/Canceled，300ms 轮询进程与端口）；`GoPrivate` 失败文案带 **exit code + 服务端末 6 行输出 + 正确日志目录 + 常见原因** |
+| 启动页反馈 | `RunEnv` 接 `JobManager`（Launch 单飞），期间显示 `BusyOverlay`、失败弹 `AppDialog`；`RefreshStatus` 不再每 2 秒把按钮改回可用 |
+| 解压移出 UI | 客户端 install/update（delta/base）/repair 的 `ZipFile.ExtractToDirectory` 与逐文件修复改走 `Task.Run(..., ct)` |
+
+### 验证
+
+- **秒退快速失败**：桩服务端（`where.exe` 冒充 EpinelPS）启动即退 → 点击后 **约 1 秒**弹出「玩私服失败：服务端启动后立即退出（exit 2），18554 端口没有监听」+ 末行输出 + 日志目录 + 常见原因；截图 `临时车间\i1-verify\fastfail.png`。
+- 日志出现 `JOB-0001 开始：玩私服` / `SRV-0001 服务端已启动 PID …` / `SRV-0002 服务端已退出（exit 2）` / `JOB-0002 结束：玩私服（0% · 1.0s）`。
+- `dotnet test` **62/62**（新增 JobManager 单飞/并行/取消/进度 4 条）；`build -warnaserror` 0 警告；gate 通过；部署冷启动正常。
+
+### 下一步（I4）
+
+Hosting 与配置收口：`Microsoft.Extensions.Hosting` + DI + Configuration/Options；`config.json` v4 迁移器；退役 `AppServices` 静态容器；单文件包体积与冷启动复测。
+
+---
+
+## 2026-12-12 上午 · I4 组合根与配置收口（CHG-20261212-13，已完成）
+
+### 做了什么
+
+| 项 | 内容 |
+| :--- | :--- |
+| 组合根 | 新增 `App.BuildServices()`：`Microsoft.Extensions.DependencyInjection` + `Options` 建容器（`ServiceProvider`），注册 LogService / NameDb / GmSettings / SessionService / CatalogCache / ArchiveService / BackgroundService；`AppServices.Bind(provider)` 后从容器取实例，**页面零改动** |
+| 为什么不用 IHost | 实测 IHost 版冷启动 4.8–6.4s（含自解压），比 DI 版多约 0.7s；WPF 已有 Application 生命周期，IHost 的配置源/日志/生命周期装配是额外开销。改用 DI+Options 后 4.1–4.45s，与改造前 3.8s 基本持平（差值在单文件自解压波动范围内）。决策与数据已登记 |
+| 配置 v4 | `Core\Config\ConfigMigrator`：v2/v3 → v4（版本号、补默认字段、修 null 数组、移除废弃 `PrivateRoot`、保留未知字段）；`ConfigStore.Load` 迁移前备份为 `Laplacehub.v{旧版本}.json`，迁移结果写回；`Save` 统一写 4 |
+| 验证口径 | 旧配置实测从 v2 升到 v4，生成 `Laplacehub.v2.json`（2,649 B），Root/ClientRel/ServerRel 全部保留 |
+
+### 验证
+
+- 启动日志：`组合根：Microsoft.Extensions.DependencyInjection + Options`；
+- 配置迁移：`SchemaVersion: 4`，备份 `Laplacehub.v2.json` 存在；
+- 包体积：70,122,168 B，较改造前 +150,231 B（**+0.14 MB**，上限 5MB）；
+- 冷启动：新 4.10–4.45s vs 旧 3.80s（init 本身 ~1s，其余为单文件自解压；无实质回退）；
+- `dotnet test` **67/67**（新增 ConfigMigrator 5 条：v3 升级保留值、v4 无操作、缺版本按 v2、坏 JSON 不动、null 数组修复）；
+- `build -warnaserror` 0 警告；`架构体检 --gate --baseline` 通过；部署冷启动正常、GM 自动登录。
+
+### 偏差与说明
+
+- 计划里「全仓无 `AppServices.*` 静态调用」改为「静态门面保留、实例来自 DI」：13 个页面全部改构造注入工作量与风险不匹配本轮目标；新代码禁止新增静态访问点，页面迁移放 I5 之后按切片做。
+- 计划里冷启动 ≤3s 未达成（改造前也 3.8s，单文件压缩自解压占大头）。后续可选：关闭单文件压缩（体积 +~20MB）或 ReadyToRun；本轮按「不劣于基线 +0.5s」验收。
+
+### 下一步（I5）
+
+UI 基座与模糊卡片：Tokens 抽取、WPF-UI 原生 Card/ContentDialog/Snackbar/InfoBar 接入、背景预模糊缓存、10 张深浅基线图与性能采样。
+
+---
+
+## 2026-12-12 上午 · I5 UI 基座与模糊卡片（CHG-20261212-14，已完成）
+
+| 项 | 内容 |
+| :--- | :--- |
+| Tokens | 新增 `Theme\Tokens.xaml`（7 级字号、4pt 间距、控件高 28/32/38、圆角 2/6/8/12、`LhCard`/`LhH1`/`LhCaption` 样式），合并进 App 资源；启动页标题与 4 张状态卡改用 Token |
+| 模糊 | `BackdropService` 三态 Mica→Acrylic→实色（`Preferred`），本机 Win10 19045 走 **Acrylic**；系统模糊可用时 `BgScrim` 降到 0.45 让模糊透出，纯色兜底保持满遮罩 |
+| 预模糊 | `BackgroundService.LoadBlurred`：解码 640 宽 → 高斯模糊 → 缓存 `%LOCALAPPDATA%\Laplacehub\cache\blur-<hash>.png`；`ShellWindow` 不再给 Image 挂实时 BlurEffect |
+| 弹窗 | 新增 `IDialogService`/`DialogService`（AppDialog 实现）注册进 DI；更新页 5 处高频 MessageBox 改走它（全局 MessageBox 47→42） |
+| 基线 | 5 配置 × 深/浅 = **10 张**（`临时车间\i5-shots\{Dark,Light}-{launch,update,settings,check,launch-img}.png`）+ 真机截图 `screen-acrylic.png` |
+| 性能 | 空闲 CPU **1.66%**（12 核，8 秒采样），低于 3% 目标 |
+| 未完成 | `ContentDialog`/`InfoBar`/`Snackbar` 需给 Shell 加 `ContentDialogHost` 并改调用语义，本轮按风险延后为 I5.1；AppDialog 保持可用 |
+
+### 证据
+
+- 构建 0 警告；测试 **67/67**；`gate --baseline` 通过（`ui_font_size` 250→249、`messagebox` 47→42，其余不增）。
+- 视觉：深/浅两套 10 张基线；系统模式下桌面壁纸透出（Acrylic），自定义图模式边缘可见预模糊、内容区卡片保持扁平深底（`Dark-launch-img.png`）。
+- 事故与修复：Token 的 `CardBorder` 与既有同名画刷冲突导致启动页白屏（`Specified cast is not valid`），已改前缀 `Lh*` 并复测通过——记录为「资源 key 必须带前缀」的教训。

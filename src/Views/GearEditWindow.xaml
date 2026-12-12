@@ -1,0 +1,107 @@
+<ui:FluentWindow x:Class="Laplacehub.Views.GearEditWindow"
+                 xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                 xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+                 Title="编辑装备"
+                 Width="480" Height="660"
+                 ResizeMode="NoResize"
+                 WindowStartupLocation="CenterOwner"
+                 WindowBackdropType="Mica"
+                 WindowCornerPreference="Round"
+                 ExtendsContentIntoTitleBar="True"
+                 Background="Transparent">
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <ui:TitleBar Grid.Row="0" Title="编辑装备" Height="44" ShowMinimize="False" ShowMaximize="False" />
+
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+            <StackPanel Margin="24,4,24,16">
+
+                <TextBlock x:Name="TargetText" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" LineHeight="22" LineStackingStrategy="MaxHeight" />
+                <TextBlock x:Name="ScopeText" FontSize="12" Opacity="0.66" Margin="0,4,0,10" LineHeight="19" LineStackingStrategy="MaxHeight" />
+
+                <TextBlock FontSize="12" Opacity="0.66" TextWrapping="Wrap" Margin="0,0,0,16"
+                           Text="只写入勾选的项目，未勾选的保持各自原值。" LineHeight="19" LineStackingStrategy="MaxHeight" />
+
+                <CheckBox x:Name="ChkLv" Style="{StaticResource ChkText}" Content="装备等级" Checked="Chk_Changed" Unchecked="Chk_Changed"
+                          Margin="0,0,0,6" />
+                <ui:NumberBox x:Name="LvBox" Height="34" Minimum="0" Maximum="999" ClearButtonEnabled="False"
+                              SpinButtonPlacementMode="Compact" />
+
+                <Border Height="1" Background="{DynamicResource ControlStrokeColorDefaultBrush}" Margin="0,16,0,14" />
+
+                <CheckBox x:Name="ChkO1" Style="{StaticResource ChkText}" Content="词条 1" Checked="Chk_Changed" Unchecked="Chk_Changed"
+                          Margin="0,0,0,6" />
+                <Grid Margin="0,0,0,4">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <ComboBox x:Name="Cat1" Grid.Column="0" Height="34" SelectionChanged="Cat_Changed" />
+                    <ui:NumberBox x:Name="Lv1" Grid.Column="1" Width="90" Height="34" Margin="8,0,0,0" SpinButtonPlacementMode="Compact"
+                                  Minimum="1" Maximum="15" ClearButtonEnabled="False" ValueChanged="Lv_Changed" />
+                </Grid>
+                <TextBlock x:Name="Prev1" FontSize="11.5" Opacity="0.64" Margin="0,0,0,12" TextWrapping="Wrap" LineHeight="18" LineStackingStrategy="MaxHeight" />
+
+                <CheckBox x:Name="ChkO2" Style="{StaticResource ChkText}" Content="词条 2" Checked="Chk_Changed" Unchecked="Chk_Changed"
+                          Margin="0,0,0,6" />
+                <Grid Margin="0,0,0,4">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <ComboBox x:Name="Cat2" Grid.Column="0" Height="34" SelectionChanged="Cat_Changed" />
+                    <ui:NumberBox x:Name="Lv2" Grid.Column="1" Width="90" Height="34" Margin="8,0,0,0" SpinButtonPlacementMode="Compact"
+                                  Minimum="1" Maximum="15" ClearButtonEnabled="False" ValueChanged="Lv_Changed" />
+                </Grid>
+                <TextBlock x:Name="Prev2" FontSize="11.5" Opacity="0.64" Margin="0,0,0,12" TextWrapping="Wrap" LineHeight="18" LineStackingStrategy="MaxHeight" />
+
+                <CheckBox x:Name="ChkO3" Style="{StaticResource ChkText}" Content="词条 3" Checked="Chk_Changed" Unchecked="Chk_Changed"
+                          Margin="0,0,0,6" />
+                <Grid Margin="0,0,0,4">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <ComboBox x:Name="Cat3" Grid.Column="0" Height="34" SelectionChanged="Cat_Changed" />
+                    <ui:NumberBox x:Name="Lv3" Grid.Column="1" Width="90" Height="34" Margin="8,0,0,0" SpinButtonPlacementMode="Compact"
+                                  Minimum="1" Maximum="15" ClearButtonEnabled="False" ValueChanged="Lv_Changed" />
+                </Grid>
+                <TextBlock x:Name="Prev3" FontSize="11.5" Opacity="0.64" TextWrapping="Wrap" LineHeight="18" LineStackingStrategy="MaxHeight" />
+            </StackPanel>
+        </ScrollViewer>
+
+        <Border Grid.Row="2" Padding="24,6,24,16">
+            <StackPanel>
+                <!-- 状态放固定区：表单内容会滚动，写在表单里会被滚出可视范围 -->
+                <TextBlock x:Name="Status" FontSize="12" Opacity="0.75" Margin="0,0,0,10"
+                           TextWrapping="Wrap" LineHeight="19" LineStackingStrategy="MaxHeight" />
+
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <!-- 一键把三格词条的等级都顶到各自类别的最高阶（15），类别本身不改。
+                         放底栏而不是表单里：表单内容已经要滚动，放里面会被挤出可视区。 -->
+                    <ui:Button Grid.Column="0" x:Name="BtnMaxAll" Content="三格全拉到 15 阶" Height="36"
+                               Padding="14,0" HorizontalAlignment="Left" Click="BtnMaxAll_Click"
+                               ToolTip="勾上词条 1/2/3，并把每一格设为它自己类别的最高阶；空着的格不动" />
+
+                    <ui:Button Grid.Column="1" Content="取消" Height="36" Padding="18,0"
+                               Margin="0,0,8,0" Click="BtnCancel_Click" />
+                    <ui:Button Grid.Column="2" Content="写入存档" Height="36" Padding="20,0"
+                               Appearance="Primary" Click="BtnApply_Click" />
+                </Grid>
+            </StackPanel>
+        </Border>
+    </Grid>
+</ui:FluentWindow>

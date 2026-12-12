@@ -1,0 +1,223 @@
+﻿<#
+  打包私服客户端分发包（不含 Unity 资源缓存）
+
+  产物（同一目录）：
+    client-base-<ver>.zip     客户端核心（NIKKE\game + Launcher + sail_files）
+    client-files-<ver>.json   文件清单（path/size/sha256），安装器与增量更新共用
+    client-patches.zip        两处适配：841 启动器 + 私服 CA 证书
+
+  白名单打包 + 广告关键词自检，避免第三方改过的页面混进来。
+#>
+param(
+    [string]$Version = '',
+    [string]$OfficialRoot = 'F:\[Game]Nikke\NIKKE',
+    [string]$LauncherRoot = 'F:\[Game]Nikke_Local\NIKKEG\Launcher',
+    [string]$OutDir = '',
+    [string]$WorkDir = '',
+    [string]$ReleaseBaseUrl = '',
+    [switch]$KeepStage
+)
+
+$ErrorActionPreference = 'Stop'
+$ScriptRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
+$WsRoot = Split-Path -Parent (Split-Path -Parent $ScriptRoot)
+
+if (-not $OutDir) { $OutDir = Join-Path $WsRoot '20_交付\client' }
+if (-not $WorkDir) { $WorkDir = Join-Path $WsRoot '临时车间\client-stage' }
+
+function Log([string]$m) { Write-Host ("[{0}] {1}" -f (Get-Date -Format 'HH:mm:ss'), $m) }
+
+# ---------- 1. 版本 ----------
+$sail = Join-Path $OfficialRoot 'sail_files\sail_version.dat'
+if (-not (Test-Path -LiteralPath $sail)) { throw "找不到 sail_version.dat：$sail（-OfficialRoot 应指向官服 NIKKE 根目录）" }
+$sailText = [System.Text.Encoding]::Default.GetString([System.IO.File]::ReadAllBytes($sail))
+if (-not $Version) {
+    $m = [regex]::Match($sailText, '\d+\.\d+\.\d+')
+    if (-not $m.Success) { throw "解不出客户端版本，请用 -Version 指定" }
+    $Version = $m.Value
+}
+Log "客户端版本：$Version"
+
+# ---------- 2. 白名单拷贝 ----------
+$stage = Join-Path $WorkDir "stage-$Version"
+if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
+
+$map = @(
+    @{ From = Join-Path $OfficialRoot 'NIKKE\game'; To = 'NIKKE\game' },
+    @{ From = $LauncherRoot;                        To = 'Launcher' },
+    @{ From = Join-Path $OfficialRoot 'sail_files'; To = 'sail_files' }
+)
+
+# 这些运行时目录不进包
+$excludeDirs = @('log', 'logs', 'Cache', 'cache', 'tiny_cache', '.tiny_cache', 'CrashSightLog', 'CSLog', 'diagnosis_tool', 'diagnosis_tool.bak', 'optempdl', 'GCloudSDKLog', '.laplacehub-client')
+
+foreach ($m in $map) {
+    if (-not (Test-Path -LiteralPath $m.From)) { throw "源目录不存在：$($m.From)" }
+    $dest = Join-Path $stage $m.To
+    New-Item -ItemType Directory -Path $dest -Force | Out-Null
+    Log "拷贝 $($m.From) → $($m.To)"
+    robocopy $m.From $dest /E /NFL /NDL /NJH /NJS /R:1 /W:1 /XD @excludeDirs /XF *.log *.pdb pld.dat NIKKE.exe_crashsight_data_db | Out-Null
+    if ($LASTEXITCODE -ge 8) { throw "robocopy 失败（$LASTEXITCODE）：$($m.From)" }
+}
+
+# ---------- 3. 广告/第三方内容自检 ----------
+$patterns = '毛哥', '淘宝', 'taobao', 'shop\d*\.html', '购买请', '加群'
+$bad = @()
+Get-ChildItem -LiteralPath $stage -Recurse -File -ErrorAction SilentlyContinue |
+    Where-Object { $_.Length -lt 5MB -and $_.Extension -in '.html', '.htm', '.js', '.json', '.txt', '.css', '.xml' } |
+    ForEach-Object {
+        try {
+            $t = [System.IO.File]::ReadAllText($_.FullName)
+            foreach ($p in $patterns) { if ($t -match $p) { $bad += "$($_.FullName)  ← $p"; break } }
+        } catch { }
+    }
+if ($bad.Count -gt 0) {
+    $bad | ForEach-Object { Write-Host "  ✗ $_" -ForegroundColor Red }
+    throw "自检失败：分发包里发现第三方内容（见上），已中止"
+}
+Log "第三方内容自检：通过（0 命中）"
+
+# ---------- 4. 文件清单 ----------
+$files = @()
+Get-ChildItem -LiteralPath $stage -Recurse -File | ForEach-Object {
+    $rel = $_.FullName.Substring($stage.Length).TrimStart('\', '/').Replace('\', '/')
+    $files += [pscustomobject]@{
+        path   = $rel
+        size   = $_.Length
+        sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+    }
+}
+$totalMb = [math]::Round((($files | Measure-Object size -Sum).Sum) / 1MB, 1)
+Log "文件数：$($files.Count)  合计：$totalMb MB"
+
+New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
+$filesJson = Join-Path $OutDir "client-files-$Version.json"
+$manifest = [pscustomobject]@{
+    schema      = 1
+    product     = 'laplacehub-client'
+    version     = $Version
+    root        = 'NIKKE'      # 安装到 <安装目录>\ 下，即 NIKKE\game、Launcher、sail_files
+    totalFiles  = $files.Count
+    totalSize   = ($files | Measure-Object size -Sum).Sum
+    generatedAt = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+    files       = $files
+}
+[System.IO.File]::WriteAllText($filesJson, ($manifest | ConvertTo-Json -Depth 5), (New-Object System.Text.UTF8Encoding($false)))
+Log "清单：$filesJson"
+
+# ---------- 5. 客户端包 ----------
+$baseZip = Join-Path $OutDir "client-base-$Version.zip"
+if (Test-Path -LiteralPath $baseZip) { Remove-Item -LiteralPath $baseZip -Force }
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+Log "压缩客户端包（这一步最慢）…"
+[System.IO.Compression.ZipFile]::CreateFromDirectory($stage, $baseZip, [System.IO.Compression.CompressionLevel]::Optimal, $false)
+$baseItem = Get-Item -LiteralPath $baseZip
+Log ("客户端包：{0}（{1} MB，sha256 {2}）" -f $baseZip, [math]::Round($baseItem.Length / 1MB, 1), (Get-FileHash -LiteralPath $baseZip -Algorithm SHA256).Hash.Substring(0, 16))
+
+# ---------- 6. 适配补丁包 ----------
+$patchStage = Join-Path $WorkDir "patches-$Version"
+if (Test-Path -LiteralPath $patchStage) { Remove-Item -LiteralPath $patchStage -Recurse -Force }
+New-Item -ItemType Directory -Path "$patchStage\Launcher" -Force | Out-Null
+
+Copy-Item -LiteralPath (Join-Path (Split-Path -Parent $ScriptRoot) 'assets\launcher-0.0.6.841.exe') -Destination "$patchStage\Launcher\nikke_launcher.exe"
+Copy-Item -LiteralPath (Join-Path (Split-Path -Parent $ScriptRoot) 'assets\myCA.pem') -Destination "$patchStage\myCA.pem"
+
+@'
+Laplacehub 客户端适配包
+=======================
+
+包含两样东西，安装器会这样用：
+
+1) Launcher\nikke_launcher.exe
+   官方 0.0.6.841 启动器。新版 0.0.6.903 有 SHA256 文件自校验，
+   客户端证书一旦追加私服 CA 就会被判「文件校验失败」，所以固定用 841。
+
+2) myCA.pem
+   私服根证书。安装器把它**追加**到这两个文件末尾（不要替换）：
+     <安装目录>\NIKKE\game\nikke_Data\Plugins\x86_64\intl_cacert.pem
+     <安装目录>\Launcher\intl_service\intl_cacert.pem
+
+  对应服务端 gameversion.json 里的 launcher_version_info 应报 nikke_launcher_0.0.6.841。
+'@ | Set-Content -LiteralPath "$patchStage\README.txt" -Encoding UTF8
+
+$patchZip = Join-Path $OutDir "client-patches-$Version.zip"
+if (Test-Path -LiteralPath $patchZip) { Remove-Item -LiteralPath $patchZip -Force }
+[System.IO.Compression.ZipFile]::CreateFromDirectory($patchStage, $patchZip)
+Log "适配包：$patchZip（$([math]::Round((Get-Item -LiteralPath $patchZip).Length/1KB,1)) KB）"
+
+# ---------- 7. 增量包（与上一版清单 diff）----------
+if (-not $ReleaseBaseUrl) {
+    $ReleaseBaseUrl = "https://github.com/theifxzx666-blip/Nikke_Laplacehub/releases/download/client-$Version"
+}
+$ReleaseBaseUrl = $ReleaseBaseUrl.TrimEnd('/')
+
+$deltas = @()
+$prevJson = Get-ChildItem -LiteralPath $OutDir -Filter 'client-files-*.json' -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -ne "client-files-$Version.json" } |
+    Sort-Object LastWriteTime -Descending | Select-Object -First 1
+
+if ($prevJson) {
+    $prev = Get-Content -LiteralPath $prevJson.FullName -Raw | ConvertFrom-Json
+    $prevVer = [string]$prev.version
+    $prevMap = @{}; foreach ($f in $prev.files) { $prevMap[$f.path] = $f.sha256 }
+    $newMap  = @{}; foreach ($f in $files)     { $newMap[$f.path]  = $f.sha256 }
+
+    $changed = @($files | Where-Object { -not $prevMap.ContainsKey($_.path) -or $prevMap[$_.path] -ne $_.sha256 })
+    $deleted = @($prevMap.Keys | Where-Object { -not $newMap.ContainsKey($_) })
+
+    Log ("与 $prevVer 比对：变化 $($changed.Count) 个，删除 $($deleted.Count) 个")
+    if ($changed.Count -gt 0) {
+        $dStage = Join-Path $WorkDir "delta-$prevVer-to-$Version"
+        if (Test-Path -LiteralPath $dStage) { Remove-Item -LiteralPath $dStage -Recurse -Force }
+        foreach ($f in $changed) {
+            $src = Join-Path $stage ($f.path -replace '/', '\')
+            $dst = Join-Path $dStage ($f.path -replace '/', '\')
+            New-Item -ItemType Directory -Path (Split-Path -Parent $dst) -Force | Out-Null
+            Copy-Item -LiteralPath $src -Destination $dst -Force
+        }
+        $dzip = Join-Path $OutDir "client-delta-$prevVer-to-$Version.zip"
+        if (Test-Path -LiteralPath $dzip) { Remove-Item -LiteralPath $dzip -Force }
+        [System.IO.Compression.ZipFile]::CreateFromDirectory($dStage, $dzip, [System.IO.Compression.CompressionLevel]::Optimal, $false)
+        $dItem = Get-Item -LiteralPath $dzip
+        $deltas += [pscustomobject]@{
+            from    = $prevVer
+            url     = "$ReleaseBaseUrl/client-delta-$prevVer-to-$Version.zip"
+            size    = $dItem.Length
+            sha256  = (Get-FileHash -LiteralPath $dzip -Algorithm SHA256).Hash.ToLowerInvariant()
+            deleted = $deleted
+        }
+        Log ("增量包：{0}（{1} MB）" -f $dzip, [math]::Round($dItem.Length / 1MB, 1))
+        if (-not $KeepStage) { Remove-Item -LiteralPath $dStage -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+}
+
+# ---------- 8. 客户端 manifest ----------
+$manifestObj = [pscustomobject]@{
+    schema   = 1
+    product  = 'laplacehub-client'
+    version  = $Version
+    root     = 'NIKKE'
+    base     = [pscustomobject]@{
+        url    = "$ReleaseBaseUrl/client-base-$Version.zip"
+        size   = $baseItem.Length
+        sha256 = (Get-FileHash -LiteralPath $baseZip -Algorithm SHA256).Hash.ToLowerInvariant()
+    }
+    files    = [pscustomobject]@{
+        url    = "$ReleaseBaseUrl/client-files-$Version.json"
+        sha256 = (Get-FileHash -LiteralPath $filesJson -Algorithm SHA256).Hash.ToLowerInvariant()
+    }
+    patches  = [pscustomobject]@{
+        url    = "$ReleaseBaseUrl/client-patches-$Version.zip"
+        size   = (Get-Item -LiteralPath $patchZip).Length
+        sha256 = (Get-FileHash -LiteralPath $patchZip -Algorithm SHA256).Hash.ToLowerInvariant()
+    }
+    deltas   = $deltas
+    mirrors  = @('https://ghfast.top/', 'https://gh-proxy.com/')
+}
+$manifestPath = Join-Path $OutDir 'client-manifest.json'
+[System.IO.File]::WriteAllText($manifestPath, ($manifestObj | ConvertTo-Json -Depth 6), (New-Object System.Text.UTF8Encoding($false)))
+Log "清单：$manifestPath"
+
+if (-not $KeepStage) { Remove-Item -LiteralPath $stage -Recurse -Force; Remove-Item -LiteralPath $patchStage -Recurse -Force -ErrorAction SilentlyContinue }
+
+Log "完成。产物目录：$OutDir"

@@ -1,0 +1,177 @@
+using System.Diagnostics;
+using System.IO.Compression;
+using System.Reflection;
+using System.Text.Json;
+using System.Windows;
+using Laplacehub.Services;
+
+namespace Laplacehub.Core;
+
+/// <summary>
+/// 诊断包：把「定位一次故障需要的东西」打成一个 zip —— 日志、脱敏配置、环境快照、版本清单、最近操作。
+/// 用户只发这一个包，不再来回问「你的日志在哪 / 什么系统 / 装了哪个版本」。
+/// </summary>
+public static class DiagnosticsService
+{
+    static readonly JsonSerializerOptions Json = new()
+    {
+        WriteIndented = true,
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
+
+    public static string DefaultPath() => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+        $"Laplacehub-diagnostics-{DateTime.Now:yyyyMMdd-HHmmss}.zip");
+
+    /// <summary>导出诊断包，返回 zip 路径。</summary>
+    public static string Export(string? targetZip = null)
+    {
+        var logDir = ConfigStore.LogDir;
+        Directory.CreateDirectory(logDir);
+        var target = string.IsNullOrWhiteSpace(targetZip) ? DefaultPath() : targetZip;
+        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+
+        using var zip = ZipFile.Open(target, ZipArchiveMode.Create);
+
+        foreach (var pattern in new[] { "runtime-*.log", "app-*.jsonl", "update-*.log", "crash-*.json" })
+        {
+            var files = Directory.Exists(logDir)
+                ? Directory.GetFiles(logDir, pattern).OrderByDescending(File.GetLastWriteTimeUtc).Take(4)
+                : Array.Empty<string>();
+            foreach (var file in files)
+            {
+                try { zip.CreateEntryFromFile(file, "logs/" + Path.GetFileName(file), CompressionLevel.Optimal); }
+                catch { /* ignore: 正被写入的文件跳过，不阻断导出 */ }
+            }
+        }
+
+        AddJson(zip, "config.redacted.json", RedactedConfig());
+        AddJson(zip, "env.json", EnvironmentSnapshot());
+        AddJson(zip, "versions.json", Versions());
+        AddJson(zip, "ops.json", OpLog.Items);
+        AddJson(zip, "README.txt", new
+        {
+            generatedAt = DateTime.Now,
+            app = "Laplacehub",
+            note = "配置中的密码/令牌已脱敏；日志最多保留每个通道最近 4 个文件。"
+        });
+
+        return target;
+    }
+
+    static void AddJson(ZipArchive zip, string name, object value)
+    {
+        var entry = zip.CreateEntry(name, CompressionLevel.Optimal);
+        using var stream = entry.Open();
+        using var writer = new StreamWriter(stream);
+        writer.Write(JsonSerializer.Serialize(value, Json));
+    }
+
+    static object RedactedConfig()
+    {
+        var cfg = ConfigStore.Load() ?? new AppConfig();
+        var clone = cfg.Clone();
+        clone.GmPassword = string.IsNullOrWhiteSpace(clone.GmPassword) ? "" : "<redacted>";
+        clone.GmUser = string.IsNullOrWhiteSpace(clone.GmUser) ? "" : "<user>";
+        var json = Redact(JsonSerializer.Serialize(clone, Json));
+        return JsonSerializer.Deserialize<JsonElement>(json);
+    }
+
+    /// <summary>把用户名/家目录从文本里抹掉（贴日志、发诊断包都不该带个人信息）。</summary>
+    public static string Redact(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return text;
+
+        var user = Environment.UserName;
+        var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (!string.IsNullOrWhiteSpace(profile))
+            text = text.Replace(profile, "%USERPROFILE%", StringComparison.OrdinalIgnoreCase);
+        if (!string.IsNullOrWhiteSpace(user))
+            text = text.Replace("\\Users\\" + user, "\\Users\\%USER%", StringComparison.OrdinalIgnoreCase)
+                       .Replace("/Users/" + user, "/Users/%USER%", StringComparison.OrdinalIgnoreCase);
+        return text;
+    }
+
+    static object EnvironmentSnapshot()
+    {
+        var cfg = ConfigStore.Load();
+        var port = cfg is null ? null : NetInfo.ListenerOwner(cfg.ServerPort);
+        return new
+        {
+            os = Environment.OSVersion.ToString(),
+            description = System.Runtime.InteropServices.RuntimeInformation.OSDescription,
+            arch = System.Runtime.InteropServices.RuntimeInformation.OSArchitecture.ToString(),
+            processArch = System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture.ToString(),
+            dotnet = Environment.Version.ToString(),
+            elevated = Elevation.IsElevated(),
+            culture = System.Globalization.CultureInfo.CurrentCulture.Name,
+            pid = Environment.ProcessId,
+            startTime = Process.GetCurrentProcess().StartTime,
+            workingSetMB = Math.Round(Process.GetCurrentProcess().WorkingSet64 / 1048576.0, 1),
+            logDir = ConfigStore.LogDir,
+            root = cfg?.Root,
+            clientRoot = cfg?.ClientRoot,
+            serverDir = cfg?.ServerDir,
+            officialRoot = cfg?.OfficialRoot,
+            port = cfg?.ServerPort,
+            portOwner = port is null ? null : $"{port.Value.Name} (PID {port.Value.Pid})"
+        };
+    }
+
+    static object Versions()
+    {
+        var cfg = ConfigStore.Load();
+        var pkg = SelfUpdateChecker.LoadLocalManifest();
+        var client = cfg is null ? null : VersionService.ReadClient(cfg);
+        var server = cfg is null ? null : VersionService.ReadServer(cfg);
+        return new
+        {
+            app = SelfUpdateChecker.CurrentVersion,
+            appFile = SelfUpdateChecker.VersionFromExe(Environment.ProcessPath ?? ""),
+            packageManifest = pkg?.Version,
+            client = client is null ? null : new { client.Version, client.Source, client.File, client.Error },
+            server = server is null ? null : new { server.Version, server.Source, server.GameVersion, server.ExeVersion, server.Error }
+        };
+    }
+
+    /// <summary>崩溃兜底：写 logs\crash-&lt;ts&gt;.json（异常 + 环境 + 最近 100 条日志）。</summary>
+    public static void WriteCrash(string source, Exception? ex)
+    {
+        try
+        {
+            var dir = ConfigStore.LogDir;
+            Directory.CreateDirectory(dir);
+            var file = Path.Combine(dir, $"crash-{DateTime.Now:yyyyMMdd-HHmmss}-{source}.json");
+
+            List<LogEntry> recent = [];
+            try
+            {
+                var app = Application.Current;
+                if (app is not null && !app.Dispatcher.HasShutdownStarted)
+                {
+                    app.Dispatcher.Invoke(() =>
+                    {
+                        if (LogService.Current is { } log)
+                            recent = log.Entries.TakeLast(100).ToList();
+                    });
+                }
+            }
+            catch { /* ignore: 崩溃瞬间拿不到 UI 线程/内存日志，环境快照仍会写 */ }
+
+            var payload = new
+            {
+                source,
+                at = DateTime.Now,
+                exception = ex?.ToString(),
+                environment = EnvironmentSnapshot(),
+                recent = recent.Select(e => LogService.FormatLine(e)).ToArray()
+            };
+
+            File.WriteAllText(file, Redact(JsonSerializer.Serialize(payload, Json)));
+        }
+        catch
+        {
+            // 崩溃日志写不出来时不能再抛
+        }
+    }
+}

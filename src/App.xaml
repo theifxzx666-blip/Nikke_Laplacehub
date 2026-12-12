@@ -1,0 +1,108 @@
+<Application x:Class="Laplacehub.App"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml">
+    <Application.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ui:ThemesDictionary Theme="Dark" />
+                <ui:ControlsDictionary />
+                <!-- I5：设计 Token（字号/间距/圆角/卡片样式），页面优先引用这里的 key -->
+                <ResourceDictionary Source="Theme/Tokens.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+
+            <!-- 毛玻璃层：半透明白 + 极淡描边，让背景图/系统 Mica 透出。
+                 放在 App 级是为了切主题时由 ThemeService 直接替换（深/浅两套值）。 -->
+            <SolidColorBrush x:Key="GlassPanel" Color="#1CFFFFFF" />
+            <SolidColorBrush x:Key="GlassStrong" Color="#2BFFFFFF" />
+            <SolidColorBrush x:Key="GlassBorder" Color="#1FFFFFFF" />
+            <SolidColorBrush x:Key="GlassHover" Color="#26FFFFFF" />
+
+            <!-- 语义色默认值（深色）。ThemeService.ApplyGlass 会按当前主题整批替换，
+                 这里只是为了在主题应用前解析 DynamicResource 时不缺键。 -->
+            <SolidColorBrush x:Key="CardBg" Color="#F0242831" />
+            <SolidColorBrush x:Key="CardBorder" Color="#33FFFFFF" />
+            <SolidColorBrush x:Key="DialogBg" Color="#F21A1D23" />
+            <SolidColorBrush x:Key="TitleBarBg" Color="#00000000" />
+            <SolidColorBrush x:Key="TextPrimaryBrush" Color="#D6D9DE" />
+            <SolidColorBrush x:Key="TextSecondaryBrush" Color="#9AA1AA" />
+            <SolidColorBrush x:Key="TextTertiaryBrush" Color="#7C838C" />
+            <SolidColorBrush x:Key="StatusOkBrush" Color="#4CC878" />
+            <SolidColorBrush x:Key="StatusWarnBrush" Color="#E2B856" />
+            <SolidColorBrush x:Key="StatusBadBrush" Color="#D65454" />
+            <SolidColorBrush x:Key="StatusIdleBrush" Color="#8A8F98" />
+            <SolidColorBrush x:Key="AccentBrush" Color="#0078D4" />
+            <SolidColorBrush x:Key="LogInfoBrush" Color="#DDE1E6" />
+            <SolidColorBrush x:Key="LogSuccessBrush" Color="#62C98C" />
+            <SolidColorBrush x:Key="LogWarningBrush" Color="#E2B856" />
+            <SolidColorBrush x:Key="LogErrorBrush" Color="#E88A86" />
+
+            <!--
+              复选框统一样式。WPF-UI 4.3 的默认 CheckBox 实测尺寸：
+                带文字  MinWidth=120 / MinHeight=32 / Padding=11,5,11,6
+                无文字  MinWidth=30  / MinHeight=32  → 实际要 42 宽
+              放进表格勾选列、并排两列这类窄容器时，右侧会被容器裁掉（只看得见方框的左半边）。
+              下面两个样式把最小尺寸与内边距归零，控件宽度回到模板自身的 20x20，
+              任何宽度都能完整显示；后续新页面直接用这两个 key，不要再裸写 CheckBox。
+            -->
+            <Style x:Key="ChkText" TargetType="CheckBox" BasedOn="{StaticResource {x:Type CheckBox}}">
+                <Setter Property="MinWidth" Value="0" />
+                <Setter Property="MinHeight" Value="0" />
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="Margin" Value="0" />
+                <Setter Property="VerticalContentAlignment" Value="Center" />
+            </Style>
+
+            <!-- 只有方框、没有文字的场合（表格勾选列 / 表头全选） -->
+            <Style x:Key="ChkBox" TargetType="CheckBox" BasedOn="{StaticResource ChkText}">
+                <Setter Property="Width" Value="20" />
+                <Setter Property="Height" Value="20" />
+                <Setter Property="HorizontalAlignment" Value="Center" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+            </Style>
+            <!-- 全局细滚动条（8px、无箭头、圆角滑块）：Tab 内容区与各处 ScrollViewer 统一 -->
+        <Style TargetType="ScrollBar">
+            <Setter Property="Width" Value="4" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ScrollBar">
+                        <Grid Background="Transparent">
+                            <Track x:Name="PART_Track" IsDirectionReversed="True" Orientation="Vertical">
+                                <Track.DecreaseRepeatButton>
+                                    <RepeatButton Command="ScrollBar.PageUpCommand" Focusable="False" Opacity="0">
+                                        <RepeatButton.Template>
+                                            <ControlTemplate TargetType="RepeatButton"><Border Background="Transparent" /></ControlTemplate>
+                                        </RepeatButton.Template>
+                                    </RepeatButton>
+                                </Track.DecreaseRepeatButton>
+                                <Track.Thumb>
+                                    <Thumb>
+                                        <Thumb.Template>
+                                            <ControlTemplate TargetType="Thumb">
+                                                <Border x:Name="Bd" CornerRadius="2" Margin="0,2"
+                                                        Background="{DynamicResource TextFillColorTertiaryBrush}" Opacity="0.55" />
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter TargetName="Bd" Property="Opacity" Value="0.9" />
+                                                    </Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </Thumb.Template>
+                                    </Thumb>
+                                </Track.Thumb>
+                                <Track.IncreaseRepeatButton>
+                                    <RepeatButton Command="ScrollBar.PageDownCommand" Focusable="False" Opacity="0">
+                                        <RepeatButton.Template>
+                                            <ControlTemplate TargetType="RepeatButton"><Border Background="Transparent" /></ControlTemplate>
+                                        </RepeatButton.Template>
+                                    </RepeatButton>
+                                </Track.IncreaseRepeatButton>
+                            </Track>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>    </ResourceDictionary>
+    </Application.Resources>
+</Application>

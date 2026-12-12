@@ -1,0 +1,234 @@
+using System.IO;
+using System.IO.Compression;
+using System.Net.Http;
+using System.Text.Json;
+
+namespace Laplacehub.Core;
+
+public sealed class ServerManifest
+{
+    public int Schema { get; set; }
+    public string Product { get; set; } = "";
+    public string Version { get; set; } = "";
+    public long TotalSize { get; set; }
+    public string Sha256 { get; set; } = "";
+    public string ExtractTo { get; set; } = @"server\EpinelPS";
+    public string DefaultAccount { get; set; } = "";
+    public string DefaultPassword { get; set; } = "";
+    public List<string> KeepExisting { get; set; } = new();
+    public List<ClientPart> Parts { get; set; } = new();
+    public List<string> Mirrors { get; set; } = new();
+}
+
+public enum ServerPackageStatus { NotInstalled, Installed, UpdateAvailable, Unknown }
+
+public sealed record ServerPackageState(
+    ServerPackageStatus Status,
+    string? LocalVersion,
+    string TargetVersion,
+    string? Error,
+    ServerManifest? Manifest,
+    bool Managed);
+
+/// <summary>私服服务端整包安装/重装；下载复用 ClientManager 的分卷下载+整包校验。</summary>
+public static class ServerPackageManager
+{
+    static readonly HttpClient Http = new() { Timeout = TimeSpan.FromMinutes(30) };
+    static readonly JsonSerializerOptions JsonOpt = new() { PropertyNameCaseInsensitive = true };
+
+    /// <summary>服务端目录；没配置时返回空串（不再兜底到某台机器的盘符）。</summary>
+    public static string Root(AppConfig cfg) => cfg.ServerDir ?? "";
+
+    public static async Task<ServerManifest> LoadManifestAsync(AppConfig cfg, CancellationToken ct)
+    {
+        var url = cfg.ServerManifestUrl;
+        if (string.IsNullOrWhiteSpace(url)) throw new InvalidOperationException("ServerManifestUrl 未配置");
+        string text;
+        if (SelfUpdateChecker.TryLocalPath(url, out var path)) text = await File.ReadAllTextAsync(path, ct);
+        else
+        {
+            using var resp = await Http.GetAsync(url, ct);
+            resp.EnsureSuccessStatusCode();
+            text = await resp.Content.ReadAsStringAsync(ct);
+        }
+        return JsonSerializer.Deserialize<ServerManifest>(text, JsonOpt)
+               ?? throw new InvalidOperationException("server-manifest.json 解析失败");
+    }
+
+    public static async Task<ServerPackageState> CheckAsync(AppConfig cfg, CancellationToken ct)
+    {
+        try
+        {
+            var m = await LoadManifestAsync(cfg, ct);
+
+            if (!PathService.IsConfigured(cfg) || cfg.ServerDir is null)
+                return new ServerPackageState(ServerPackageStatus.Unknown, null, m.Version, PathService.RequireRootMessage, m, false);
+
+            // 服务端版本按 stamp → gameconfig → exe 取，不再拿客户端那份 TargetVersion 顶替
+            var versioned = VersionService.ReadServer(cfg);
+            var local = versioned.Version;
+            var exe = cfg.ServerExePath;
+            var managed = File.Exists(Path.Combine(Root(cfg), ".laplacehub-server.json"));
+            if (exe is null || !File.Exists(exe))
+                return new ServerPackageState(ServerPackageStatus.NotInstalled, local, m.Version, versioned.Error, m, managed);
+
+            var status = string.Equals(local, m.Version, StringComparison.OrdinalIgnoreCase)
+                ? ServerPackageStatus.Installed : ServerPackageStatus.UpdateAvailable;
+            return new ServerPackageState(status, local, m.Version, null, m, managed);
+        }
+        catch (Exception ex)
+        {
+            // 清单拉不到 ≠ 没安装：如实标记 Unknown，界面显示错误而不是「未安装」
+            return new ServerPackageState(ServerPackageStatus.Unknown, null, "?", ex.Message, null, false);
+        }
+    }
+
+    public static void MarkManaged(AppConfig cfg, string version, string account)
+    {
+        var target = Root(cfg);
+        Directory.CreateDirectory(target);
+        WriteStamp(target, new ServerManifest { Version = version, DefaultAccount = account });
+    }
+
+    public static async Task<(string? Version, string? Account, string? Error)> VerifyAsync(AppConfig cfg, CancellationToken ct)
+    {
+        try
+        {
+            var m = await LoadManifestAsync(cfg, ct);
+            var exe = cfg.ServerExePath;
+            if (exe is null || !File.Exists(exe)) return (null, m.DefaultAccount, "缺少 EpinelPS.exe");
+            var target = VersionService.ReadServer(cfg).Version;
+            if (string.IsNullOrWhiteSpace(target)) return (null, m.DefaultAccount, "gameconfig.json / 安装戳 都读不到版本");
+            return (target, m.DefaultAccount, null);
+        }
+        catch (Exception ex) { return (null, null, ex.Message); }
+    }
+
+    public static async Task InstallAsync(AppConfig cfg, ServerManifest m, IProgress<SelfUpdateProgress>? progress,
+        Action<LauncherLogLevel, string, string, string>? log, CancellationToken ct)
+    {
+        var target = Root(cfg);
+        var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
+        string? bak = null;
+        if (Directory.Exists(target))
+        {
+            bak = target + ".bak-" + stamp;
+            log?.Invoke(LauncherLogLevel.Normal, "UPD-5010", "..", "备份现有服务端 → " + bak);
+            await Task.Run(() => BackupDir(target, bak), ct);
+        }
+
+        var zip = await ClientManager.DownloadPartsAsync(new ClientArtifact
+        {
+            Size = m.TotalSize,
+            Sha256 = m.Sha256,
+            Parts = m.Parts
+        }, "server-" + m.Version, log, progress, ct);
+
+        var stage = Path.Combine(Path.GetTempPath(), "Laplacehub-update", "server-extract-" + m.Version);
+        if (Directory.Exists(stage)) Directory.Delete(stage, true);
+        await Task.Run(() => ExtractZip(zip, stage), ct);
+        var source = Directory.Exists(Path.Combine(stage, "EpinelPS")) &&
+                     File.Exists(Path.Combine(stage, "EpinelPS", "EpinelPS.exe"))
+            ? Path.Combine(stage, "EpinelPS")
+            : stage;
+
+        Directory.CreateDirectory(target);
+
+        // 备份是把整个目录移走的，移完之后 target 里已经什么都没有了。
+        // 所以「保留 db.json」必须在覆盖前从备份里放回来，否则名单形同虚设 —— 存档会被包里的空档覆盖。
+        if (bak is not null && m.KeepExisting.Count > 0)
+            await Task.Run(() => RestoreKept(bak, target, m.KeepExisting), ct);
+
+        await Task.Run(() => CopyDirOverlay(source, target, m.KeepExisting), ct);
+        WriteStamp(target, m);
+        try { Directory.Delete(stage, true); } catch { }
+    }
+
+    /// <summary>按文件名把备份里要保留的文件放回目标目录（保持相对层级）。</summary>
+    static void RestoreKept(string backup, string target, List<string> keep)
+    {
+        if (!Directory.Exists(backup) || keep.Count == 0) return;
+        foreach (var file in Directory.EnumerateFiles(backup, "*", SearchOption.AllDirectories))
+        {
+            if (!keep.Any(k => string.Equals(Path.GetFileName(file), k, StringComparison.OrdinalIgnoreCase)))
+                continue;
+            var dest = Path.Combine(target, Path.GetRelativePath(backup, file));
+            Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+            File.Copy(file, dest, true);
+        }
+    }
+
+    static void CopyDirOverlay(string source, string target, List<string> keepExisting)
+    {
+        foreach (var file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
+        {
+            var rel = Path.GetRelativePath(source, file);
+            var dest = Path.Combine(target, rel);
+            if (keepExisting.Any(k => string.Equals(Path.GetFileName(dest), k, StringComparison.OrdinalIgnoreCase)) &&
+                File.Exists(dest)) continue;
+            Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+            File.Copy(file, dest, true);
+        }
+    }
+
+    static void BackupDir(string target, string bak)
+    {
+        try
+        {
+            Directory.Move(target, bak);
+            return;
+        }
+        catch
+        {
+            // 跨盘/被占用才退回复制；目标保留，后面的覆盖会合并
+        }
+        CopyDir(target, bak);
+    }
+
+    static void ExtractZip(string zip, string stage)
+    {
+        Directory.CreateDirectory(stage);
+        using var archive = ZipFile.OpenRead(zip);
+        var count = 0;
+        foreach (var entry in archive.Entries)
+        {
+            var dest = Path.Combine(stage, entry.FullName);
+            if (string.IsNullOrEmpty(entry.Name))
+            {
+                Directory.CreateDirectory(dest);
+                continue;
+            }
+            Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+            entry.ExtractToFile(dest, true);
+            if (++count % 50 == 0) Thread.Yield();
+        }
+    }
+    static void CopyDir(string source, string target)
+    {
+        Directory.CreateDirectory(target);
+        foreach (var dir in Directory.EnumerateDirectories(source, "*", SearchOption.AllDirectories))
+            Directory.CreateDirectory(Path.Combine(target, Path.GetRelativePath(source, dir)));
+        foreach (var file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
+        {
+            var dest = Path.Combine(target, Path.GetRelativePath(source, file));
+            Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+            File.Copy(file, dest, true);
+        }
+    }
+
+    static void WriteStamp(string target, ServerManifest m)
+    {
+        try
+        {
+            File.WriteAllText(Path.Combine(target, ".laplacehub-server.json"),
+                JsonSerializer.Serialize(new
+                {
+                    schema = 1,
+                    version = m.Version,
+                    installedAt = DateTimeOffset.Now,
+                    account = m.DefaultAccount
+                }, new JsonSerializerOptions { WriteIndented = true }));
+        }
+        catch { }
+    }
+}

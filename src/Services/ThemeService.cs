@@ -1,0 +1,134 @@
+using System.Windows;
+using System.Windows.Media;
+using Microsoft.Win32;
+using Wpf.Ui.Appearance;
+using Wpf.Ui.Controls;
+
+namespace Laplacehub.Services;
+
+/// <summary>
+/// 主题与毛玻璃配色。深/浅色切换时，除了让 WPF-UI 换掉控件样式，
+/// 还要把面板用的半透明玻璃刷子换成对应色系，否则浅色主题下白字白底看不清。
+/// </summary>
+public static class ThemeService
+{
+    public const string Dark = "Dark";
+    public const string Light = "Light";
+    public const string System = "System";
+
+    /// <summary>当前生效的模式（Dark / Light / System）。</summary>
+    public static string Current { get; private set; } = Dark;
+
+    /// <summary>当前实际是深色还是浅色（System 模式下由注册表决定）。</summary>
+    public static bool IsDark { get; private set; } = true;
+
+    public static void Apply(string? mode)
+    {
+        string m = mode is Light or System ? mode : Dark;
+        bool dark = m switch
+        {
+            Light => false,
+            System => !OsPrefersLight(),
+            _ => true
+        };
+
+        var theme = dark ? ApplicationTheme.Dark : ApplicationTheme.Light;
+
+        // SolidFill 依赖 IsDark，必须先定下来再应用主题
+        IsDark = dark;
+        Current = m;
+
+        // 这里传的 backdrop 会被套到所有窗口上：设备拿不到 Mica 时传 None，
+        // 否则 WPF-UI 会把窗口设成「透明 + 不存在的 Mica」→ 整窗纯白。
+        var backdrop = BackdropService.MicaUsable ? WindowBackdropType.Mica : WindowBackdropType.None;
+        try
+        {
+            ApplicationThemeManager.Apply(theme, backdrop, true);
+        }
+        catch
+        {
+            // 换肤失败不阻塞使用
+        }
+
+        ApplyGlass(dark);
+    }
+
+    /// <summary>
+    /// 玻璃层 + 语义色配色。
+    /// 深色：深底 + 白字，靠白色叠加建立层次；
+    /// 浅色：不能用同一套「白色叠加」逻辑（叠完还是白，卡片与页面糊成一片），
+    /// 必须改成「页面底浅灰 + 面板白 + 卡片微灰 + 实色描边」的常规浅色分层。
+    /// 文字与状态色同样分两套：浅色下深主题的亮绿/亮黄在白底上对比度不足，要压暗一档。
+    /// </summary>
+    private static void ApplyGlass(bool dark)
+    {
+        if (Application.Current is null) return;
+
+        var res = Application.Current.Resources;
+        res["GlassPanel"] = Brush(dark ? "#E61A1D24" : "#FAFFFFFF");
+        res["GlassStrong"] = Brush(dark ? "#F0242831" : "#F5F6F8");
+        res["GlassBorder"] = Brush(dark ? "#33FFFFFF" : "#E2E5EA");
+        res["GlassHover"] = Brush(dark ? "#3DFFFFFF" : "#F0F2F5");
+
+        // 页面内空隙的底色（Mica 透出壁纸时压一层，保证正文对比度）
+        res["WindowScrim"] = Brush(dark ? "#D915171B" : "#EEF0F3");
+
+        // 标题栏：深色保持透明（Mica/背景图透出更有质感）；浅色必须实色，
+        // 否则暗色背景图会透到标题栏，把灰字全吞掉
+        res["TitleBarBg"] = Brush(dark ? "#00000000" : "#F7F8FA");
+
+        // 卡片：浅色下用微灰底 + 实色描边，与白色面板拉开一层
+        res["CardBg"] = Brush(dark ? "#F0242831" : "#F4F6F9");
+        res["CardBorder"] = Brush(dark ? "#33FFFFFF" : "#E1E5EA");
+
+        // 应用内弹窗（AppDialog / 标题卡）：深色是深玻璃，浅色是实白卡
+        res["DialogBg"] = Brush(dark ? "#F21A1D23" : "#FFFFFF");
+
+        // 文字三级。浅色下不再靠 Opacity 压次要文字——白底上二次衰减会直接糊掉
+        res["TextPrimaryBrush"] = Brush(dark ? "#D6D9DE" : "#1B1E23");
+        res["TextSecondaryBrush"] = Brush(dark ? "#9AA1AA" : "#575E68");
+        res["TextTertiaryBrush"] = Brush(dark ? "#7C838C" : "#7D848E");
+
+        // 状态色：浅色下统一压暗，白底上才够对比
+        res["StatusOkBrush"] = Brush(dark ? "#4CC878" : "#1A7F45");
+        res["StatusWarnBrush"] = Brush(dark ? "#E2B856" : "#8A5B00");
+        res["StatusBadBrush"] = Brush(dark ? "#D65454" : "#B3261E");
+        res["StatusIdleBrush"] = Brush(dark ? "#8A8F98" : "#6B7280");
+        res["AccentBrush"] = Brush(dark ? "#0078D4" : "#0F6CBD");
+
+        // 日志级别专用（比状态色更亮/更深一档，小字号也要能扫）
+        res["LogInfoBrush"] = Brush(dark ? "#DDE1E6" : "#3A4048");
+        res["LogSuccessBrush"] = Brush(dark ? "#62C98C" : "#18794E");
+        res["LogWarningBrush"] = Brush(dark ? "#E2B856" : "#8A5B00");
+        res["LogErrorBrush"] = Brush(dark ? "#E88A86" : "#B3261E");
+
+        // 系统强调色可能是黑/灰，WPF-UI 的 Primary 按钮会跟着变成一块黑砖。
+        // 统一钉成品牌蓝，和启动页「玩私服」同色。
+        res["AccentFillColorDefaultBrush"] = Brush(dark ? "#2E7DD1" : "#0F6CBD");
+        res["AccentFillColorSecondaryBrush"] = Brush(dark ? "#3A8BDF" : "#115EA3");
+        res["AccentFillColorTertiaryBrush"] = Brush(dark ? "#266DB8" : "#0C5394");
+        res["AccentTextFillColorPrimaryBrush"] = Brush("#FFFFFF");
+    }
+
+    private static SolidColorBrush Brush(string hex)
+    {
+        var b = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
+        b.Freeze();
+        return b;
+    }
+
+    private static bool OsPrefersLight()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(
+                @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+            if (key?.GetValue("AppsUseLightTheme") is int v) return v == 1;
+        }
+        catch
+        {
+            // 读不到就当深色
+        }
+        return false;
+    }
+}
