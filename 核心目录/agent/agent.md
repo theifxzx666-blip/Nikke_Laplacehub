@@ -54,7 +54,8 @@ WinForms 那版仍留在 `02_工位\50_客户端运维\双服切换\`，作为�
 - [x] B10 集成测试 + FlaUI 冒烟（79 用例；冒烟用 LH_SMOKE_EXE 显式触发）
 
 **P2 · 长期**
-- [ ] B11 Velopack 更新链（替 SelfUpdater 605 行）
+- [ ] B11 Velopack 更新链（**提案已出**：`核心目录\提案_Velopack更新链_20261212.md`，待裁决安装版方向）
+- [ ] **B16（P0）** 服务端启动前必需文件预检 + `gamecommon.json` 从旧安装导入（1.39.0 用户机实测缺该文件导致 EpinelPS 秒退）
 - [x] B12 CI（build/test/gate 已绿；tag/手动触发打包 artifact）
 - [ ] B13 MVVM 切片迁移（UpdatePage / ShellWindow / GearsView）
 - [ ] B14 arm64 / 代码签名 / 安装包
@@ -518,6 +519,7 @@ WinForms 那版仍留在 `02_工位\50_客户端运维\双服切换\`，作为�
 | CHG-20261212-26 | B10 集成测试 + FlaUI 冒烟 | 测试 | P1 | **已完成（13:42）** | 安装链回环测试 2 条 + FlaUI 冒烟；79 用例 | 移除 FlaUI 包即回退 |
 | CHG-20261212-27 | B8 任务模型覆盖体检/扫描 | 任务/UI | P1 | **已完成（14:02）** | 体检/扫描走 JobManager；扫描可取消；80 用例 | 去掉 TryStart 即回退 |
 | CHG-20261212-28 | B15 诊断指标与 Job 历史 | 诊断/UI | P2 | **已完成（14:24）** | metrics.jsonl、运行指标页、诊断包含 jobs/metrics | 删 MetricsStore 即回退 |
+| CHG-20261212-29 | B11 Velopack 更新链提案 | 发布形态 | P2 | **提案已出（14:35），待裁决** | 方案对比/数据迁移/CI/风险/4.5 天计划 | 删提案 |
 
 ### 普查方法备忘（下次直接复用）
 
