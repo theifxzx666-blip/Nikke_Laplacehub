@@ -67,6 +67,7 @@ public sealed class LogPanel : UserControl
         Grid.SetColumn(title, 0);
 
         var tools = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        tools.Children.Add(MiniButton("复制", CopyCurrent));
         tools.Children.Add(MiniButton("导出日志", ExportCurrent));
         tools.Children.Add(MiniButton("导出诊断包", ExportDiagnostics));
         tools.Children.Add(MiniButton("打开日志目录", () => OpenFolder(ConfigStore.LogDir)));
@@ -234,6 +235,29 @@ public sealed class LogPanel : UserControl
         }
     }
 
+    /// <summary>复制当前页可见日志到剪贴板（服务端控制台没有选中复制，这里给一个出口）。</summary>
+    void CopyCurrent()
+    {
+        IEnumerable<LogEntry> rows = _tabs.SelectedIndex switch
+        {
+            0 => AppServices.Log.Entries,
+            1 => _serverRows,
+            2 => _opRows.Select(r => new LogEntry(r.Time, r.Level, r.Text)),
+            _ => _metricRows
+        };
+
+        var list = rows.ToList();
+        if (list.Count == 0) { AppServices.Toast.Show("没有可复制的日志", "当前页为空"); return; }
+
+        var sb = new System.Text.StringBuilder();
+        foreach (var e in list) sb.AppendLine($"{e.Time:HH:mm:ss} [{e.LevelText}] {e.Text}");
+        try
+        {
+            System.Windows.Clipboard.SetText(sb.ToString());
+            AppServices.Toast.Show("已复制", $"{list.Count} 行到剪贴板");
+        }
+        catch (Exception ex) { AppServices.Log.Warn("复制日志失败：" + ex.Message); }
+    }
     void ExportCurrent()
     {        IEnumerable<LogEntry> rows = _tabs.SelectedIndex switch
         {
