@@ -360,7 +360,26 @@ public partial class ShellWindow : FluentWindow
     {
         try
         {
-            LauncherState.SetEnvReport(await EnvCheckService.RunAsync(ConfigStore.Load() ?? new AppConfig(), TimeSpan.FromSeconds(8)));
+            var cfg = ConfigStore.Load() ?? new AppConfig();
+            var report = await EnvCheckService.RunAsync(cfg, TimeSpan.FromSeconds(8));
+            LauncherState.SetEnvReport(report);
+
+            // 启动自动体检：已提权就顺手修复 hosts/证书；未提权只提示，避免每次启动弹 UAC
+            if (!report.AllOk && Elevation.IsElevated())
+            {
+                try
+                {
+                    HostsManager.Enable(cfg);
+                    CertManager.Install(cfg);
+                    LauncherState.SetEnvReport(await EnvCheckService.RunAsync(cfg, TimeSpan.FromSeconds(8)));
+                    AppServices.Log.Info("启动体检发现问题，已自动修复 hosts/证书", "env auto repaired");
+                }
+                catch (Exception ex) { LogService.Current?.Warn("启动自动修复失败：" + ex.Message); }
+            }
+            else if (!report.AllOk)
+            {
+                AppServices.Toast.Show("环境检查", $"{report.IssueCount} 项待处理，点侧栏「{report.IssueCount} 项待处理」可一键修复");
+            }
         }
         catch (Exception ex)
         {

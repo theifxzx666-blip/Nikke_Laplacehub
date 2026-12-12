@@ -309,6 +309,23 @@ public static class ConfigStore
             AppServices.Log?.Info($"配置已迁移到 {PrimaryPath}（原文件：{adopted}）", "config migrated");
     }
 
+    /// <summary>
+    /// 1.39.1~1.39.3 的 Save 误写到 LocalAppData\config.json，Load 却读 APPDATA\Laplacehub.json。
+    /// 如果旧 fallback 比主配置新，把它回收成主配置，避免用户刚改的路径丢失。
+    /// </summary>
+    static void RecoverNewerFallback()
+    {
+        try
+        {
+            if (!File.Exists(FallbackPath) || !File.Exists(PrimaryPath)) return;
+            if (File.GetLastWriteTimeUtc(FallbackPath) <= File.GetLastWriteTimeUtc(PrimaryPath)) return;
+
+            File.Copy(FallbackPath, PrimaryPath, overwrite: true);
+            File.Move(FallbackPath, FallbackPath + ".recovered-" + DateTime.Now.ToString("yyyyMMdd-HHmmss"));
+            AppServices.Log?.Info("已回收较新的旧配置：" + PrimaryPath, "config recovered");
+        }
+        catch { /* ignore: 回收失败不阻断启动 */ }
+    }
     static void MigrateRuntimeLogs()
     {
         var oldLogDir = Path.Combine(ExeDir, "logs");
@@ -428,7 +445,8 @@ public static class ConfigStore
         MigrateIfNeeded();
 
         cfg.SchemaVersion = ConfigMigrator.CurrentVersion;
-        var target = DataDir == ExeDir ? PrimaryPath : FallbackPath;
+        // B11-P1 后 DataDir=配置目录，永远写 PrimaryPath；不要再写旧的 LocalAppData\config.json
+        var target = PrimaryPath;
         Directory.CreateDirectory(Path.GetDirectoryName(target)!);
 
         var tmp = target + ".tmp";
