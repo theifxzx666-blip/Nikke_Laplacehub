@@ -12,8 +12,21 @@ public readonly record struct StatusTone(byte R, byte G, byte B)
 /// <summary>一处状态在界面上的表现：文案 + 色调。</summary>
 public readonly record struct StatusChip(string Text, StatusTone Tone);
 
+/// <summary>
+/// 按钮的语义分组。12-13 反馈的原话是「单页按钮过多、无场景分组、颜色几乎一致，
+/// 用户不知道先点哪个」——所以按钮必须先答「这是什么性质的动作」，再决定长什么样：
+///   <see cref="Primary"/> 当前状态唯一该点的（实心主色，一屏最多一个）
+///   <see cref="Repair"/>  校验 / 修复 / 回滚（次样式描边按钮）
+///   <see cref="Quiet"/>   重装 / 清缓存 / 导入这类低频或破坏性动作（文字按钮，不抢视线）
+/// </summary>
+public enum StatusActionKind { Primary, Repair, Quiet }
+
 /// <summary>状态对应的可执行动作。<see cref="Key"/> 由页面派发到具体执行函数。</summary>
-public readonly record struct StatusAction(string Text, bool Primary, string Key);
+public readonly record struct StatusAction(string Text, StatusActionKind Kind, string Key)
+{
+    /// <summary>兼容旧口径：是否为该状态的主操作。</summary>
+    public bool Primary => Kind == StatusActionKind.Primary;
+}
 
 /// <summary>
 /// 状态 → 文案 / 色调 / 可执行动作的唯一映射点。
@@ -56,24 +69,31 @@ public static class StatusPresenter
         or ClientStatus.NeedsRepair
         or ClientStatus.ClientNewer;
 
-    /// <summary>该状态下可做的客户端操作，顺序即按钮顺序，第一个是主按钮。</summary>
+    /// <summary>该状态下可做的客户端操作，按「主操作 → 修复 → 低频」分组，第一个是主按钮。</summary>
     public static IReadOnlyList<StatusAction> ClientActions(ClientStatus status, int issueCount, string targetVersion)
         => status switch
         {
-            ClientStatus.Unknown => [new("重试检查", true, KeyRetry)],
-            ClientStatus.NotInstalled => [new("安装客户端 · 约 830 MB", true, "install")],
+            ClientStatus.Unknown => [new("重试检查", StatusActionKind.Primary, KeyRetry)],
+            ClientStatus.NotInstalled => [new("安装客户端 · 约 830 MB", StatusActionKind.Primary, "install")],
             ClientStatus.UpdateAvailable =>
             [
-                new("更新 · 约 36 MB", true, "update"),
-                new("校验并修复", false, "verify")
+                new("更新 · 约 36 MB", StatusActionKind.Primary, "update"),
+                new("校验并修复", StatusActionKind.Repair, "verify")
             ],
             ClientStatus.NeedsRepair =>
             [
-                new($"修复 · {issueCount} 个文件", true, "repair"),
-                new("校验并修复", false, "verify")
+                new($"修复 · {issueCount} 个文件", StatusActionKind.Primary, "repair"),
+                new("校验并修复", StatusActionKind.Repair, "verify")
             ],
-            ClientStatus.ClientNewer => [new($"回滚到 {targetVersion} · 整包", true, "rollback")],
-            _ => [new("校验并修复", true, "verify")]
+            ClientStatus.ClientNewer => [new($"回滚到 {targetVersion} · 整包", StatusActionKind.Primary, "rollback")],
+
+            // 已同步：没有「该做的动作」，主位留给校验（它同时是唯一能确认文件完好的入口），
+            // 重新检查降为低频文字按钮，避免一屏两个同级按钮。
+            _ =>
+            [
+                new("校验并修复", StatusActionKind.Repair, "verify"),
+                new("重新检查", StatusActionKind.Quiet, KeyRetry)
+            ]
         };
 
     /// <summary>右面板首行日志文案。</summary>

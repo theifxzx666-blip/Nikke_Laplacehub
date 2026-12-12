@@ -23,15 +23,12 @@ public sealed partial class UpdatePage
         var msg = action == "update" ? $"把服务端程序更新到 {m.Version}？会先备份现有目录，db.json 不覆盖。" : $"安装/重装服务端程序到 {ServerPackageManager.Root(_cfg)}？会先备份现有目录，db.json 不覆盖。";
         if (!AppServices.Dialog.Confirm(Window.GetWindow(this), "服务端程序", msg)) return;
 
-        if (!JobManager.TryStart(JobKind.Server, "安装/重装服务端", out var job))
+        if (!JobManager.TryStart(JobKind.Server, action == "update" ? "服务端程序 更新" : "服务端程序 安装", out var job))
         {
             AppServices.Log.Info("服务端任务已在运行，忽略本次点击", "job busy");
             return;
         }
 
-        var bar = _progress;
-        var txt = _progressText;
-        var sw = System.Diagnostics.Stopwatch.StartNew();
         var lastProgress = DateTime.Now;
         var lastWarn = DateTime.MinValue;
         var watchdog = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(10) };
@@ -43,19 +40,12 @@ public sealed partial class UpdatePage
             AppServices.Log.Info("UPD-0000 安装无进展（下载线程还在等网络）", "server install no progress");
         };
         watchdog.Start();
-        var progress = new Progress<SelfUpdateProgress>(p => Post(() =>
+        // 百分比/速率/剩余统一交给底部下载管理器，这里只把进度回报给 JobHandle。
+        var progress = new Progress<SelfUpdateProgress>(p =>
         {
             lastProgress = DateTime.Now;
             job.Report(p);
-            if (bar is not null) bar.Value = Math.Clamp(p.Fraction * 100, 0, 100);
-            if (txt is not null)
-            {
-                var sec = Math.Max(0.1, sw.Elapsed.TotalSeconds);
-                var speed = p.Received / 1048576.0 / sec;
-                var channel = string.IsNullOrWhiteSpace(_cfg.SelfUpdatePreferredChannel) ? "自动" : _cfg.SelfUpdatePreferredChannel;
-                txt.Text = $"已下 {p.Received / 1048576.0:0.0} / {(p.Total <= 0 ? 0 : p.Total / 1048576.0):0.0} MB · {speed:0.0} MB/s · 通道 {channel}";
-            }
-        }));
+        });
         try
         {
             job.SetStep("下载服务端包");
@@ -67,6 +57,7 @@ public sealed partial class UpdatePage
                     if (_bottomLog is not null) _bottomLog.Text = $"[{code}] {message}";
                 });
             }, job.Token);
+            ServerCache.InvalidateProbe();
             await CheckServerAsync();
             AppServices.Dialog.Info(Window.GetWindow(this), "服务端程序", $"服务端程序已安装 {m.Version}。\r\n默认账号 {m.DefaultAccount}");
         }
@@ -104,7 +95,17 @@ public sealed partial class UpdatePage
         _serverPkg = await ServerPackageManager.CheckAsync(_cfg, CancellationToken.None);
         var pkgChip = StatusPresenter.ServerPackage(_serverPkg.Status);
         SetItemStatus(Comp.Server, pkgChip.Text, C(pkgChip.Tone));
-        SetItemSub(Comp.Server, _serverPkg.LocalVersion ?? _serverPkg.TargetVersion);
+        SetItemSub(Comp.Server, _serverPkg.Status == ServerPackageStatus.Unknown
+            ? "—"
+            : _serverPkg.LocalVersion ?? _serverPkg.TargetVersion);
+
+        // OPT-02：静态缓存不再只看目录在不在——递归数一次文件与体积（300ms 级，后台线程做）。
+        try { _cache = await Task.Run(() => ServerCache.Probe(_cfg)); }
+        catch (Exception ex) { AppServices.Log.Warn("静态缓存统计失败：" + ex.Message); }
+
+        // 包信息与缓存都已经拿到，先刷一次：上游版本要连着 GitHub 25 秒，
+        // 不能让「安装状态 / 补丁集 / 静态缓存」陪着一起等。
+        RefreshPanel();
 
         if (_serverPkg.Status == ServerPackageStatus.Unknown)
         {
@@ -159,41 +160,62 @@ public sealed partial class UpdatePage
         AddTitle("EpinelPS 服务端", installState, C(installChip.Tone));
         AddLabel("安装位置");
         AddPath(_cfg.ServerDir ?? "未配置");
-        AddLabel("安装状态");
-        AddKv(("安装", installState),
-              ("本机", _server?.CurrentVersion ?? pkg?.LocalVersion ?? versioned.Version ?? "—"),
-              ("上游", _server?.UpstreamVersion ?? pkg?.TargetVersion ?? "—"));
-        var (patchText, patchDir) = LocalPatchSet();
-        AddLabel("版本");
+        AddLabel("状态");
+        AddKv(("本机", _server?.CurrentVersion ?? pkg?.LocalVersion ?? versioned.Version ?? "—"),
+              ("上游", _server?.UpstreamVersion ?? pkg?.TargetVersion ?? "—"),
+              ("静态缓存", CacheText()));
+        var (patchText, _) = LocalPatchSet();
         AddKv(("补丁集", patchText));
-        AddProgress(JobKind.Server);
+
         AddLogLine(pkg?.Status == ServerPackageStatus.Unknown ? "[UPD-5011] " + (pkg.Error ?? "服务端包检查失败")
             : !installed ? "[UPD-5010] 未安装服务端程序"
             : managed ? $"[UPD-0000] 由工作台安装 {pkg?.LocalVersion ?? versioned.Version ?? "?"}"
             : "[UPD-5010] 检测到外部安装，可接管");
+        if (_cache?.Note is { Length: > 0 } cacheNote)
+            _right.Children.Add(new TextBlock
+            {
+                Text = "[UPD-5040] " + cacheNote,
+                FontSize = UiMetrics.F11, Opacity = 0.6, Margin = new Thickness(0, 6, 0, 0), TextWrapping = TextWrapping.Wrap
+            });
         if (pkg?.Manifest is { } m && !string.IsNullOrWhiteSpace(m.DefaultAccount))
             _right.Children.Add(new TextBlock { Text = $"默认账号 {m.DefaultAccount} / 密码 {m.DefaultPassword}", FontSize = UiMetrics.F11, Opacity = 0.6, Margin = new Thickness(0, 8, 0, 0) });
 
-        var btns = new List<(string, bool, Func<Task>)>();
+        // 一个状态只有一个「该点的」：没装就装、可更新就更新、已最新就检查。
+        // 校验/重装/清缓存这类不改变版本的动作用次级与文字按钮，不再和主操作抢同一行。
         if (!installed)
-            btns.Add(("安装服务端 · 约 216 MB", true, () => RunServerPackageAsync("install")));
+        {
+            AddActions(Primary("安装服务端 · 约 216 MB", () => RunServerPackageAsync("install")),
+                       Quiet("导入服务端文件…", ImportServerFilesAsync));
+        }
         else if (!managed)
         {
-            btns.Add(("重新安装", true, () => RunServerPackageAsync("install")));
+            AddActions(Primary("接管现有安装", MarkServerManagedAsync),
+                       Repair("校验文件", VerifyServerPackageAsync),
+                       Quiet("重新安装", () => RunServerPackageAsync("install"), danger: true),
+                       Quiet("导入服务端文件…", ImportServerFilesAsync));
+            _right.Children.Add(new TextBlock { Text = "接管只写一个标记文件，不下载、不改动现有服务端文件。", FontSize = UiMetrics.F11, Opacity = 0.55, Margin = new Thickness(0, 6, 0, 0) });
         }
         else
         {
-            btns.Add(("校验文件", false, VerifyServerPackageAsync));
-            btns.Add(("重新安装", true, () => RunServerPackageAsync("install")));
+            var hasUpdate = _server?.HasUpdate == true || pkg?.Status == ServerPackageStatus.UpdateAvailable;
+            AddActions(
+                hasUpdate
+                    ? Primary("开始更新", RunServerUpdateAsync)
+                    : Primary("检查更新", () => CheckServerAsync()),
+                Repair("校验文件", VerifyServerPackageAsync),
+                Quiet("重新安装", () => RunServerPackageAsync("install"), danger: true),
+                Quiet("导入服务端文件…", ImportServerFilesAsync),
+                Quiet("清理静态缓存", ClearServerCacheAsync, danger: true),
+                Quiet("恢复缓存备份", RestoreServerCacheAsync));
         }
-        btns.Add(("检查更新", false, async () => await CheckServerAsync()));
-        btns.Add(("开始更新", false, RunServerUpdateAsync));
-        btns.Add(("导入服务端文件…", false, ImportServerFilesAsync));
-        btns.Add(("清理静态缓存", false, ClearServerCacheAsync));
-        btns.Add(("恢复缓存备份", false, RestoreServerCacheAsync));
-        AddButtons(btns.ToArray());
-        if (installed && !managed)
-            _right.Children.Add(new TextBlock { Text = "只写一个标记文件，不下载、不改动现有服务端文件。", FontSize = UiMetrics.F11, Opacity = 0.55, Margin = new Thickness(0, 6, 0, 0) });
+    }
+
+    /// <summary>静态缓存一句话：文件数 + 体积 + 结论（OPT-02 要求不再只看目录存在）。</summary>
+    string CacheText()
+    {
+        if (_cache is null) return "统计中…";
+        if (!_cache.Ready) return _cache.SizeText + " · 未就绪";
+        return _cache.StaticPackReady ? _cache.SizeText + " · 就绪" : _cache.SizeText + " · 缺静态表";
     }
 
     /// <summary>把最近一次 cache.bak-* 恢复回 cache。</summary>
@@ -319,24 +341,41 @@ public sealed partial class UpdatePage
             : $"将把服务端更新到 {_server.UpstreamVersion}（会先备份现有部署）。继续？";
         if (!AppServices.Dialog.Confirm(Window.GetWindow(this), "EpinelPS 更新", msg, danger: true)) return;
 
+        if (!JobManager.TryStart(JobKind.Server, "服务端 更新", out var job))
+        {
+            AppServices.Log.Info("服务端任务已在运行，忽略本次点击", "job busy");
+            return;
+        }
+
         var pipeline = new UpdatePipeline(_cfg, _server, dry,
             entry => AppServices.Log.Info($"{entry.Code} {entry.Message}"),
-            p => Dispatcher.BeginInvoke(() =>
-            {
-                if (_progress is not null) _progress.Value = Math.Clamp(p.OverallPercent, 0, 100);
-                if (_progressText is not null) _progressText.Text = p.Detail;
-            }));
+            p => Dispatcher.BeginInvoke(() => job.Report(p.OverallPercent, p.Detail)));
         try
         {
-            var result = await pipeline.RunAsync(CancellationToken.None);
+            // 七步流程自带阶段间取消检查（Aborted = 停在步骤边界），所以这里可以放心挂 job.Token。
+            var result = await pipeline.RunAsync(job.Token);
+            if (result.Outcome == UpdateOutcome.Aborted)
+            {
+                AppServices.Log.Warn("服务端更新已中止：" + (result.ErrorMessage ?? "已取消"), "JOB-0100");
+                return;
+            }
             AppServices.Log.Success($"服务端更新：{result.Outcome}");
             AppServices.Dialog.Info(Window.GetWindow(this), "EpinelPS", $"更新结束：{result.Outcome}");
+            ServerCache.InvalidateProbe();
             await CheckServerAsync();
+        }
+        catch (OperationCanceledException)
+        {
+            AppServices.Log.Warn("服务端更新已取消", "JOB-0100", "server update canceled");
         }
         catch (Exception ex)
         {
             AppServices.Log.Error("服务端更新失败：" + ex.Message);
             AppServices.Dialog.Error(Window.GetWindow(this), "更新失败", "UPD-3001\r\n" + ex.Message);
+        }
+        finally
+        {
+            job.Dispose();
         }
     }
 }

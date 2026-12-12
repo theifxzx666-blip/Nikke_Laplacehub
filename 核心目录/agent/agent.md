@@ -535,6 +535,8 @@ WinForms 那版仍留在 `02_工位\50_客户端运维\双服切换\`，作为�
 | CHG-20261213-42 | 客户端体验整改 批 1（BUG-01~05 / OPT-01） | 启动页/设置页/体检/更新页 | P0 | **已完成（03:40）** | 官服 hosts 权限给结论+一键提权（`ENV-1001`）；「安全·更新源」→「安全·补丁完整性」；环境横幅带代码/可跳转/关掉不重弹；浅色背景图可见 + 修 Win11 白底；滑块实时预览 + 350ms 防抖；进版更页只检一轮；客户端清单超时不算环境坏 | 回退点：`HostsManager.Save` 去掉 catch、`ApplyBackground` 恢复 0.22 分支、`UpdatePage` 恢复 `CheckSelectedAsync`；批 2/3 未做 |
 | CHG-20261213-43 | 客户端体验整改 批 2（外壳与信息架构） | ShellWindow / SettingsView / LaunchPage | P1 | **已完成（04:20）** | 标题栏改 icon 区（账号菜单/刷新/离线/刷新客户端，右侧留给系统按钮）；侧栏铭牌=图标+`LAPLACEHUB`+程序集版本；状态块只留连接状态+待处理；左下三连→「设置」、关于入设置页；日志表头整条折叠开关；设置页按「标题→分组→卡片」重排成 5 组、路径升主卡带「浏览/打开」；顺带修环境横幅压住「启动」标题；新增 `--ui-check`（不抢锁、不自动退出） | 回退点：`ShellWindow.xaml` 标题栏段、`RefreshAccountMenu`、`LogToggle_Changed`、`SettingsView.xaml` 整文件；批 3（版更页重排 + 检测性能）未做 |
 
+| CHG-20261213-44 | 客户端体验整改 批 3（版更页重排 + 检测性能） | UpdatePage / ClientManager / JobManager | P1 | **已完成（04:45）** | UI-03：按钮按主/修/危三组、进度区独立成单任务下载管理器（阶段/速率/剩余/取消，空闲只留一行摘要）；OPT-02：清单 60s 内存缓存 + 时间戳绕 CDN + ETag 条件请求，面板显式列出「清单版本/清单生成时间/上次检测」，服务端静态缓存加文件数与大小校验；146 测试绿、gate 通过、真机起窗正常 | 回退点：`UpdatePage.Downloads.cs` 整文件删除、`AddActions` 退回 `AddButtons`、`ClientManager.LoadManifestAsync` 去掉缓存参数 |
+
 ### 普查方法备忘（下次直接复用）
 
 - 规模/重复/死代码：`python 核心目录\工具\架构体检.py --md 报告.md`（只读，1 秒级）。
@@ -1199,3 +1201,41 @@ DSH 侧把剩余待办收到只剩 B13（MVVM 切片）与 B14（签名/arm64）
 - **按标题找窗口会点到用户的正式实例**（PID 33888 也标题 Laplacehub）。自动化点击必须按 PID 锁定窗口，这次误点了一次（只切了个页面，无副作用）。
 - WPF-UI 的 `SymbolIcon : FontIcon : TextBlock`，`Foreground` 会从父级 Button 继承，不用额外绑 `RelativeSource`。
 
+---
+
+## 2026-12-13 04:45 · 客户端体验整改 批 3：版更页重排 + 检测性能（CHG-20261213-44）
+
+用户「继续完成 p3 吧」。批 3 是三条线里唯一动 P0 页面的一批，仍按「一次只动一块、改完真启动」走。
+
+### 做了什么
+
+| 项 | 落点 | 结果 |
+| :--- | :--- | :--- |
+| 下载管理器 | 新增 `Views/UpdatePage.Downloads.cs` | 页面第 2 行固定一条：组件名 + 阶段 + 进度条 + 已下/总量 · 速率 · 剩余 + 取消；多任务只报个数；空闲一行「上次…·已完成·用时 20 秒」；无历史整块隐藏 |
+| 速率与剩余 | `JobHandle`（`Core/Jobs/JobManager.cs`） | 新增 `Received/Total/BytesPerSec/Eta`，字节进度差分 + 0.7/0.3 平滑；`JobManager.Primary()` 取最早启动，`RunningCount` 报并行数 |
+| 按钮三组 | `StatusAction` 增 `StatusActionKind` | 主操作实心品牌蓝（全页最多一个、高 36、字 13）、修复描边、低频/危险文字按钮（危险项故障红）；空组不占位 |
+| 清单缓存 | 新增 `Core/TimedCache.cs` + `Core/RemoteText.cs` | 60 秒 TTL 按 URL 分键；URL 尾加 `?t=<unix>` + `Cache-Control: no-cache`；过期后 `If-None-Match` 走 304；`force` 绕开 |
+| 可自证信息 | 客户端面板 | 「上次检测 04:36:19 · 清单 v154.8.6 · 清单生成 12-11 19:41（命中 60 秒缓存）」 |
+| 静态缓存校验 | `ServerCache.Probe` | 文件数 + 体积 + `StaticData.pack` 三判；30 秒缓存；显示「N 个文件 / X MB · 就绪｜缺静态表｜未就绪」 |
+
+### 顺手修
+
+- 服务端面板原来要等上游 25 秒超时才整块刷新，包信息/缓存都到了却显示「—」→ 拿到就先刷一次。
+- 服务端检查失败时列表副标题显示「?」→ 改「—」。
+- 工作台面板第二个按钮文案「校验并修复」实际调回滚 → 按真实动作改「回滚上一版本」。
+
+### 验证
+
+- `build -warnaserror` 0/0、`dotnet test` **146 通过**（新增 17 条）、`架构体检 --gate` 通过（三个 ui 漂移指标仍为 0）。
+- `--shot` 核对：浅色客户端/服务端/工作台、下载管理器活动态（32% · 123.5/380.0 MB · 19.0 MB/s · 剩 14 秒）、空闲态、深色活动态。
+- 真机 `--ui-check`：10 秒后 `MainWindowTitle=Laplacehub`、句柄 37228224，窗口正常出。
+- 验证用的 `ThemeMode=dark` 已从备份还原为 `light`。
+
+### 踩坑与决策
+
+- **`RemoteText` 不能同时当 record 类型名和 static class 名**（CS0101）→ 静态类改 `RemoteTextLoader`，record 保留 `RemoteText`（`ClientManifest.Remote` 的类型）。
+- **「不占位」不等于「隐藏」**：需求要「空闲时显示上一次结果摘要，不占位」，做法是空闲收成一行 30px、无历史才 `Collapsed`——不是永远隐藏，也不是留一块空进度条。
+- **`InSync` 状态故意不给主操作**：给「校验并修复」当主按钮会让人以为文件有问题。主位空着、校验走描边、重新检查走文字按钮，才符合「没有该做的事」。
+- **服务端「外部安装」的主操作从「重新安装」改成「接管」**：重装是破坏性动作（覆盖目录），不该占主位。
+- **补丁区按钮降级为描边**：否则「更新」与「一键打补丁」两个实心蓝同屏，主次又糊了。
+- **服务端更新挂上 JobHandle**：原来 `UpdatePipeline` 没有 job，底部取消按钮永远禁用；pipeline 自带「步骤边界检查 token」，挂上去后取消落在步骤之间，不会留半状态。

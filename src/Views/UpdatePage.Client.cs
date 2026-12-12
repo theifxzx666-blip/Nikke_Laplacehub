@@ -10,15 +10,16 @@ namespace Laplacehub.Views;
 
 public sealed partial class UpdatePage
 {
-    async Task CheckClientAsync(bool verify)
+    async Task CheckClientAsync(bool verify, bool force = false)
     {
         if (LauncherState.OfflineMode) { SetItemStatus(Comp.Client, "离线", Color.FromRgb(138, 143, 152)); return; }
         SetItemStatus(Comp.Client, "检查中…", Color.FromRgb(226, 184, 86));
-        _client = await ClientManager.CheckAsync(_cfg, verify, CancellationToken.None);
+        _client = await ClientManager.CheckAsync(_cfg, verify, CancellationToken.None, force);
         _patch = _client.Manifest is null ? null : await ClientPatcher.CheckAsync(_cfg, _client.Manifest, CancellationToken.None);
         var item = StatusPresenter.ClientListItem(_client.Status);
         SetItemStatus(Comp.Client, item.Text, C(item.Tone));
         SetItemSub(Comp.Client, _client.LocalVersion ?? (_client.Status == ClientStatus.Unknown ? "未知" : "未安装"));
+        _lastCheckAt = DateTime.Now;
         RefreshPanel();
     }
 
@@ -34,14 +35,30 @@ public sealed partial class UpdatePage
               ("目标", st?.TargetVersion ?? "—"),
               ("清单", st is null ? "—" : st.Files is null ? "未校验" : $"{st.TotalFiles - st.IssueCount}/{st.TotalFiles}"),
               ("启动器", LauncherVersion()));
-        AddProgress(JobKind.Client);
+
+        // OPT-02：把「比的是哪一版、什么时候比的」摊开写。以前只显示版本号，
+        // 资源传完却检不到更新时，用户没有任何线索判断是本地旧了还是远端没变。
+        var remote = st?.Manifest?.Remote;
+        var stampParts = new List<string>();
+        if (_lastCheckAt is { } at) stampParts.Add($"上次检测 {at:HH:mm:ss}");
+        if (st?.TargetVersion is { Length: > 0 } tv) stampParts.Add($"清单 v{tv}");
+        if (remote?.LastModified is { } lm) stampParts.Add($"清单生成 {lm.ToLocalTime():MM-dd HH:mm}");
+        if (remote is { FromCache: true }) stampParts.Add("命中 60 秒缓存");
+        if (stampParts.Count > 0)
+            _right.Children.Add(new TextBlock
+            {
+                Text = string.Join(" · ", stampParts),
+                FontSize = UiMetrics.F10_5, Opacity = 0.6, Margin = new Thickness(0, 6, 0, 0),
+                TextWrapping = TextWrapping.Wrap
+            });
+
         AddLogLine(StatusPresenter.ClientLogLine(st));
 
         if (st is not null)
-            AddButtons(StatusPresenter.ClientActions(st.Status, st.IssueCount, st.TargetVersion)
-                .Select(a => (a.Text, a.Primary, a.Key == StatusPresenter.KeyRetry
-                    ? (Func<Task>)(() => CheckClientAsync(false))
-                    : () => RunClientAsync(a.Key)))
+            AddActions(StatusPresenter.ClientActions(st.Status, st.IssueCount, st.TargetVersion)
+                .Select(a => new ActionSpec(a.Text, a.Kind, a.Key == StatusPresenter.KeyRetry
+                    ? (Func<Task>)(() => CheckClientAsync(false, force: true))
+                    : () => RunClientAsync(a.Key), false))
                 .ToArray());
 
         _right.Children.Add(new Border { Height = 1, Margin = new Thickness(0, 18, 0, 10), Background = (Brush)Application.Current.Resources["GlassBorder"], Opacity = 0.5 });
@@ -80,7 +97,9 @@ public sealed partial class UpdatePage
                 AddLogLine("[UPD-6003] sodium 未配对：客户端能握手，但登录后第一批加密包会全部 500。点「一键打补丁」即可");
             if (_patch.Error is { Length: > 0 } pe) AddLogLine("[UPD-5000] 补丁包：" + pe);
         }
-        AddButtons(("一键打补丁", true, RunPatchAsync), ("还原原文件", false, RestorePatchAsync));
+        // 补丁是「修复类」动作，不是页面的主操作：主位留给状态动作（更新/修复/安装），
+        // 这里用描边按钮，避免同一屏出现两个实心主色按钮抢注意力。
+        AddActions(Repair("一键打补丁", RunPatchAsync), Quiet("还原原文件", RestorePatchAsync, danger: true));
     }
 
     string LauncherVersion()
@@ -96,7 +115,7 @@ public sealed partial class UpdatePage
         var st = _client;
         if (action == "verify")
         {
-            st = await ClientManager.CheckAsync(_cfg, true, CancellationToken.None);
+            st = await ClientManager.CheckAsync(_cfg, true, CancellationToken.None, force: true);
             _client = st;
             if (st.Status == ClientStatus.NeedsRepair && st.IssueCount > 0)
             {
@@ -125,21 +144,21 @@ public sealed partial class UpdatePage
         _client ??= await ClientManager.CheckAsync(_cfg, false, CancellationToken.None);
         if (_client?.Manifest is null) return;
 
-        if (!JobManager.TryStart(JobKind.Client, "客户端 " + action, out var job))
+        var title = action switch
+        {
+            "install" => "客户端 安装",
+            "update" => "客户端 更新",
+            "rollback" => "客户端 回滚",
+            _ => "客户端 修复"
+        };
+        if (!JobManager.TryStart(JobKind.Client, title, out var job))
         {
             AppServices.Log.Info("客户端任务已在运行，忽略本次点击", "job busy");
             return;
         }
 
-        var bar = _progress;
-        var txt = _progressText;
-        var progress = new Progress<SelfUpdateProgress>(p => Post(() =>
-        {
-            job.Report(p);
-            if (bar is not null) bar.Value = Math.Clamp(p.Fraction * 100, 0, 100);
-            if (txt is not null)
-                txt.Text = $"{p.Received / 1048576.0:0.0} / {(p.Total <= 0 ? 0 : p.Total / 1048576.0):0.0} MB";
-        }));
+        // 进度统一由底部下载管理器从 JobHandle 派生（百分比 / 速率 / 剩余），这里只回报。
+        var progress = new Progress<SelfUpdateProgress>(p => job.Report(p));
         Action<LauncherLogLevel, string, string, string> log = (level, code, prefix, message) =>
         {
             AppServices.Log.Info($"{code} {message}");
@@ -154,7 +173,7 @@ public sealed partial class UpdatePage
             if (action == "install" || action == "rollback") await ClientManager.InstallAsync(_cfg, _client.Manifest, progress, log, job.Token);
             else if (action == "update") await ClientManager.UpdateAsync(_cfg, _client, progress, log, job.Token);
             else await ClientManager.RepairAsync(_cfg, _client, progress, log, job.Token);
-            await CheckClientAsync(true);
+            await CheckClientAsync(true, force: true);
         }
         catch (OperationCanceledException)
         {

@@ -17,6 +17,11 @@ public sealed class JobHandle : IDisposable, IProgress<SelfUpdateProgress>
     readonly CancellationTokenSource _cts = new();
     bool _ended;
 
+    // 速率用「上一次回报」的差分算，再做 0.7/0.3 平滑：
+    // 下载器的进度回调间隔不固定，瞬时值抖得厉害，直接显示会一秒 8MB 一秒 300KB。
+    long _lastReceived;
+    DateTime _lastReportAt = DateTime.MinValue;
+
     internal JobHandle(JobKind kind, string title) => (Kind, Title) = (kind, title);
 
     public JobKind Kind { get; }
@@ -28,9 +33,41 @@ public sealed class JobHandle : IDisposable, IProgress<SelfUpdateProgress>
     public string? Step { get; private set; }
     public bool Canceled { get; private set; }
 
+    /// <summary>本任务已收字节 / 总字节（下载类任务才有，0 表示未知）。</summary>
+    public long Received { get; private set; }
+    public long Total { get; private set; }
+
+    /// <summary>平滑后的传输速率（字节/秒）；非下载任务保持 0。</summary>
+    public double BytesPerSec { get; private set; }
+
+    /// <summary>按当前速率算的剩余时间；总大小未知或速率为 0 时为 null。</summary>
+    public TimeSpan? Eta { get; private set; }
+
     public TimeSpan Elapsed => DateTime.Now - StartedAt;
 
-    public void Report(SelfUpdateProgress p) => Report(p.Fraction * 100, null);
+    public void Report(SelfUpdateProgress p)
+    {
+        var now = DateTime.Now;
+        Received = p.Received;
+        Total = p.Total;
+
+        if (_lastReportAt != DateTime.MinValue && p.Received > _lastReceived)
+        {
+            var dt = (now - _lastReportAt).TotalSeconds;
+            if (dt >= 0.05)
+            {
+                var instant = (p.Received - _lastReceived) / dt;
+                BytesPerSec = BytesPerSec <= 0 ? instant : BytesPerSec * 0.7 + instant * 0.3;
+                if (Total > 0 && BytesPerSec > 0)
+                    Eta = TimeSpan.FromSeconds(Math.Max(0, (Total - p.Received) / BytesPerSec));
+            }
+        }
+
+        _lastReceived = p.Received;
+        _lastReportAt = now;
+
+        Report(p.Fraction * 100, null);
+    }
 
     public void Report(double percent, string? step = null)
     {
@@ -104,6 +141,27 @@ public static class JobManager
     }
 
     public static bool IsRunning(JobKind kind) => Current(kind) is not null;
+
+    /// <summary>
+    /// 下载管理器只显示一个任务：取启动最早的那个。
+    /// 不同类型允许并行（客户端下载 + 服务端检查），但并排两条进度条就是 12-13 反馈里
+    /// 「进度条挤在同一位置、语义串台」的来源，其余任务只报个数。
+    /// </summary>
+    public static JobHandle? Primary()
+    {
+        lock (Gate)
+        {
+            JobHandle? first = null;
+            foreach (var h in Running.Values)
+                if (first is null || h.StartedAt < first.StartedAt) first = h;
+            return first;
+        }
+    }
+
+    public static int RunningCount
+    {
+        get { lock (Gate) return Running.Count; }
+    }
 
     public static void Cancel(JobKind kind) => Current(kind)?.Cancel();
 

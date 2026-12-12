@@ -1,0 +1,177 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using Laplacehub.Core;
+
+namespace Laplacehub.Views;
+
+/// <summary>
+/// 统一下载管理器（UI-03）。
+///
+/// 原先是每个面板各放一条进度条，三个组件挤在同一个位置、语义串台，还可能出现两条同时动。
+/// 现在整页只有这一块：有任务时显示「组件 / 阶段 / 百分比 / 已下 / 速率 / 剩余 / 取消」，
+/// 一次只显示一个（启动最早的那个，其余只报个数）；没有任务时收成一行上次结果，
+/// 从未跑过任务则整块隐藏——不占版面。
+/// </summary>
+public sealed partial class UpdatePage
+{
+    Border _dock = null!;
+    Grid _dockHead = null!;
+    TextBlock _dockTitle = null!;
+    TextBlock _dockStep = null!;
+    TextBlock _dockStat = null!;
+    ProgressBar _dockBar = null!;
+    TextBlock _dockIdle = null!;
+    Wpf.Ui.Controls.Button _dockCancel = null!;
+
+    Border BuildDock()
+    {
+        _dockTitle = new TextBlock { FontSize = UiMetrics.F12_5, FontWeight = FontWeights.SemiBold };
+        _dockStep = new TextBlock { FontSize = UiMetrics.F11, Opacity = 0.72, Margin = new Thickness(0, 2, 0, 0) };
+        var left = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        left.Children.Add(_dockTitle);
+        left.Children.Add(_dockStep);
+
+        _dockStat = new TextBlock
+        {
+            FontSize = UiMetrics.F11, Opacity = 0.78, VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(12, 0, 0, 0)
+        };
+        _dockCancel = new Wpf.Ui.Controls.Button
+        {
+            Content = "取消", Height = 24, Padding = new Thickness(10, 0, 10, 0), Margin = new Thickness(10, 0, 0, 0),
+            Appearance = Wpf.Ui.Controls.ControlAppearance.Secondary, VerticalAlignment = VerticalAlignment.Center
+        };
+        _dockCancel.Click += (_, _) =>
+        {
+            if (JobManager.Primary() is { } running) JobManager.Cancel(running.Kind);
+            SyncDock();
+        };
+
+        var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        right.Children.Add(_dockStat);
+        right.Children.Add(_dockCancel);
+
+        _dockHead = new Grid();
+        _dockHead.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        _dockHead.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        _dockHead.Children.Add(left);
+        Grid.SetColumn(right, 1);
+        _dockHead.Children.Add(right);
+
+        _dockBar = new ProgressBar { Height = 4, Minimum = 0, Maximum = 100, Value = 0, Margin = new Thickness(0, 8, 0, 0) };
+
+        _dockIdle = new TextBlock { FontSize = UiMetrics.F11, Opacity = 0.62, VerticalAlignment = VerticalAlignment.Center };
+
+        var stack = new StackPanel();
+        stack.Children.Add(_dockHead);
+        stack.Children.Add(_dockBar);
+        stack.Children.Add(_dockIdle);
+
+        _dock = new Border
+        {
+            Background = (Brush)Application.Current.Resources["GlassStrong"],
+            BorderBrush = (Brush)Application.Current.Resources["GlassBorder"],
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(UiMetrics.R10),
+            Padding = new Thickness(16, 10, 16, 10),
+            Margin = new Thickness(0, 12, 0, 0),
+            Visibility = Visibility.Collapsed,
+            Child = stack
+        };
+        return _dock;
+    }
+
+    void SyncDock()
+    {
+        if (_dock is null) return;
+
+        var job = JobManager.Primary();
+        if (job is null)
+        {
+            var last = JobManager.History.FirstOrDefault();
+            if (last is null)
+            {
+                _dock.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            _dock.Visibility = Visibility.Visible;
+            _dockHead.Visibility = Visibility.Collapsed;
+            _dockBar.Visibility = Visibility.Collapsed;
+            _dockIdle.Visibility = Visibility.Visible;
+            _dockIdle.Text = IdleText(last);
+            return;
+        }
+
+        _dock.Visibility = Visibility.Visible;
+        _dockHead.Visibility = Visibility.Visible;
+        _dockBar.Visibility = Visibility.Visible;
+        _dockIdle.Visibility = Visibility.Collapsed;
+
+        _dockTitle.Text = job.Title;
+        var extra = JobManager.RunningCount - 1;
+        _dockStep.Text = (job.Step ?? "准备中") + (extra > 0 ? $"（另有 {extra} 个任务在跑）" : "");
+        _dockBar.Value = Math.Clamp(job.Percent, 0, 100);
+        _dockStat.Text = StatText(job);
+        _dockCancel.IsEnabled = !job.Canceled;
+        _dockCancel.Content = job.Canceled ? "正在取消…" : "取消";
+    }
+
+    static string StatText(JobHandle job)
+    {
+        // 百分比已经由进度条长度表达，这里不再重复一遍数字，只补「进度条说不出来」的：
+        // 已下/总量、速率、剩余。
+        var parts = new List<string>();
+        if (job.Total > 0)
+            parts.Add($"{job.Received / 1048576.0:0.0} / {job.Total / 1048576.0:0.0} MB");
+        if (job.BytesPerSec > 0)
+            parts.Add($"{job.BytesPerSec / 1048576.0:0.0} MB/s");
+        if (job.Eta is { } eta && eta.TotalSeconds >= 1)
+            parts.Add("剩 " + Span(eta));
+        if (parts.Count == 0) parts.Add(job.Percent + "%");
+        return string.Join(" · ", parts);
+    }
+
+    static string Span(TimeSpan t) => t.TotalMinutes >= 1
+        ? $"{(int)t.TotalMinutes} 分 {t.Seconds} 秒"
+        : $"{t.TotalSeconds:0} 秒";
+
+    static string IdleText(JobRecord record)
+    {
+        var state = record.Canceled ? "已取消" : record.Percent >= 100 ? "已完成" : "已结束";
+        var took = record.Seconds >= 60
+            ? $"{(int)(record.Seconds / 60)} 分 {record.Seconds % 60:0} 秒"
+            : $"{record.Seconds:0} 秒";
+        return $"上次：{record.StartedAt:HH:mm} {record.Title} · {state} · 用时 {took}";
+    }
+
+    /// <summary>
+    /// 开发期用：<c>--dock-demo</c> 造一个约 20 秒的假下载任务。
+    /// 真下载 830 MB 才能看到「速率 / 剩余」长什么样，截图核对时不可能等它——这个入口和
+    /// 现有的 <c>--dialog-demo</c> / <c>--check-demo</c> 同性质，不带参数不会执行。
+    /// </summary>
+    void StartDockDemo()
+    {
+        if (!Environment.GetCommandLineArgs().Any(a => a.Equals("--dock-demo", StringComparison.OrdinalIgnoreCase))) return;
+        if (!JobManager.TryStart(JobKind.Client, "客户端 更新", out var job)) return;
+
+        job.SetStep("下载并解压客户端");
+        const long total = 380L * 1024 * 1024;
+        long got = 0;
+        var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+        timer.Tick += (_, _) =>
+        {
+            got += total / 40;
+            if (got >= total)
+            {
+                timer.Stop();
+                job.Report(new SelfUpdateProgress(total, total, 1));
+                job.Dispose();
+                return;
+            }
+            job.Report(new SelfUpdateProgress(got, total, (double)got / total));
+        };
+        timer.Start();
+    }
+}

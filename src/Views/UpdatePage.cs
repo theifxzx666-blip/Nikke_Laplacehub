@@ -8,7 +8,7 @@ using Laplacehub.Services;
 
 namespace Laplacehub.Views;
 
-/// <summary>版更管理：左列表 4 组件 + 右面板（安装位置/状态/进行中/操作/日志）。</summary>
+/// <summary>版更管理：左列表 4 组件 + 右面板（安装位置/状态/操作/日志）+ 底部统一下载管理器。</summary>
 public sealed partial class UpdatePage : UserControl
 {
     enum Comp { Self, Client, Server }
@@ -30,6 +30,9 @@ public sealed partial class UpdatePage : UserControl
     /// <summary>上次自动检测时间（进程级）：重复进出页面不重复打网络，手动刷新走「全部检查」。</summary>
     static DateTime _lastAutoCheck = DateTime.MinValue;
 
+    /// <summary>上次检测完成时间（界面显示用，回答「这个结论是什么时候的」）。</summary>
+    DateTime? _lastCheckAt;
+
     static Comp InitialComponent()
     {
         var args = Environment.GetCommandLineArgs();
@@ -41,11 +44,10 @@ public sealed partial class UpdatePage : UserControl
     ClientState? _client;
     ServerPackageState? _serverPkg;
     ClientPatchStatus? _patch;
+    CacheState? _cache;
     SelfUpdateCheckResult? _self;
     VelopackStatus? _velo;
     UpdateCheckResult? _server;
-    ProgressBar _progress = null!;
-    TextBlock _progressText = null!;
     TextBlock _bottomLog = null!;
     CheckBox _offline = null!;
     StackPanel _right = null!;
@@ -57,6 +59,7 @@ public sealed partial class UpdatePage : UserControl
         var root = new Grid { Margin = new Thickness(24, 20, 24, 18) };
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
         var head = new Grid { Margin = new Thickness(0, 0, 0, 12) };
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -71,7 +74,7 @@ public sealed partial class UpdatePage : UserControl
         head.Children.Add(title);
         var tools = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         var btnAll = new Wpf.Ui.Controls.Button { Content = "全部检查", Height = 32, Padding = new Thickness(14, 0, 14, 0) };
-        btnAll.Click += async (_, _) => await CheckAllAsync();
+        btnAll.Click += async (_, _) => await CheckAllAsync(force: true);
         tools.Children.Add(btnAll);
         var btnLog = new Wpf.Ui.Controls.Button { Content = "打开更新日志", Height = 32, Padding = new Thickness(14, 0, 14, 0), Margin = new Thickness(8, 0, 0, 0) };
         btnLog.Click += (_, _) => OpenLog();
@@ -84,6 +87,9 @@ public sealed partial class UpdatePage : UserControl
             c.OfflineMode = _offline.IsChecked == true;
             ConfigStore.Save(c);
             LauncherState.SetOffline(c.OfflineMode);
+            // 离线↔在线切换后必须重新取清单：缓存里那份可能是切换前的
+            ClientManager.ClearManifestCache();
+            ServerCache.InvalidateProbe();
             RefreshPanel();
         };
         tools.Children.Add(_offline);
@@ -120,17 +126,27 @@ public sealed partial class UpdatePage : UserControl
         body.Children.Add(rightBorder);
         root.Children.Add(body);
         Grid.SetRow(body, 1);
+
+        var dock = BuildDock();
+        root.Children.Add(dock);
+        Grid.SetRow(dock, 2);
+
         Content = root;
+
+        JobManager.Changed += SyncDock;
+        Unloaded += (_, _) => JobManager.Changed -= SyncDock;
 
         Loaded += async (_, _) =>
         {
             Select(_selected);
+            SyncDock();
+            StartDockDemo();
             // 进页面只自动跑一轮；切左列表不再触发检测（以前每次点组件都 CheckSelectedAsync，
             // 三类安装器被反复拉着测，网络与磁盘请求排成队）。
             // 60 秒内重复进出也不重测，用户想刷新点右上「全部检查」。
             if (DateTime.Now - _lastAutoCheck < TimeSpan.FromSeconds(60)) return;
             _lastAutoCheck = DateTime.Now;
-            await CheckAllAsync();
+            await CheckAllAsync(force: false);
         };
     }
 
@@ -179,11 +195,16 @@ public sealed partial class UpdatePage : UserControl
         RefreshPanel();
     }
 
-    async Task CheckAllAsync()
+    /// <summary>
+    /// 一轮全量检测。<paramref name="force"/>=true 时绕开 60 秒清单缓存
+    /// （用户点「全部检查」必须看到当下值，不能是两分钟前那一份）。
+    /// </summary>
+    async Task CheckAllAsync(bool force)
     {
-        await CheckClientAsync(verify: false);
+        await CheckClientAsync(verify: false, force);
         await CheckSelfAsync();
         await CheckServerAsync();
+        _lastCheckAt = DateTime.Now;
         RefreshPanel();
     }
 

@@ -91,4 +91,62 @@ public class JobManagerTests
         Assert.Equal(42, rec.Percent);
         Assert.False(rec.Canceled);
     }
+
+    [Fact]
+    public void Report_ComputesSpeedAndEta_FromByteProgress()
+    {
+        JobManager.TryStart(JobKind.Check, "测速", out var job);
+        try
+        {
+            job.Report(new SelfUpdateProgress(1_000_000, 10_000_000, 0.1));
+            Thread.Sleep(120);
+            job.Report(new SelfUpdateProgress(3_000_000, 10_000_000, 0.3));
+
+            Assert.Equal(30, job.Percent);
+            Assert.True(job.BytesPerSec > 0, "两次回报之间应该算出速率");
+            Assert.NotNull(job.Eta);
+            Assert.True(job.Eta!.Value.TotalSeconds > 0);
+        }
+        finally
+        {
+            job.Dispose();
+        }
+    }
+
+    [Fact]
+    public void Report_WithoutTotalLeavesEtaNull()
+    {
+        JobManager.TryStart(JobKind.Server, "无总大小", out var job);
+        try
+        {
+            job.Report(new SelfUpdateProgress(500, 0, 0));
+            Thread.Sleep(80);
+            job.Report(new SelfUpdateProgress(1000, 0, 0));
+            Assert.Null(job.Eta);
+        }
+        finally
+        {
+            job.Dispose();
+        }
+    }
+
+    [Fact]
+    public void Primary_ReturnsEarliestStarted()
+    {
+        JobManager.TryStart(JobKind.Server, "第一个", out var a);
+        JobManager.TryStart(JobKind.Client, "第二个", out var b);
+        try
+        {
+            var primary = JobManager.Primary();
+            Assert.NotNull(primary);
+            // 别的测试类可能同时在跑任务，只能断言「不比第二个晚」
+            Assert.True(primary!.StartedAt <= b.StartedAt);
+            Assert.True(JobManager.RunningCount >= 2);
+        }
+        finally
+        {
+            a.Dispose();
+            b.Dispose();
+        }
+    }
 }

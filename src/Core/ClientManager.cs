@@ -3,7 +3,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Net.Http;
 using System.Text.Json;
-using System.Text.RegularExpressions;
+using System.Text.Json.Serialization;
 using Laplacehub.Services;
 
 namespace Laplacehub.Core;
@@ -43,6 +43,14 @@ public sealed class ClientManifest
     public ClientArtifact Patches { get; set; } = new();
     public List<ClientDelta> Deltas { get; set; } = new();
     public List<string> Mirrors { get; set; } = new();
+
+    /// <summary>
+    /// 这份清单是怎么取到的（ETag / 远端修改时间 / 是否命中缓存）。
+    /// 不进 JSON：它是读取过程的副产物，不是清单内容。
+    /// 界面拿它回答「你看的是哪一版、什么时候的」，比只显示版本号更能定位「传了但看不到」。
+    /// </summary>
+    [JsonIgnore]
+    public RemoteText? Remote { get; set; }
 }
 
 public sealed class ClientFileEntry
@@ -94,13 +102,23 @@ public static class ClientManager
     /// <summary>客户端根；没配置时返回空串（不再兜底到某台机器的盘符），调用方先用 <see cref="PathService.IsConfigured"/> 判断。</summary>
     public static string Root(AppConfig cfg) => cfg.ClientRoot ?? "";
 
-    public static async Task<ClientManifest> LoadManifestAsync(AppConfig cfg, CancellationToken ct)
+    /// <summary>
+    /// 清单/文件清单的 60 秒进程内缓存（OPT-02）。
+    /// 两份清单在同一个字典里，按 URL 区分；「全部检查」用 force 绕开它。
+    /// </summary>
+    static readonly TimedCache<RemoteText> TextCache = new(TimeSpan.FromSeconds(60));
+
+    /// <summary>清空清单缓存（切服、改配置、手动刷新用）。</summary>
+    public static void ClearManifestCache() => TextCache.Clear();
+
+    public static async Task<ClientManifest> LoadManifestAsync(AppConfig cfg, CancellationToken ct, bool force = false)
     {
         var url = cfg.ClientManifestUrl;
         if (string.IsNullOrWhiteSpace(url)) throw new InvalidOperationException("ClientManifestUrl 未配置");
-        var text = await ReadTextAsync(url, ct).ConfigureAwait(false);
-        var m = JsonSerializer.Deserialize<ClientManifest>(text, JsonOpt)
+        var remote = await RemoteTextLoader.FetchAsync(Http, url, TextCache, force, ct).ConfigureAwait(false);
+        var m = JsonSerializer.Deserialize<ClientManifest>(remote.Text, JsonOpt)
                 ?? throw new InvalidOperationException("client-manifest.json 解析失败");
+        m.Remote = remote;
         ResolveRelative(m, url);
         return m;
     }
@@ -116,29 +134,21 @@ public static class ClientManager
         foreach (var d in m.Deltas) d.Url = Resolve(d.Url);
     }
 
-    public static async Task<ClientFilesDoc> LoadFilesAsync(ClientManifest m, CancellationToken ct)
+    public static async Task<ClientFilesDoc> LoadFilesAsync(ClientManifest m, CancellationToken ct, bool force = false)
     {
-        var text = await ReadTextAsync(m.Files.Url, ct).ConfigureAwait(false);
-        return JsonSerializer.Deserialize<ClientFilesDoc>(text, JsonOpt)
+        var remote = await RemoteTextLoader.FetchAsync(Http, m.Files.Url, TextCache, force, ct).ConfigureAwait(false);
+        return JsonSerializer.Deserialize<ClientFilesDoc>(remote.Text, JsonOpt)
                ?? throw new InvalidOperationException("client-files.json 解析失败");
-    }
-
-    static async Task<string> ReadTextAsync(string url, CancellationToken ct)
-    {
-        if (SelfUpdateChecker.TryLocalPath(url, out var path)) return await File.ReadAllTextAsync(path, ct);
-        using var resp = await Http.GetAsync(url, ct).ConfigureAwait(false);
-        resp.EnsureSuccessStatusCode();
-        return await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
     }
 
     /// <summary>读客户端版本；解析统一走 <see cref="VersionService"/>（UTF-8 / UTF-16LE / 偏移三种都试）。</summary>
     public static string? ReadLocalVersion(string root) => VersionService.ReadClientRoot(root).Version;
 
-    public static async Task<ClientState> CheckAsync(AppConfig cfg, bool verify, CancellationToken ct)
+    public static async Task<ClientState> CheckAsync(AppConfig cfg, bool verify, CancellationToken ct, bool force = false)
     {
         try
         {
-            var manifest = await LoadManifestAsync(cfg, ct);
+            var manifest = await LoadManifestAsync(cfg, ct, force);
             // 客户端目标版本以「客户端清单」为准；gameconfig 的 TargetVersion 是服务端对游戏版本的口径，
             // 拿它当客户端目标会让「153 客户端 + 153 服务端」显示成已是最新（CHG-10 修正）。
             var target = manifest.Version;
@@ -161,7 +171,7 @@ public static class ClientManager
             if (!verify)
                 return new ClientState(ClientStatus.InSync, local, target, manifest, null, [], null);
 
-            var files = await LoadFilesAsync(manifest, ct);
+            var files = await LoadFilesAsync(manifest, ct, force);
             var issues = await VerifyAsync(root, files, ct);
             return new ClientState(issues.Count > 0 ? ClientStatus.NeedsRepair : ClientStatus.InSync,
                 local, target, manifest, files, issues, null);

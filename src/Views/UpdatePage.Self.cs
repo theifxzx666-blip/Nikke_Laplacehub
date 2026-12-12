@@ -81,13 +81,12 @@ public sealed partial class UpdatePage
               ("目标", _self?.LatestVersion ?? "—"),
               ("包内清单", localManifest is null ? "无" : "v" + localManifest.Version),
               ("自检", verify.Ok ? "通过" : "异常"));
-        AddProgress(JobKind.Self);
         AddLogLine(_self is null ? "[UPD-7001] 等待检查" : $"[UPD-0000] 工作台当前 {_self.CurrentVersion}，最新 {_self.LatestVersion}");
         AddLogLine(verify.Ok ? "[UPD-0000] " + verify.Message : "[UPD-0004] " + verify.Message);
         if (_self?.HasUpdate == true)
-            AddButtons(("立即更新", true, RunSelfUpdateAsync), ("校验并修复", false, () => RunSelfRollbackAsync()));
+            AddActions(Primary("立即更新", RunSelfUpdateAsync), Quiet("回滚上一版本", RunSelfRollbackAsync, danger: true));
         else
-            AddButtons(("重新检查", true, CheckSelfAsync), ("回滚上一版本", false, () => RunSelfRollbackAsync()));
+            AddActions(Primary("重新检查", CheckSelfAsync), Quiet("回滚上一版本", RunSelfRollbackAsync, danger: true));
     }
 
     /// <summary>B11-P3：安装版（Velopack）的状态卡。</summary>
@@ -107,14 +106,13 @@ public sealed partial class UpdatePage
               ("当前", s?.Current ?? SelfUpdateChecker.CurrentVersion),
               ("目标", s?.Latest ?? "—"),
               ("更新源", VelopackUpdateService.Repo));
-        AddProgress(JobKind.Self);
         AddLogLine(s?.Error is { } err ? "[UPD-7002] " + err
             : s is null ? "[UPD-7001] 等待检查"
             : $"[UPD-0000] 安装版 {s.Current}，最新 {s.Latest}");
         if (s?.HasUpdate == true)
-            AddButtons(("安装更新", true, RunVelopackUpdateAsync), ("重新检查", false, CheckSelfAsync));
+            AddActions(Primary("安装更新", RunVelopackUpdateAsync), Quiet("重新检查", CheckSelfAsync));
         else
-            AddButtons(("重新检查", true, CheckSelfAsync));
+            AddActions(Primary("重新检查", CheckSelfAsync));
     }
 
     /// <summary>B11-P3：下载并应用 Velopack 更新，完成后自动重启。</summary>
@@ -123,23 +121,16 @@ public sealed partial class UpdatePage
         if (_velo?.HasUpdate != true || LauncherState.OfflineMode) return;
         if (!AppServices.Dialog.Confirm(Window.GetWindow(this), "Laplacehub", $"安装更新到 v{_velo.Latest}？下载完成后会自动重启。")) return;
 
-        if (!JobManager.TryStart(JobKind.Self, "Velopack 更新", out var job))
+        if (!JobManager.TryStart(JobKind.Self, "工作台 安装更新", out var job))
         {
             AppServices.Log.Info("更新已在运行", "job busy");
             return;
         }
 
-        var bar = _progress;
-        var txt = _progressText;
         try
         {
             job.SetStep("下载更新包");
-            await VelopackUpdateService.DownloadAsync(p => Post(() =>
-            {
-                job.Report(p);
-                if (bar is not null) bar.Value = p;
-                if (txt is not null) txt.Text = $"下载更新 {p}%";
-            }), job.Token);
+            await VelopackUpdateService.DownloadAsync(p => Post(() => job.Report(p)), job.Token);
 
             AppServices.Log.Success("Velopack 更新已下载，准备重启", "velopack update downloaded");
             VelopackUpdateService.ApplyAndRestart();
@@ -164,20 +155,13 @@ public sealed partial class UpdatePage
         if (_self is null || !_self.HasUpdate || LauncherState.OfflineMode) return;
         if (!AppServices.Dialog.Confirm(Window.GetWindow(this), "Laplacehub", $"更新到 v{_self.LatestVersion}？")) return;
 
-        if (!JobManager.TryStart(JobKind.Self, "工作台自更新", out var job))
+        if (!JobManager.TryStart(JobKind.Self, "工作台 自更新", out var job))
         {
             AppServices.Log.Info("工作台更新已在运行", "job busy");
             return;
         }
 
-        var bar = _progress;
-        var txt = _progressText;
-        var progress = new Progress<SelfUpdateProgress>(p => Post(() =>
-        {
-            job.Report(p);
-            if (bar is not null) bar.Value = Math.Clamp(p.Fraction * 100, 0, 100);
-            if (txt is not null) txt.Text = $"{p.Received / 1048576.0:0.0} / {(p.Total <= 0 ? 0 : p.Total / 1048576.0):0.0} MB";
-        }));
+        var progress = new Progress<SelfUpdateProgress>(p => job.Report(p));
         try
         {
             job.SetStep("下载更新包");
