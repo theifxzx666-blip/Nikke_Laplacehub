@@ -250,107 +250,95 @@ public static class ConfigStore
     public static string ExeDir => AppContext.BaseDirectory;
     public static string? Root { get; private set; }
     public static void SetRoot(string? root) => Root = root;
-    public static string PrimaryPath => Path.Combine(ExeDir, "Laplacehub.json");
+
+    public static string AppDataDir => Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+    public static string LocalAppDataDir => Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+
+    /// <summary>便携模式：exe 旁有 portable.txt 时，配置与日志都跟随 exe 目录。</summary>
+    public static bool Portable => ConfigPaths.IsPortable(ExeDir);
+
+    /// <summary>配置目录（B11-P1）：默认 `%APPDATA%\Laplacehub`；便携模式为 exe 目录。</summary>
+    public static string ConfigDir => ConfigPaths.ResolveDataDir(ExeDir, AppDataDir, Portable);
+    public static string DataDir => ConfigDir;
+
+    public static string PrimaryPath => Path.Combine(ConfigDir, ConfigPaths.ConfigFileName);
+
+    /// <summary>旧版把配置写在 LocalAppData\Laplacehub\config.json，仅迁移时读。</summary>
+    public static string FallbackPath => Path.Combine(LocalAppDataDir, "Laplacehub", "config.json");
 
     /// <summary>改名前的配置，只在迁移时读。</summary>
     public static string LegacyPrimaryPath => Path.Combine(ExeDir, "NikkeDualClient.json");
 
-    public static string FallbackPath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "Laplacehub", "config.json");
-
     public static string LegacyFallbackPath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "NikkeDualClient", "config.json");
+        LocalAppDataDir, "NikkeDualClient", "config.json");
 
-    public static string DataDir => Directory.Exists(ExeDir) && IsWritable(ExeDir)
-        ? ExeDir
-        : Path.GetDirectoryName(FallbackPath)!;
+    /// <summary>日志目录（B11-P1）：默认 `%LOCALAPPDATA%\Laplacehub\logs`；便携模式为 exe\logs。</summary>
+    public static string LogDir => ConfigPaths.ResolveLogDir(ExeDir, LocalAppDataDir, Portable);
 
-    /// <summary>runtime.log / console*.log / update-*.log 都放这里。</summary>
-    public static string LogDir => Path.Combine(DataDir, "logs");
-
-    /// <summary>自更新备份目录（M1 先建好占位）。</summary>
-    public static string BackupDir => Path.Combine(DataDir, "backup");
-
-    static bool IsWritable(string dir)
-    {
-        try
-        {
-            var probe = Path.Combine(dir, $".w{Guid.NewGuid():N}.tmp");
-            File.WriteAllText(probe, "");
-            File.Delete(probe);
-            return true;
-        }
-        catch { return false; }
-    }
+    /// <summary>备份目录（新闻页/选择器等）；放在配置目录下。</summary>
+    public static string BackupDir => Path.Combine(ConfigDir, "backup");
 
     /// <summary>
-    /// 幂等迁移：旧配置 → Laplacehub.json，旧 runtime.log → logs\runtime.log，
-    /// 并确保 logs\ / backup\ 存在。启动时先调一次，再开日志。
+    /// 幂等迁移：旧配置 → `%APPDATA%\Laplacehub\Laplacehub.json`，旧日志 → 新日志目录，
+    /// 并确保配置/日志/备份目录存在。启动时先调一次，再开日志。
     /// </summary>
     public static void MigrateIfNeeded()
     {
-        try { Directory.CreateDirectory(LogDir); } catch { /* ignore: 清理/探测失败不影响主流程（I2 统一标注） */ }
-        try { Directory.CreateDirectory(BackupDir); } catch { /* ignore: 清理/探测失败不影响主流程（I2 统一标注） */ }
+        try { Directory.CreateDirectory(ConfigDir); } catch { /* ignore: 目录创建失败不影响启动 */ }
+        try { Directory.CreateDirectory(LogDir); } catch { /* ignore: 目录创建失败不影响启动 */ }
+        try { Directory.CreateDirectory(BackupDir); } catch { /* ignore: 目录创建失败不影响启动 */ }
 
-        MigrateRuntimeLog();
         MigrateConfig();
-    }
-
-    static void MigrateRuntimeLog()
-    {
-        var target = Path.Combine(LogDir, "runtime.log");
-        if (File.Exists(target)) return;
-
-        var candidates = new[]
-        {
-            Path.Combine(ExeDir, "runtime.log"),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "NikkeDualClient", "runtime.log")
-        };
-
-        foreach (var old in candidates)
-        {
-            try
-            {
-                if (!File.Exists(old)) continue;
-                Directory.CreateDirectory(LogDir);
-                File.Move(old, target);
-                return;
-            }
-            catch
-            {
-                // 旧工作台还开着，日志文件被占；等下次启动再移
-            }
-        }
+        MigrateRuntimeLogs();
     }
 
     static void MigrateConfig()
     {
-        // 新配置已经存在（任意一个位置）就什么都不做
-        if (File.Exists(PrimaryPath) || File.Exists(FallbackPath)) return;
+        // 目标已有配置就不再动（首次迁移后旧文件会被改名，不会重复）
+        if (File.Exists(PrimaryPath)) return;
 
-        var old = File.Exists(LegacyPrimaryPath) ? LegacyPrimaryPath
-            : File.Exists(LegacyFallbackPath) ? LegacyFallbackPath
-            : null;
-        if (old is null) return;
-
-        try
+        var adopted = ConfigPaths.AdoptLegacy(PrimaryPath, new[]
         {
-            var cfg = JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(old));
-            if (cfg is null) return;
+            Path.Combine(ExeDir, ConfigPaths.ConfigFileName),   // 1.x 的默认位置
+            FallbackPath,                                       // 更早的 LocalAppData 位置
+            LegacyPrimaryPath,
+            LegacyFallbackPath
+        });
 
-            var target = DataDir == ExeDir ? PrimaryPath : FallbackPath;
-            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-            File.WriteAllText(target, JsonSerializer.Serialize(cfg, Options));
+        if (adopted is not null)
+            AppServices.Log?.Info($"配置已迁移到 {PrimaryPath}（原文件：{adopted}）", "config migrated");
+    }
 
-            var bak = old + ".bak-" + DateTime.Now.ToString("yyyyMMdd-HHmmss");
-            try { File.Move(old, bak); } catch { /* 旧文件被占用就留着，新配置已经写好 */ }
+    static void MigrateRuntimeLogs()
+    {
+        var oldLogDir = Path.Combine(ExeDir, "logs");
+        var target = Path.Combine(LogDir, "runtime.log");
+
+        if (!File.Exists(target))
+        {
+            foreach (var old in new[]
+            {
+                Path.Combine(oldLogDir, "runtime.log"),
+                Path.Combine(LocalAppDataDir, "NikkeDualClient", "runtime.log")
+            })
+            {
+                if (!File.Exists(old)) continue;
+                try { Directory.CreateDirectory(LogDir); File.Move(old, target); break; }
+                catch { /* ignore: 旧日志被占用，下次启动再搬 */ }
+            }
         }
-        catch
+
+        // 旧 exe\logs 下的 console/update/error 一并搬到新日志目录（不覆盖已有文件）
+        if (string.Equals(Path.GetFullPath(oldLogDir), Path.GetFullPath(LogDir), StringComparison.OrdinalIgnoreCase))
+            return;
+        if (!Directory.Exists(oldLogDir)) return;
+
+        foreach (var old in Directory.GetFiles(oldLogDir))
         {
-            // 迁移失败不阻断启动：旧配置留着，下次再试
+            var dst = Path.Combine(LogDir, Path.GetFileName(old));
+            if (File.Exists(dst)) continue;
+            try { File.Move(old, dst); }
+            catch { /* ignore: 旧日志被占用，下次启动再搬 */ }
         }
     }
 

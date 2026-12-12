@@ -521,6 +521,7 @@ WinForms 那版仍留在 `02_工位\50_客户端运维\双服切换\`，作为�
 | CHG-20261212-28 | B15 诊断指标与 Job 历史 | 诊断/UI | P2 | **已完成（14:24）** | metrics.jsonl、运行指标页、诊断包含 jobs/metrics | 删 MetricsStore 即回退 |
 | CHG-20261212-29 | B11 Velopack 更新链提案 | 发布形态 | P2 | **提案已出（14:35），裁决：接受安装版方向 + 配置迁 %APPDATA%，签名暂不做** | 方案对比/数据迁移/CI/风险/4.5 天计划 | 删提案 |
 | CHG-20261212-30 | B16 服务端必需文件预检 + 包补全 | 服务端/安装 | P0 | **已完成（14:58）** | 预检 6 文件、导入按钮、重装保留白名单；服务器包 r2 补 6 文件并更新 Release | 回退预检/白名单 |
+| CHG-20261212-31 | B11-P1 配置目录迁移 | 配置/路径 | P2 | **已完成（15:04）** | 配置→`%APPDATA%`、日志→`%LOCALAPPDATA%`、旧文件自动迁移备份、便携模式保留 | 保留 `portable.txt` 即回退 |
 
 ### 普查方法备忘（下次直接复用）
 
@@ -843,3 +844,15 @@ UI 基座与模糊卡片：Tokens 抽取、WPF-UI 原生 Card/ContentDialog/Snac
 | 导入 UI | 版更页服务端区：「导入服务端文件…」多选复制 + gamecommon 校验 + 缺失红字提示 |
 | 服务端包 r2 | 追加 6 个文件（106B~358KB），zip 226,502,117B / sha `441ba8d3…`；分卷 3 份（.003 更新为 `a3d613ce…`）；Release `server-154.8.6` 的 manifest 与 .003 已替换，本地 `20_交付` 同步 |
 | 测试 | `ServerPreflightTests` 5 条 + `BuiltInKeep` 断言；总数 **89** |
+
+---
+
+## 2026-12-12 下午 · B11-P1 配置目录迁移（CHG-20261212-31，已完成）
+
+| 项 | 内容 |
+| :--- | :--- |
+| 路径规则 | 新增 `ConfigPaths`：默认配置 `%APPDATA%\Laplacehub\Laplacehub.json`、日志 `%LOCALAPPDATA%\Laplacehub\logs`；exe 旁有 `portable.txt` 时两者都跟随 exe（便携） |
+| 迁移 | `MigrateConfig` 依次尝试 exe 旧配置 → LocalAppData 旧 config → NikkeDualClient；复制到新位置后把旧文件改名 `*.migrated-<时间>`；旧 `logs\*` 一并搬到新日志目录 |
+| DataDir | 改为 `%APPDATA%\Laplacehub`；备份/新闻页/选择器备份随之落在配置目录 |
+| 验证 | 部署机：`%APPDATA%\Laplacehub\Laplacehub.json` 生成，exe 旧配置改名为 `Laplacehub.json.migrated-20261212-150341`，`console.log/runtime` 全部搬入 `%LOCALAPPDATA%\Laplacehub\logs`，exe\logs 清空；便携测试目录带 `portable.txt` 时配置/日志/data 都在 exe 旁 |
+| 测试 | `ConfigPathsTests` 5 条（便携/默认/标记/迁移改名/目标优先）；总数 **94** |
