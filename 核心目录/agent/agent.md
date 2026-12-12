@@ -522,6 +522,7 @@ WinForms 那版仍留在 `02_工位\50_客户端运维\双服切换\`，作为�
 | CHG-20261212-29 | B11 Velopack 更新链提案 | 发布形态 | P2 | **提案已出（14:35），裁决：接受安装版方向 + 配置迁 %APPDATA%，签名暂不做** | 方案对比/数据迁移/CI/风险/4.5 天计划 | 删提案 |
 | CHG-20261212-30 | B16 服务端必需文件预检 + 包补全 | 服务端/安装 | P0 | **已完成（14:58）** | 预检 6 文件、导入按钮、重装保留白名单；服务器包 r2 补 6 文件并更新 Release | 回退预检/白名单 |
 | CHG-20261212-31 | B11-P1 配置目录迁移 | 配置/路径 | P2 | **已完成（15:04）** | 配置→`%APPDATA%`、日志→`%LOCALAPPDATA%`、旧文件自动迁移备份、便携模式保留 | 保留 `portable.txt` 即回退 |
+| CHG-20261212-32 | B11-P2 Velopack 试点 | 发布/更新 | P2 | **已完成（15:20）** | Setup/Portable/0.27MB delta；装 1.39.1→升级 1.39.2→卸载；无签名警告 | 移除 Velopack 包与 Program 即回退 |
 
 ### 普查方法备忘（下次直接复用）
 
@@ -856,3 +857,22 @@ UI 基座与模糊卡片：Tokens 抽取、WPF-UI 原生 Card/ContentDialog/Snac
 | DataDir | 改为 `%APPDATA%\Laplacehub`；备份/新闻页/选择器备份随之落在配置目录 |
 | 验证 | 部署机：`%APPDATA%\Laplacehub\Laplacehub.json` 生成，exe 旧配置改名为 `Laplacehub.json.migrated-20261212-150341`，`console.log/runtime` 全部搬入 `%LOCALAPPDATA%\Laplacehub\logs`，exe\logs 清空；便携测试目录带 `portable.txt` 时配置/日志/data 都在 exe 旁 |
 | 测试 | `ConfigPathsTests` 5 条（便携/默认/标记/迁移改名/目标优先）；总数 **94** |
+
+---
+
+## 2026-12-12 下午 · B11-P2 Velopack 试点（CHG-20261212-32，已完成）
+
+| 项 | 内容 |
+| :--- | :--- |
+| 接入 | 加 `Velopack` 1.2.161；新增 `Program.Main`（先 `VelopackApp.Build().Run()` 再 WPF）；`App.xaml` 从 ApplicationDefinition 改 Page（避免双 Main） |
+| 打包 | `vpk pack -u Laplacehub -v 1.39.x -p <publish> -e Laplacehub.exe`；输出 Setup 78.86MB、Portable zip 71.31MB |
+| delta | 1.39.1 → 1.39.2 增量 **0.27MB**（full 71.5MB），文件 269 个：5 个 patch、264 个未变 |
+| 安装 | `Setup.exe --silent` 装到 `%LOCALAPPDATA%\Laplacehub`（current/packages/Update.exe）；启动后日志正常、GM 自动连接 |
+| 升级 | 1.39.1 → 1.39.2 覆盖安装成功，`current\Laplacehub.exe` 版本变为 1.39.2 |
+| 卸载 | `Update.exe uninstall --silent` 成功，安装目录清空 |
+| 非安装版 | 单文件 exe 照旧可跑（`VelopackApp.Run()` 空操作） |
+| 未做 | 应用内 `UpdateManager` 检查/下载/apply（P3）；无签名（签名按裁决搁置）；Setup 升级走 full 包，delta 需应用内更新链路才生效 |
+
+### 结论
+
+Velopack 能装、能升、能卸，delta 体积优势明显（0.27MB vs 71.5MB）；下一步 P3 把 `UpdateManager` 接到版更页并用 channels 发布，同时把 `vpk pack` 接进 CI。

@@ -20,8 +20,20 @@
     <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
     <!-- B5：R2R 让冷启动从 4.3s 降到 3.0s（包 +6.8MB）；压缩保留，避免包翻倍 -->
     <PublishReadyToRun>true</PublishReadyToRun>
+    <!-- B11-P2：Velopack 安装/更新钩子需要自定义入口 -->
+    <StartupObject>Laplacehub.Program</StartupObject>
     <SatelliteResourceLanguages>zh-Hans;en</SatelliteResourceLanguages>
   </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Velopack：App.xaml 不再生成 Main，改由 Program 调用 -->
+    <ApplicationDefinition Remove="App.xaml" />
+    <Page Include="App.xaml" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Velopack" Version="1.2.161" />
+  </ItemGroup>
 
   <ItemGroup>
     <Compile Remove="bootstrap-1.18.4\**" />
