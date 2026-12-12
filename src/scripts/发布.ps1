@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$Version = "",
     [switch]$Upload,
     [string]$Notes = "",
@@ -56,6 +56,9 @@ if (Test-Path -LiteralPath $docsSrc) {
     Copy-Item -LiteralPath $docsSrc -Destination $publishDir -Recurse -Force
 }
 
+# 发布包不带调试符号（pdb），只留 exe/docs/manifest
+Get-ChildItem -LiteralPath $publishDir -Filter *.pdb -Recurse -ErrorAction SilentlyContinue |
+    Remove-Item -Force -ErrorAction SilentlyContinue
 if ([string]::IsNullOrWhiteSpace($Notes)) {
     $Notes = "Laplacehub $Version：首次引导可分别指定客户端/服务端路径；一键体检不再卡死；运行时日志落盘；服务端安装跨线程异常修复。"
 }

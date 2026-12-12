@@ -1,5 +1,18 @@
 # 更新日志
 
+## 1.38.0 — 2026-12-12
+
+I0–I5 重构里程碑，目录与工程形态一并调整。
+
+- **工程基座**：新增 `Laplacehub.sln` 与 `tests/Laplacehub.Tests`（xUnit，67 条纯逻辑用例）；新增 `核心目录/工具/架构体检.py`（重复文件 / 死代码 / 空 catch / 盘符 / 分层越界 / 旧副本）与基线，`--gate --baseline` 只拦新增。
+- **路径与版本**：`PathService`（解析/扫描/采纳/自愈 + Changed）、`VersionService`（客户端 UTF-8/UTF-16LE/偏移多编码；服务端 stamp→gameconfig→exe 来源标注）；客户端目标版本改以客户端清单为准；`ClientStatus/ServerPackageStatus` 增加 `Unknown`，网络失败不再冒充「未安装」；首次引导可设官服路径，体检可「扫描并补全路径」。
+- **日志与可观测**：Serilog 双 sink（`runtime-<日期>.log` 人读 + `app-<日期>.jsonl` 机读）、`LogScope`（START/STEP/END+耗时）、诊断包导出、崩溃 JSON；空 catch 79→32。
+- **任务与更新链**：`JobManager`（同类型单飞、跨类型并行、取消、进度）；更新页三组件独立进度与取消；服务端等待改「端口 or 进程退出」，秒退 1 秒内报出 exit code、末行输出与日志目录；解压与逐文件修复移出 UI 线程。
+- **组合根与配置**：`Microsoft.Extensions.DependencyInjection` + `Options` 组合根（放弃 IHost，实测快约 0.7s）；`ConfigMigrator` v2/v3→v4（迁移前备份 `Laplacehub.v{旧版本}.json`）。
+- **UI 基座**：`Theme/Tokens.xaml`（7 级字号、4pt 间距、28/32/38 控件高、2/6/8/12 圆角）；扁平卡 `LhCard`；`BackdropService` Mica→Acrylic→实色三态 + 遮罩自适应；背景图预模糊缓存（`cache/blur-*.png`）；`IDialogService` 统一弹窗。
+- **仓库**：仓库根迁到工位根（`src/` + `tests/` + `核心目录/`），产物不入库；发布走 GitHub Release 资产。
+
+验证：build 0 警告、67/67 测试、gate 通过、空闲 CPU 1.66%、冷启动 4.1–4.45s（单文件自解压占大头）。
 版本号与 `Laplacehub.csproj` 的 `<Version>` 一致。1.18.4 起为 WPF 版工作台；更早的 2.6.x 属于前身项目 `NIKKE_GM`，记录保留在[往期发布](https://github.com/theifxzx666-blip/Nikke_Laplacehub/releases)里，不再维护。
 
 ## 1.37.0 — 2026-12-12
