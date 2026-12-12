@@ -1,0 +1,78 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-test-gate:
+    name: build / test / gate
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Restore
+        run: dotnet restore src/Laplacehub.sln
+
+      - name: Build (warnings as errors)
+        run: dotnet build src/Laplacehub.sln -c Release -warnaserror --no-restore
+
+      - name: Test
+        run: dotnet test src/Laplacehub.sln -c Release --no-build --logger "trx;LogFileName=test.trx"
+
+      - name: Architecture gate
+        shell: pwsh
+        run: python "核心目录/工具/架构体检.py" --gate --baseline "核心目录/工具/架构基线.json"
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: '**/TestResults/*.trx'
+          if-no-files-found: ignore
+
+  package:
+    name: package (tag / manual)
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    needs: build-test-gate
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Build release package
+        shell: pwsh
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File src/scripts/发布.ps1
+
+      - name: Upload package
+        uses: actions/upload-artifact@v4
+        with:
+          name: laplacehub-package
+          path: |
+            临时车间/release/**/*.zip
+            临时车间/release/**/manifest.json
+          if-no-files-found: error
