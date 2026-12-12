@@ -41,7 +41,7 @@ WinForms 那版仍留在 `02_工位\50_客户端运维\双服切换\`，作为�
 
 **P0 · 发布阻断**
 - [ ] B1 版本收尾与发布 1.38.0（zip + manifest + sha，干净机四场景）
-- [ ] B2 源码入库（工位当前未被 git 跟踪；需裁决根仓 / 独立仓）
+- [x] B2 源码入库（独立仓 `Nikke_Laplacehub`，仓库根=工位根；提交 f1d2622 / tag pre-release-20261212）
 - [ ] B3 I5.1 弹窗与提示统一（ContentDialogHost / InfoBar / Snackbar，MessageBox 42→0）
 - [ ] B4 配置双源合并（settings.json → v5，统一 BackgroundMode 语义）
 
@@ -505,6 +505,7 @@ WinForms 那版仍留在 `02_工位\50_客户端运维\双服切换\`，作为�
 | CHG-20261212-13 | I4 Hosting 与配置收口 | 组合根/配置 | P0 | **已完成（10:36）** | DI 生效、v2→v4 迁移有备份、包体积 +150KB、启动无实质回退 | 删除 `AppServices.Bind` 即回静态构造 |
 | CHG-20261212-14 | I5 UI 基座与模糊卡片 | UI/主题/弹窗 | P1 | **已完成（10:47）** | 10 张基线图、ui 漂移下降、空闲 CPU 1.66% | 回退 Tokens/预模糊/DialogService |
 | CHG-20261212-15 | 待办与路线图 v2 | 台账/计划 | P0 | 已登记 | 15 项任务含依赖/风险/阶段计划 | 删文档 |
+| CHG-20261212-16 | B2 源码入库（独立仓 Nikke_Laplacehub） | 版本库/目录 | P0 | **已完成（11:07）** | 仓库根迁到工位根；提交 f1d2622；tag pre-release-20261212 已推送 | `git revert f1d2622` 或重走迁移 |
 
 ### 普查方法备忘（下次直接复用）
 
