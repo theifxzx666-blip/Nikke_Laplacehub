@@ -231,4 +231,12 @@ public class PathProbeTests
         Assert.True(PathProbe.LooksPrivate(nikkeg));
         Assert.False(PathProbe.LooksPrivate(nike));
     }
+    [Fact]
+    public void Scan_CanceledToken_ReturnsEmpty()
+    {
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        var hits = Laplacehub.Core.PathProbe.Scan(2, 500, cts.Token);
+        Assert.Empty(hits);
+    }
 }

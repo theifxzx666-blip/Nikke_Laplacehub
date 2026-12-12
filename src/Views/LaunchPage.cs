@@ -111,7 +111,12 @@ public sealed class LaunchPage : UserControl
         _playOfficial = ActionButton("玩官服", false);
         _playOfficial.Click += async (_, _) => await RunEnv("玩官服", false);
         _check = ActionButton("一键体检", false);
-        _check.Click += (_, _) => new CheckReportWindow(_cfg) { Owner = Window.GetWindow(this) }.ShowDialog();
+        _check.Click += (_, _) =>
+        {
+            if (!JobManager.TryStart(JobKind.EnvCheck, "一键体检", out var job)) return;
+            try { new CheckReportWindow(_cfg) { Owner = Window.GetWindow(this) }.ShowDialog(); }
+            finally { job.Dispose(); }
+        };
         _playPrivate.Margin = new Thickness(0, 0, 8, 0);
         _playOfficial.Margin = new Thickness(0, 0, 8, 0);
 

@@ -47,6 +47,7 @@ public sealed class CheckReportWindow : Window
     {
         _cfg = cfg;
         Title = "一键体检 · Laplacehub";
+        Closed += (_, _) => { JobManager.Cancel(JobKind.EnvCheck); JobManager.Cancel(JobKind.Check); };
         Width = 780;
         Height = 680;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -278,11 +279,17 @@ public sealed class CheckReportWindow : Window
     /// <summary>扫描各盘，把客户端/服务端/官服一次补齐；扫描期间禁用按钮，回来后重新体检。</summary>
     async Task ScanAndAdoptAsync()
     {
+        if (!JobManager.TryStart(JobKind.Check, "扫描并补全路径", out var job))
+        {
+            _repairState.Text = "已有扫描在运行，等它结束再试";
+            return;
+        }
+
         _scanPaths.IsEnabled = false;
-        _repairState.Text = "正在扫描各磁盘…";
+        _repairState.Text = "正在扫描各磁盘…（关闭窗口可取消）";
         try
         {
-            var hits = await Task.Run(() => PathService.Scan(2, 3500));
+            var hits = await Task.Run(() => PathService.Scan(2, 3500, job.Token), job.Token);
             if (hits.Count == 0)
             {
                 _repairState.Text = "没扫到客户端或 EpinelPS，可用「设置 → 文件路径」手动选";
@@ -301,6 +308,10 @@ public sealed class CheckReportWindow : Window
             AppServices.Log.Info("体检：路径扫描 — " + _repairState.Text, "paths scanned");
             OpLog.Add("扫描路径", true, _repairState.Text);
         }
+        catch (OperationCanceledException)
+        {
+            _repairState.Text = "扫描已取消";
+        }
         catch (Exception ex)
         {
             AppServices.Log.Warn("扫描路径失败：" + ex.Message, "PATHS-0001", "path scan failed");
@@ -308,6 +319,7 @@ public sealed class CheckReportWindow : Window
         finally
         {
             _scanPaths.IsEnabled = true;
+            job.Dispose();
         }
 
         await ReloadAsync();

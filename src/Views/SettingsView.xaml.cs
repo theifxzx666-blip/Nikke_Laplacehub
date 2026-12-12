@@ -393,12 +393,18 @@ public partial class SettingsView : UserControl
         AppServices.Settings.BackgroundImage = dlg.FileName; AppServices.SaveSettings(); BuildPathSection();
     }
 
-    void RedetectPaths()
+    async void RedetectPaths()
     {
+        if (!JobManager.TryStart(JobKind.Check, "重新扫描路径", out var job))
+        {
+            AppServices.Toast.Show("已有扫描在运行", "等它结束再试");
+            return;
+        }
+
         System.Windows.Input.Mouse.OverrideCursor = System.Windows.Input.Cursors.Wait;
-        List<PathHit> hits;
-        try { hits = PathProbe.Scan(2, 3000); }
-        finally { System.Windows.Input.Mouse.OverrideCursor = null; }
+        try
+        {
+        var hits = await Task.Run(() => PathProbe.Scan(2, 3000, job.Token), job.Token);
 
         var client = hits.FirstOrDefault(h => h.Kind == PathKind.Client);
         var server = hits.FirstOrDefault(h => h.Kind == PathKind.Server);
@@ -447,6 +453,14 @@ public partial class SettingsView : UserControl
         AppServices.Dialog.Info(Window.GetWindow(this), "重新扫描", changed.Count > 0
                 ? "已更新：\r\n" + string.Join("\r\n", changed)
                 : "没扫到客户端或 EpinelPS。旧包如果装在别的盘或被改名，用行尾的「浏览」手动选一次。");
+        }
+        catch (OperationCanceledException) { /* ignore: 用户取消扫描 */ }
+        catch (Exception ex) { LogService.Current?.Warn("重新扫描失败：" + ex.Message); }
+        finally
+        {
+            System.Windows.Input.Mouse.OverrideCursor = null;
+            job.Dispose();
+        }
     }
 
     static void OpenPath(string? path, bool parent)

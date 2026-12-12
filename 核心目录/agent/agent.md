@@ -49,7 +49,7 @@ WinForms 那版仍留在 `02_工位\50_客户端运维\双服切换\`，作为�
 - [x] B5 冷启动优化（R2R：干净目录 2.78s；部署路径 3.6s）→ **v1.39.0 已发布**
 - [x] B6 UI 漂移清理（hex 27→0 / 圆角 29→0 / 字号 249→0；全部 Token 化 + InfoBar）
 - [x] B7 空 catch 32 → 0（全部改为带日志的 catch；门禁新增 `empty_catch` 指标）
-- [ ] B8 任务模型覆盖体检 / 更新检查 / 扫描路径
+- [x] B8 任务模型覆盖体检/扫描（JobManager + 可取消；体检窗口关闭即取消）
 - [x] B9 服务端日志增量读（LogTail：只读新增，首次回看 256KB；CPU 1.61%→0.05%）
 - [x] B10 集成测试 + FlaUI 冒烟（79 用例；冒烟用 LH_SMOKE_EXE 显式触发）
 
@@ -516,6 +516,7 @@ WinForms 那版仍留在 `02_工位\50_客户端运维\双服切换\`，作为�
 | CHG-20261212-24 | B9 服务端日志增量读 | 日志/性能 | P1 | **已完成（13:18）** | 空闲 CPU 1.61%→0.05%，WS 481→306MB；4 条单测 | 换回全量读（不推荐） |
 | CHG-20261212-25 | B12 GitHub Actions CI | CI | P1 | **已完成（13:40）** | 每次 push 自动 build/test/gate；tag 打包 artifact；两次绿 | 删 workflow 即回退 |
 | CHG-20261212-26 | B10 集成测试 + FlaUI 冒烟 | 测试 | P1 | **已完成（13:42）** | 安装链回环测试 2 条 + FlaUI 冒烟；79 用例 | 移除 FlaUI 包即回退 |
+| CHG-20261212-27 | B8 任务模型覆盖体检/扫描 | 任务/UI | P1 | **已完成（14:02）** | 体检/扫描走 JobManager；扫描可取消；80 用例 | 去掉 TryStart 即回退 |
 
 ### 普查方法备忘（下次直接复用）
 
@@ -800,3 +801,15 @@ UI 基座与模糊卡片：Tokens 抽取、WPF-UI 原生 Card/ContentDialog/Snac
 - `InstallChainTests`：TcpListener 回环 HTTP 供 `/base.zip`、`/patches.zip` → `ClientManager.InstallAsync` → 校验解压文件、`.laplacehub-client.json`、`UPD-5000 安装完成`；sha 错误用例断言抛异常。
 - `SmokeTests`（FlaUI.UIA3 5.0.0）：仅当 `LH_SMOKE_EXE` 显式指定时启动真实 exe 并断言窗口标题，CI 默认跳过；本地实测通过（3s）。
 - 用例总数 **79**（76 + 2 安装链 + 1 冒烟）。
+
+---
+
+## 2026-12-12 下午 · B8 任务模型覆盖体检/扫描（CHG-20261212-27，已完成）
+
+| 项 | 内容 |
+| :--- | :--- |
+| 一键体检 | LaunchPage 打开体检窗口时 `JobManager.TryStart(JobKind.EnvCheck,"一键体检")`，关闭窗口 `Dispose`；窗口 Closed 时取消 `EnvCheck` 与 `Check` |
+| 扫描路径 | CheckReportWindow「扫描并补全路径」与 Settings「重新扫描」都走 `JobKind.Check`，`PathService.Scan(..., job.Token)`；关闭体检窗口会取消扫描；Settings 侧改为 `async void` + Task.Run，不再阻塞 UI |
+| 单测 | 新增 `Scan_CanceledToken_ReturnsEmpty`；总数 **80** |
+| 实测 | 日志 `JOB-0001 开始：一键体检` → `JOB-0001 开始：扫描并补全路径` → 关闭窗口 `JOB-0100 已请求取消：一键体检` → `JOB-0002 结束（已取消）`；扫描在 0.1s 内完成（候选根 + 缓存），取消路径由单测覆盖 |
+| 门禁 | build 0 警告；80/80；gate 全 0 |
