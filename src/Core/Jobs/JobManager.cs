@@ -5,6 +5,9 @@ namespace Laplacehub.Core;
 
 public enum JobKind { Client, Server, Self, EnvCheck, Check, Launch }
 
+/// <summary>一次任务的收尾记录（B15：诊断页展示最近 Job）。</summary>
+public sealed record JobRecord(DateTime StartedAt, string Title, JobKind Kind, double Seconds, int Percent, bool Canceled);
+
 /// <summary>
 /// 一次长任务的句柄：进度、当前步骤、取消令牌、耗时。
 /// 所有界面控件只订阅它，不再各自维护 bool/进度条状态。
@@ -66,6 +69,13 @@ public static class JobManager
 {
     static readonly object Gate = new();
     static readonly Dictionary<JobKind, JobHandle> Running = new();
+    static readonly List<JobRecord> HistoryList = new();
+
+    /// <summary>最近 50 条任务（新的在前）。</summary>
+    public static IReadOnlyList<JobRecord> History
+    {
+        get { lock (Gate) return HistoryList.ToArray(); }
+    }
 
     public static event Action? Changed;
 
@@ -110,8 +120,16 @@ public static class JobManager
                 Running.Remove(handle.Kind);
         }
 
+        var seconds = handle.Elapsed.TotalSeconds;
+        lock (Gate)
+        {
+            HistoryList.Insert(0, new JobRecord(handle.StartedAt, handle.Title, handle.Kind, seconds, handle.Percent, handle.Canceled));
+            if (HistoryList.Count > 50) HistoryList.RemoveAt(HistoryList.Count - 1);
+        }
+        MetricsStore.Record("job." + handle.Kind, seconds * 1000, !handle.Canceled, handle.Title);
+
         LogService.Current?.Info(
-            $"JOB-0002 结束：{handle.Title}（{handle.Percent}% · {handle.Elapsed.TotalSeconds:0.0}s{(handle.Canceled ? " · 已取消" : "")}）",
+            $"JOB-0002 结束：{handle.Title}（{handle.Percent}% · {seconds:0.0}s{(handle.Canceled ? " · 已取消" : "")}）",
             "job finished");
         Notify();
     }

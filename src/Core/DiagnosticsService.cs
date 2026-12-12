@@ -45,6 +45,14 @@ public static class DiagnosticsService
             }
         }
 
+        try
+        {
+            if (File.Exists(MetricsStore.Path))
+                zip.CreateEntryFromFile(MetricsStore.Path, "metrics.jsonl", CompressionLevel.Optimal);
+        }
+        catch { /* ignore: 指标文件被占用时跳过 */ }
+
+        AddJson(zip, "jobs.json", JobManager.History);
         AddJson(zip, "config.redacted.json", RedactedConfig());
         AddJson(zip, "env.json", EnvironmentSnapshot());
         AddJson(zip, "versions.json", Versions());

@@ -22,8 +22,10 @@ public sealed class LogPanel : UserControl
     readonly LogTable _run = new();
     readonly LogTable _server = new();
     readonly LogTable _ops = new();
+    readonly LogTable _metrics = new();
     readonly ObservableCollection<LogEntry> _serverRows = [];
     readonly LogTail _serverTail = new();
+    readonly ObservableCollection<LogEntry> _metricRows = [];
     readonly ObservableCollection<OpRow> _opRows = [];
     readonly DispatcherTimer _timer;
 
@@ -34,11 +36,14 @@ public sealed class LogPanel : UserControl
         _run.ItemsSource = AppServices.Log.Entries;
         _server.ItemsSource = _serverRows;
         _ops.ItemsSource = _opRows;
+        _metrics.ItemsSource = _metricRows;
 
         _tabs.Items.Add(Tab("运行日志", _run));
         _tabs.Items.Add(Tab("服务端日志", _server));
         _tabs.Items.Add(Tab("操作记录", _ops));
+        _tabs.Items.Add(Tab("运行指标", _metrics));
         _tabs.SelectedIndex = 0;
+        _tabs.SelectionChanged += (_, _) => { if (_tabs.SelectedIndex == 3) RefreshMetrics(); };
         _tabs.Padding = new Thickness(0);
         _tabs.BorderThickness = new Thickness(0);
         _tabs.Background = Brushes.Transparent;
@@ -53,7 +58,7 @@ public sealed class LogPanel : UserControl
 
         var title = new System.Windows.Controls.TextBlock
         {
-            Text = _compact ? "日志" : "日志（运行 / 服务端 / 操作记录）",
+            Text = _compact ? "日志" : "日志（运行 / 服务端 / 操作记录 / 指标）",
             FontSize = _compact ? 12 : 15,
             FontWeight = FontWeights.SemiBold,
             Opacity = 0.9,
@@ -81,7 +86,7 @@ public sealed class LogPanel : UserControl
         Content = root;
 
         _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
-        _timer.Tick += (_, _) => { RefreshServer(); RefreshOps(); };
+        _timer.Tick += (_, _) => { RefreshServer(); RefreshOps(); if (_tabs.SelectedIndex == 3) RefreshMetrics(); };
         Loaded += (_, _) => { RefreshServer(); RefreshOps(); _timer.Start(); };
         Unloaded += (_, _) => _timer.Stop();
     }
@@ -134,6 +139,23 @@ public sealed class LogPanel : UserControl
         }
     }
 
+    /// <summary>B15：最近指标 + 最近任务，按时间倒序。</summary>
+    void RefreshMetrics()
+    {
+        _metricRows.Clear();
+
+        foreach (var m in MetricsStore.Recent(200).OrderByDescending(x => x.Time))
+        {
+            var text = $"{m.Name} · {m.Ms:0.#}ms" + (string.IsNullOrWhiteSpace(m.Meta) ? "" : " · " + m.Meta);
+            _metricRows.Add(new LogEntry(m.Time, m.Ok ? LogLevel.Info : LogLevel.Warning, text));
+        }
+
+        foreach (var j in JobManager.History)
+        {
+            var text = $"任务 {j.Title} · {j.Seconds:0.0}s · {j.Percent}%" + (j.Canceled ? " · 已取消" : "");
+            _metricRows.Add(new LogEntry(j.StartedAt, j.Canceled ? LogLevel.Warning : LogLevel.Info, text));
+        }
+    }
     void RefreshOps()
     {
         if (_opRows.Count == OpLog.Items.Count) return;

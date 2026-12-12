@@ -58,7 +58,7 @@ WinForms 那版仍留在 `02_工位\50_客户端运维\双服切换\`，作为�
 - [x] B12 CI（build/test/gate 已绿；tag/手动触发打包 artifact）
 - [ ] B13 MVVM 切片迁移（UpdatePage / ShellWindow / GearsView）
 - [ ] B14 arm64 / 代码签名 / 安装包
-- [ ] B15 诊断指标与 Job 历史页
+- [x] B15 诊断指标与 Job 历史（metrics.jsonl + 运行指标页 + 诊断包）
 
 ---
 
@@ -517,6 +517,7 @@ WinForms 那版仍留在 `02_工位\50_客户端运维\双服切换\`，作为�
 | CHG-20261212-25 | B12 GitHub Actions CI | CI | P1 | **已完成（13:40）** | 每次 push 自动 build/test/gate；tag 打包 artifact；两次绿 | 删 workflow 即回退 |
 | CHG-20261212-26 | B10 集成测试 + FlaUI 冒烟 | 测试 | P1 | **已完成（13:42）** | 安装链回环测试 2 条 + FlaUI 冒烟；79 用例 | 移除 FlaUI 包即回退 |
 | CHG-20261212-27 | B8 任务模型覆盖体检/扫描 | 任务/UI | P1 | **已完成（14:02）** | 体检/扫描走 JobManager；扫描可取消；80 用例 | 去掉 TryStart 即回退 |
+| CHG-20261212-28 | B15 诊断指标与 Job 历史 | 诊断/UI | P2 | **已完成（14:24）** | metrics.jsonl、运行指标页、诊断包含 jobs/metrics | 删 MetricsStore 即回退 |
 
 ### 普查方法备忘（下次直接复用）
 
@@ -813,3 +814,16 @@ UI 基座与模糊卡片：Tokens 抽取、WPF-UI 原生 Card/ContentDialog/Snac
 | 单测 | 新增 `Scan_CanceledToken_ReturnsEmpty`；总数 **80** |
 | 实测 | 日志 `JOB-0001 开始：一键体检` → `JOB-0001 开始：扫描并补全路径` → 关闭窗口 `JOB-0100 已请求取消：一键体检` → `JOB-0002 结束（已取消）`；扫描在 0.1s 内完成（候选根 + 缓存），取消路径由单测覆盖 |
 | 门禁 | build 0 警告；80/80；gate 全 0 |
+
+---
+
+## 2026-12-12 下午 · B15 诊断指标与 Job 历史（CHG-20261212-28，已完成）
+
+| 项 | 内容 |
+| :--- | :--- |
+| 指标存储 | `Core\Metrics\MetricsStore`：JSONL 追加到 `%LOCALAPPDATA%\Laplacehub\metrics.jsonl`，2MB 轮转；`Record/Recent`，写失败静默 |
+| 自动采集 | `LogScope.End` → 每次安装/检查/修复自动落一条；`JobManager.End` → `job.<kind>` + 最近 50 条 Job 历史；启动后记录 `startup.ready`（OnStartup 内）与 `startup.total`（进程启动→窗口显示） |
+| 界面 | 日志面板新增「运行指标」页：最近 200 条指标 + 最近 50 条 Job，时间倒序 |
+| 诊断包 | `DiagnosticsService.Export` 增加 `metrics.jsonl` 与 `jobs.json` |
+| 单测 | `MetricsStoreTests` 3 条 + `History_RecordsFinishedJob`；总数 **84** |
+| 证据 | 截图 `临时车间\i5-shots\b15-metrics-tab.png`：`startup.total · 3263.7ms`、`startup.ready · 1163.4ms`；实测日志同值 |

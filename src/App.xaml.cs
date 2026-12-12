@@ -267,6 +267,9 @@ public partial class App : Application
             MainWindow = shell;
             shell.Show();
             splash.Close();
+            MetricsStore.Record("startup.ready", sw.Elapsed.TotalMilliseconds);
+            try { MetricsStore.Record("startup.total", (DateTime.Now - System.Diagnostics.Process.GetCurrentProcess().StartTime).TotalMilliseconds); }
+            catch { /* ignore: 拿不到进程启动时间时跳过 */ }
 
             // 主窗口已经就位，现在才允许「关主窗=退出」
             try { ShutdownMode = ShutdownMode.OnMainWindowClose; } catch { /* ignore: 清理/探测失败不影响主流程（I2 统一标注） */ }

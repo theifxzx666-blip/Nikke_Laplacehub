@@ -78,4 +78,17 @@ public class JobManagerTests
             job.Dispose();
         }
     }
+    [Fact]
+    public void History_RecordsFinishedJob()
+    {
+        var title = "历史-" + Guid.NewGuid().ToString("N")[..6];
+        JobManager.TryStart(JobKind.Check, title, out var job);
+        job.Report(42, "step");
+        job.Dispose();
+
+        var rec = JobManager.History.First(h => h.Title == title);
+        Assert.Equal(JobKind.Check, rec.Kind);
+        Assert.Equal(42, rec.Percent);
+        Assert.False(rec.Canceled);
+    }
 }

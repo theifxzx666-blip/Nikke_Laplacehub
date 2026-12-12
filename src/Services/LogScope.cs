@@ -59,6 +59,9 @@ public sealed class LogScope : IDisposable
 
         if (ok) Write(LogLevel.Success, message);
         else Write(LogLevel.Warning, message, code ?? "LOG-0200");
+
+        // B15：每个作用域结束都落一条指标，供「运行指标」页与诊断包使用
+        MetricsStore.Record(_scope, elapsed.TotalMilliseconds, ok, error);
     }
 
     public void Fail(string code, Exception ex)
