@@ -99,6 +99,11 @@ public static class ThemeService
         // 应用内弹窗（AppDialog / 标题卡）：深色是深玻璃，浅色是实白卡
         res["DialogBg"] = Brush(dark ? "#F21A1D23" : "#FFFFFF");
 
+        // 警示横幅（环境检查未通过）：深色下用低饱和暖色叠层，浅色下必须给实色浅黄，
+        // 半透明黄压在白底上会糊成脏灰
+        res["WarnBannerBg"] = Brush(dark ? "#33E2B856" : "#FFF8E6");
+        res["WarnBannerBorder"] = Brush(dark ? "#66E2B856" : "#F0DCA8");
+
         // 文字三级。浅色下不再靠 Opacity 压次要文字——白底上二次衰减会直接糊掉
         res["TextPrimaryBrush"] = Brush(dark ? "#D6D9DE" : "#1B1E23");
         res["TextSecondaryBrush"] = Brush(dark ? "#9AA1AA" : "#575E68");

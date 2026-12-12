@@ -4,6 +4,22 @@ using Laplacehub.Services;
 namespace Laplacehub.Core;
 
 /// <summary>
+/// hosts 写不进去（非管理员 / 被安全软件占用）。
+/// 界面据此给「以管理员身份重试」，而不是把 <c>UnauthorizedAccessException</c> 原文糊到对话框上
+/// —— 2026-12-12 那台机器点「玩官服」只看到 <c>Access to the path '...\hosts' is denied.</c>，
+/// 既看不出是权限问题，也不知道下一步该干嘛。
+/// </summary>
+public sealed class HostsPermissionException : Exception
+{
+    /// <summary>提示文案只留一处：GoOfficial 的提前判和 Save 的兜底必须说同一句话。</summary>
+    public const string NeedAdminText =
+        "ENV-1001 · 切换官服要改写 hosts 把私服映射摘掉，但当前进程没有管理员权限。\r\n\r\n" +
+        "点「以管理员身份重试」后会自动完成；也可以关掉工作台，右键 Laplacehub.exe →「以管理员身份运行」。";
+
+    public HostsPermissionException(string message, Exception? inner = null) : base(message, inner) { }
+}
+
+/// <summary>
 /// hosts 只动自己标记的那一段，其他行原样保留。
 /// 用 Latin1 读写：hosts 是 ANSI 文本，逐字节往返不会损坏原有中文注释。
 /// </summary>
@@ -196,9 +212,27 @@ public static class HostsManager
 
     static void Save(List<string> lines)
     {
-        File.WriteAllText(HostsPath, string.Join("\r\n", lines), Raw);
+        var text = string.Join("\r\n", lines);
+        try
+        {
+            File.WriteAllText(HostsPath, text, Raw);
+        }
+        catch (Exception ex) when (IsAccessDenied(ex))
+        {
+            throw new HostsPermissionException(HostsPermissionException.NeedAdminText, ex);
+        }
+        catch (IOException ex)
+        {
+            throw new HostsPermissionException(
+                "ENV-1002 · hosts 正被别的程序占用，写不进去（常见于安全软件的 hosts 保护、加速器）。\r\n\r\n" +
+                "关掉对应保护后重试。\r\n\r\n原文：" + ex.Message, ex);
+        }
         FlushDns();
     }
+
+    /// <summary>ERROR_ACCESS_DENIED(5) 既可能是 UnauthorizedAccessException，也可能是被包成 IOException。</summary>
+    static bool IsAccessDenied(Exception ex) =>
+        ex is UnauthorizedAccessException || (ex.HResult & 0xFFFF) == 5;
 
     static void FlushDns()
     {

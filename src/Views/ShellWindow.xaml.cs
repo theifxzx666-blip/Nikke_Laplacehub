@@ -834,6 +834,22 @@ public partial class ShellWindow : FluentWindow
 
     // ───────────────────────────── 背景 ─────────────────────────────
 
+    /// <summary>
+    /// 拖动背景滑块时的实时预览：只改 <c>BlurEffect.Radius</c> 与遮罩透明度，不重算缓存。
+    /// 正式值由停手后的 <see cref="ApplyBackground"/> 落定（那里会把实时模糊归零、换成预渲染图）。
+    /// </summary>
+    public void PreviewBackground(double blur, double dim)
+    {
+        var s = AppServices.Settings;
+        if (s.BackgroundMode != "image" || BgImage.Visibility != Visibility.Visible) return;
+
+        BgBlur.Radius = Math.Clamp(blur, 0, 40);
+        bool dark = ThemeService.IsDark;
+        BgTint.Opacity = dark
+            ? Math.Clamp(dim, 0, 80) / 100.0
+            : Math.Clamp(0.35 + dim / 100.0 * 0.45, 0, 0.85);
+    }
+
     /// <summary>按设置应用背景：系统 Mica / 自定义图片 + 模糊 + 暗化 / 纯色。</summary>
     public void ApplyBackground()
     {
@@ -855,28 +871,30 @@ public partial class ShellWindow : FluentWindow
                     return;
                 }
 
-                WindowBackdropType = WindowBackdropType.None;
+                // 顺序：先落实色底，再撤 Mica。反过来的话中间有一帧「无 Mica + 无底色」，
+                // Win11 上就是闪一下大片白（2026-12-13 反馈的「深色大片白色」）。
                 Background = new SolidColorBrush(dark
                     ? Color.FromRgb(0x14, 0x14, 0x18)
                     : Color.FromRgb(0xF3, 0xF3, 0xF3));
+                WindowBackdropType = WindowBackdropType.None;
 
                 BgImage.Source = img;
                 BgImage.Visibility = Visibility.Visible;
                 BgBlur.Radius = 0;   // 模糊已在 BackgroundService 里预渲染并缓存，这里不再实时采样
 
-                // 浅色主题下暗图会把窗口边缘（面板外那 10px）压成黑边，
-                // 这里改成「图压到很淡 + 白色提亮」，只当纹理用，边缘保持在浅色
-                BgImage.Opacity = dark ? 0.9 : 0.22;
+                // 浅色下以前是「图压到 0.22 + 白遮罩 0.55 起」——叠完就是纯白，等于没设背景图
+                // （2026-12-13 反馈「浅色模式背景图不显示」）。改成图保持可辨的 0.85，
+                // 由白遮罩控制文字对比度：dim=0 → 0.35，dim=80 → 0.71。
+                BgImage.Opacity = dark ? 0.9 : 0.85;
                 BgTint.Fill = dark ? Brushes.Black : Brushes.White;
                 BgTint.Opacity = dark
                     ? Math.Clamp(s.BackgroundDim, 0, 80) / 100.0
-                    : Math.Clamp(0.55 + s.BackgroundDim / 100.0 * 0.3, 0, 0.85);
+                    : Math.Clamp(0.35 + s.BackgroundDim / 100.0 * 0.45, 0, 0.85);
                 break;
             }
 
             case "solid":
             {
-                WindowBackdropType = WindowBackdropType.None;
                 BgImage.Visibility = Visibility.Collapsed;
                 BgTint.Opacity = 0;
                 BgScrim.Visibility = Visibility.Collapsed;
@@ -885,6 +903,7 @@ public partial class ShellWindow : FluentWindow
                 Background = !dark && IsDarkBrush(solid)
                     ? (Brush)FindResource("WindowScrim")
                     : solid;
+                WindowBackdropType = WindowBackdropType.None;   // 先落底色再撤 Mica，避免闪白
                 break;
             }
 
@@ -893,9 +912,22 @@ public partial class ShellWindow : FluentWindow
                 BgImage.Visibility = Visibility.Collapsed;
                 BgTint.Opacity = 0;
                 BgScrim.Visibility = Visibility.Visible;
-                BackdropService.Apply(this);
-                // 系统提供 Mica/Acrylic 时，遮罩降到 0.45 让模糊透出来；纯色兜底时保持满遮罩保证对比度
-                BgScrim.Opacity = BackdropService.Preferred == Wpf.Ui.Controls.WindowBackdropType.None ? 1 : 0.45;
+
+                // Mica 拿不到（Win10 / 远程桌面 / 关了透明效果）时必须自己落一层实色底。
+                // 以前只调 BackdropService 和 Scrim 透明度：窗口是透明的、Scrim 又降到 0.45，
+                // 露出来的就是桌面或纯白 —— Win11 深色下表现为「大片白底 + 白字」。
+                if (BackdropService.MicaUsable)
+                {
+                    BackdropService.Apply(this);
+                    BgScrim.Opacity = 0.45;   // 能透出毛玻璃质感，同时保住正文对比度
+                }
+                else
+                {
+                    Background = TryFindResource("WindowScrim") as Brush
+                                 ?? new SolidColorBrush(dark ? Color.FromRgb(0x15, 0x17, 0x1B) : Color.FromRgb(0xEE, 0xF0, 0xF3));
+                    WindowBackdropType = WindowBackdropType.None;
+                    BgScrim.Opacity = 1;
+                }
                 break;
             }
         }

@@ -27,8 +27,10 @@ public sealed class LaunchPage : UserControl
     Button _playPrivate = null!, _playOfficial = null!, _check = null!;
     TextBlock _clientGateHint = null!, _patchHint = null!;
     System.Windows.Shapes.Ellipse _envDot = null!;
-    Wpf.Ui.Controls.InfoBar? _envBar;
+    Border? _envBar;
+    TextBlock _envMsg = null!;
     bool _clientMismatch, _clientMissing, _clientForce, _patchForce;
+    bool _envDismissed;
     List<string> _patchMissing = new();
     string? _clientLocal, _clientTarget;
     LogPanel _logPanel = null!;
@@ -68,14 +70,67 @@ public sealed class LaunchPage : UserControl
         head.Children.Add(sub);
         root.Children.Add(head);
 
-        _envBar = new Wpf.Ui.Controls.InfoBar
+        _envBar = new Border
         {
-            Severity = Wpf.Ui.Controls.InfoBarSeverity.Warning,
-            Title = "环境检查未通过",
-            IsClosable = true,
-            IsOpen = false,
-            Margin = new Thickness(0, 0, 0, 10)
+            Margin = new Thickness(0, 0, 0, 10),
+            Padding = new Thickness(14, 10, 8, 10),
+            CornerRadius = new CornerRadius(UiMetrics.R8),
+            BorderThickness = new Thickness(1),
+            Visibility = Visibility.Collapsed
         };
+        _envBar.SetResourceReference(Border.BackgroundProperty, "WarnBannerBg");
+        _envBar.SetResourceReference(Border.BorderBrushProperty, "WarnBannerBorder");
+
+        var barGrid = new Grid();
+        barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var barIcon = new Wpf.Ui.Controls.SymbolIcon
+        {
+            Symbol = Wpf.Ui.Controls.SymbolRegular.Warning24,
+            FontSize = UiMetrics.F16,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 10, 0)
+        };
+        barIcon.SetResourceReference(Control.ForegroundProperty, "StatusWarnBrush");
+        barGrid.Children.Add(barIcon);
+
+        var barText = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        var barTitle = new TextBlock { Text = "环境检查未通过", FontSize = UiMetrics.F12_5, FontWeight = FontWeights.SemiBold };
+        barTitle.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
+        _envMsg = new TextBlock { FontSize = UiMetrics.F11_5, Margin = new Thickness(0, 2, 0, 0), TextWrapping = TextWrapping.Wrap };
+        _envMsg.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
+        barText.Children.Add(barTitle);
+        barText.Children.Add(_envMsg);
+        Grid.SetColumn(barText, 1);
+        barGrid.Children.Add(barText);
+
+        var barGo = new Wpf.Ui.Controls.Button
+        {
+            Content = "去处理", Height = 28, Padding = new Thickness(12, 0, 12, 0),
+            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0),
+            ToolTip = "打开一键体检，逐项修复"
+        };
+        barGo.Click += (_, _) => OpenCheckReport();
+        Grid.SetColumn(barGo, 2);
+        barGrid.Children.Add(barGo);
+
+        var barClose = new Wpf.Ui.Controls.Button
+        {
+            Content = "✕", Height = 28, Width = 28, Padding = new Thickness(0),
+            Appearance = Wpf.Ui.Controls.ControlAppearance.Transparent,
+            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 0, 0),
+            ToolTip = "关闭（本次运行不再自动提示）"
+        };
+        // 状态栏每 2 秒刷新一次，以前 InfoBar 每次都被重新 IsOpen=true，关了又弹。
+        // 自己画的关闭按钮直接记状态，刷新逻辑不再覆盖用户的选择。
+        barClose.Click += (_, _) => { _envBar!.Visibility = Visibility.Collapsed; _envDismissed = true; };
+        Grid.SetColumn(barClose, 3);
+        barGrid.Children.Add(barClose);
+
+        _envBar.Child = barGrid;
         root.Children.Add(_envBar);
 
         var cards = new Grid();
@@ -388,14 +443,49 @@ public sealed class LaunchPage : UserControl
     void RefreshEnvBadge()
     {
         if (_envDot is null) return;
-        _envDot.Visibility = LauncherState.EnvReport is { AllOk: false } ? Visibility.Visible : Visibility.Collapsed;
+        var report = LauncherState.EnvReport;
+        _envDot.Visibility = report is { AllOk: false } ? Visibility.Visible : Visibility.Collapsed;
 
-        if (_envBar is not null)
+        if (_envBar is null) return;
+
+        var bad = report?.Items.Where(i => !i.Ok).ToArray() ?? [];
+        if (bad.Length == 0)
         {
-            var bad = LauncherState.EnvReport?.Items.Where(i => !i.Ok).Select(i => i.Label).ToArray();
-            _envBar.IsOpen = bad is { Length: > 0 };
-            if (bad is { Length: > 0 }) _envBar.Message = "待处理：" + string.Join("、", bad);
+            _envBar.Visibility = Visibility.Collapsed;
+            _envDismissed = false;   // 恢复正常了，下次真出问题再提示
+            return;
         }
+
+        if (_envDismissed) { _envBar.Visibility = Visibility.Collapsed; return; }
+
+        // 「待处理：路径」这种栏目名用户看不出要干什么：换成一句人话 + 事件代码，
+        // 代码能直接对到体检表里的行，也方便贴日志求助。
+        _envMsg.Text = string.Join("，", bad.Select(i => $"{EnvReason(i)}（{i.DisplayCode}）"));
+        _envBar.Visibility = Visibility.Visible;
+    }
+
+    /// <summary>体检项 → 人话。判据只认 Detail 里的固定措辞，改 EnvCheck 时要同步。</summary>
+    static string EnvReason(EnvIssue i) => i.Key switch
+    {
+        "paths" => i.Detail.Contains("官服=无效") && i.Detail.Contains("私服=无效") ? "私服与官服目录都无效"
+                 : i.Detail.Contains("官服=无效") ? "官服客户端目录无效"
+                 : "私服目录无效",
+        "server" => "服务端文件不全",
+        "client" => "客户端未就绪",
+        "hosts" => "私服 hosts 映射缺失",
+        "cert" => "根证书未安装",
+        "port" => "端口被占用",
+        _ => i.Label
+    };
+
+    /// <summary>「去处理」：打开一键体检，里面每项都有对应的修复动作。</summary>
+    void OpenCheckReport()
+    {
+        if (!JobManager.TryStart(JobKind.EnvCheck, "一键体检", out var job)) return;
+        try { new CheckReportWindow(_cfg) { Owner = Window.GetWindow(this) }.ShowDialog(); }
+        finally { job.Dispose(); }
+        _envDismissed = false;   // 体检完再刷一次，让状态与结果对齐
+        RefreshStatus();
     }
 
     /// <summary>状态点着色走主题资源（StatusOk/Warn/Bad/Idle），切深浅色自动跟着换。</summary>
@@ -467,6 +557,30 @@ public sealed class LaunchPage : UserControl
                 LauncherState.RequestAutoConnect();
                 _logPanel.SelectTab(1); // 启动私服后直接看服务端日志
                 _ = MonitorGameStartAsync();
+            }
+        }
+        catch (HostsPermissionException ex)
+        {
+            // 权限问题不甩异常原文：给结论 + 一键提权重试
+            AppServices.Log.Error($"{name}：需要管理员权限（ENV-1001）", "ENV-1001", "hosts write denied");
+            OpLog.Add(name, false, "需要管理员权限（ENV-1001）", watch.Elapsed.TotalSeconds);
+
+            var ok = AppServices.Dialog.Confirm(Window.GetWindow(this), name + "需要管理员权限",
+                ex.Message + "\r\n\r\n现在以管理员身份重试？",
+                yes: "以管理员身份重试", no: "取消");
+            if (ok)
+            {
+                AppServices.Log.Info("正在以管理员身份重试…");
+                if (Elevation.RunElevated("--elevated-go-official"))
+                {
+                    AppServices.Log.Success("管理员进程已完成切换", "elevated go-official ok");
+                    OpLog.Add(name, true, "已通过管理员进程完成", watch.Elapsed.TotalSeconds);
+                    await Task.Delay(1200);
+                }
+                else
+                {
+                    AppServices.Log.Warn("提权被取消或失败（ENV-1003）", "elevation cancelled");
+                }
             }
         }
         catch (Exception ex)

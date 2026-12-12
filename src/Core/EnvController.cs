@@ -374,6 +374,11 @@ public static class EnvController
         // 不要替用户改他已经调好的环境。
         var needHosts = s.HostsBlock || s.OfficialLobby == 0;
 
+        // 提前判权限：没提权又非改 hosts 不可时，先给结论，别把服务端停了才发现写不进去。
+        // 2026-12-12 反馈里那句「Access to the path '...\hosts' is denied.」就是缺这一道。
+        if (needHosts && !Elevation.IsElevated())
+            throw new HostsPermissionException(HostsPermissionException.NeedAdminText);
+
         var (servers, _) = SplitProcesses(cfg);
         var todo = new List<string>();
         if (servers.Count > 0 || s.PortOpen) todo.Add("停止私服服务");

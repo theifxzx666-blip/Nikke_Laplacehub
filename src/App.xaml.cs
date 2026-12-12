@@ -71,6 +71,29 @@ public partial class App : Application
             }
             return;
         }
+        // 提权后重跑「玩官服」：UAC 进程里摘 hosts / 卸证书 / 拉起官方启动器，然后退出。
+        // 主进程拿到 0 就当已切完；非 0 读 laplacehub-goofficial.log 里的正文再报错。
+        if (Array.Exists(e.Args, a => a.Equals("--elevated-go-official", StringComparison.OrdinalIgnoreCase)))
+        {
+            var logPath = Path.Combine(Path.GetTempPath(), "laplacehub-goofficial.log");
+            var lines = new List<string> { $"elevated={Elevation.IsElevated()}", $"time={DateTime.Now:O}" };
+            try
+            {
+                var cfg = ConfigStore.Load() ?? new AppConfig();
+                EnvController.GoOfficial(cfg, m => lines.Add(m));
+                lines.Add("ok=true");
+                File.WriteAllLines(logPath, lines);
+                Environment.Exit(0);
+            }
+            catch (Exception ex)
+            {
+                lines.Add("ok=false");
+                lines.Add(ex.ToString());
+                try { File.WriteAllLines(logPath, lines); } catch { /* ignore: 清理/探测失败不影响主流程（I2 统一标注） */ }
+                Environment.Exit(1);
+            }
+            return;
+        }
         // updater 分支必须在配置/单实例之前；父进程退出后由这里完成替换。
         if (e.Args.Length >= 5 && e.Args[0].Equals("--apply-update", StringComparison.OrdinalIgnoreCase))
         {

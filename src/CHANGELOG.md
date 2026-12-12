@@ -17,6 +17,18 @@
 - **状态映射集中到 `Core/StatusPresenter`**：客户端/服务端状态 → 文案、色调、可执行按钮的唯一映射点，页面里不再有状态判定 `switch`。新增 26 条单测，钉住「客户端过新只能回滚、不能给校验」「服务端未安装是黄色（可装）不是红色（故障）」这类容易回归的口径。
 - **`UpdatePage` 按组件拆成 4 个 partial**：主文件 1174 → 240 行，Client / Self / Server / Ui 各自成文件，纯搬运、零行为变化。
 - **页面不再直接调 `AppDialog`**：GachaPage / PlayerDataPage / ShellWindow / LaunchPage 共 10 处改走 `AppServices.Dialog`（`IDialogService`），`AppDialog` 退为默认实现。`UiKit`（只有 `ApplyAccent` / `AccentTemplate`）保留——它是强调色应用器、不是弹窗门面，收进 `IDialogService` 属语义错配。
+### 客户端体验整改 · 批 1（BUG-01 ~ 05 / OPT-01）
+
+> 来源：12-13 反馈（诊断包 + 服务端日志 + 9 张截图）。规格见 `核心目录\需求_客户端体验整改_v1_20261213.md`。
+
+- **玩官服失败不再是「Access denied」原文**：`HostsManager.Save` 把写入被拒/被占用包成 `HostsPermissionException`（`ENV-1001` / `ENV-1002`）；`GoOfficial` 在动手前先判 `Elevation.IsElevated()`，没权限直接给结论，不再先停服务端再失败。对话框带「以管理员身份重试」，走新 CLI `--elevated-go-official` 在 UAC 进程里完成切换。
+- **「安全·更新源」改为「安全·补丁完整性」**：私服 `gameversion.json` 指向官方 CDN 是设计如此，旧判据让它永远红。改为看补丁有没有被官服覆盖：启动器是否 841 / 两处 `intl_cacert.pem` 是否含私服 CA / `sodium.dll` 是否配对（`SEC-2010` / `SEC-2014`）。
+- **环境检查横幅重做**：文案从「待处理：路径」改成「官服客户端目录无效（ENV-0101）」，带事件代码；右侧加「去处理」直接开一键体检；自绘关闭按钮 + `_envDismissed` 标记，状态栏每 2 秒刷新不再把横幅重新顶出来。`EnvIssue` 增 `DisplayCode`。
+- **背景图浅色不可见**：浅色分支原来「图 0.22 + 白遮罩 0.55 起」叠完等于纯白。改为图 0.85、遮罩 `0.35 + dim/100*0.45`。
+- **Win11 深色大片白**：`image` / `solid` 模式改为「先落 `Background` 实色、再撤 Mica」，避免中间一帧无底；`system` 模式在 Mica 不可用时显式落 `WindowScrim` 实色，不再靠透明窗口 + 0.45 遮罩。
+- **背景滑块不跟手**：`ValueChanged` 不再直接 `ApplyBackground()`（每次重算 640px 高斯 + 落盘 PNG，主线程堵死）。拖动只改 `BlurEffect.Radius` 与遮罩透明度，停手 350ms 才重算并保存。
+- **进版更页只检测一轮**：`AddItem` 点击不再 `CheckSelectedAsync()`，`Loaded` 走 `CheckAllAsync()` 且 60 秒内不重复；「全部检查」保留为手动刷新。
+- **客户端检查超时不再算「环境有问题」**：清单拉取超时（3 秒预算）会让横幅永远多一条「客户端未就绪」。改为如实标「未检测（清单拉取超时）」，不计入待处理。
 
 
 ## 1.40.7 — 2026-12-12

@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Text.Json;
 using Laplacehub.Services;
 
 namespace Laplacehub.Core;
@@ -25,7 +24,7 @@ public static class SecurityAudit
         var rows = new List<AuditRow>();
 
         rows.Add(CheckClientWritable(cfg));
-        rows.Add(CheckGameVersion(cfg));
+        rows.Add(CheckPatchIntegrity(cfg));
         rows.Add(CheckPortOwner(cfg));
         rows.Add(CheckBackup(cfg));
         rows.Add(CheckHijackDlls(cfg));
@@ -52,34 +51,33 @@ public static class SecurityAudit
         }
     }
 
-    static AuditRow CheckGameVersion(AppConfig cfg)
+    static AuditRow CheckPatchIntegrity(AppConfig cfg)
     {
-        var path = cfg.GameVersionPath;
-        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
-            return new("安全·gameversion", "注意", "读不到 gameversion.json", "SEC-2011", true);
+        var root = cfg.ClientRoot;
+        if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root))
+            return new("安全·补丁完整性", "注意", "客户端目录未定位，无法检查补丁", "SEC-2011", true);
 
         try
         {
-            using var doc = JsonDocument.Parse(File.ReadAllText(path));
-            var root = doc.RootElement;
-            var text = root.ToString();
+            var drift = ClientGuard.Probe(cfg);
+            var sodium = ClientPatcher.Probe(ClientPatcher.SodiumPath(cfg));
 
-            var pointsOfficial = text.Contains("cloud.nikke-kr.com", StringComparison.OrdinalIgnoreCase)
-                || text.Contains("prod/rid.", StringComparison.OrdinalIgnoreCase);
+            var bad = new List<string>();
+            if (drift.LauncherDrift)
+                bad.Add(string.IsNullOrWhiteSpace(drift.LauncherVersion) ? "启动器缺失" : $"启动器 {drift.LauncherVersion}");
+            if (drift.CaBroken > 0) bad.Add($"{drift.CaBroken} 处 CA 被覆盖");
+            if (sodium.PubKeyHits == 0) bad.Add("sodium 未配对");
 
-            var name = root.TryGetProperty("version_info", out var vi) && vi.TryGetProperty("version_name", out var vn)
-                ? vn.GetString() ?? ""
-                : "";
+            if (bad.Count == 0)
+                return new("安全·补丁完整性", "正常",
+                    $"启动器 {ClientGuard.PinnedLauncherVersion} · CA 已就位 · sodium 已配对", "SEC-2010", false);
 
-            if (pointsOfficial)
-                return new("安全·更新源", "风险",
-                    $"gameversion 仍指向官方 CDN，启动器会自动更新并覆盖私服补丁（{Short(name)}）", "SEC-2012", true);
-
-            return new("安全·更新源", "正常", $"已改成本地/私服源（{Short(name)}）", "SEC-2010", false);
+            return new("安全·补丁完整性", "风险",
+                "补丁被覆盖：" + string.Join("、", bad) + "（到「版更管理」点「校验并修复」）", "SEC-2014", true);
         }
         catch (Exception ex)
         {
-            return new("安全·更新源", "注意", "解析失败：" + ex.Message, "SEC-2013", true);
+            return new("安全·补丁完整性", "注意", "检查失败：" + ex.Message, "SEC-2013", true);
         }
     }
 
@@ -144,5 +142,4 @@ public static class SecurityAudit
             : new("安全·客户端 DLL", "注意", "目录里有同名系统 DLL，常见于加速器/注入工具：" + string.Join(", ", hits), "SEC-2042", true);
     }
 
-    static string Short(string s) => string.IsNullOrWhiteSpace(s) ? "版本名未写" : (s.Length > 40 ? s[..40] + "…" : s);
 }

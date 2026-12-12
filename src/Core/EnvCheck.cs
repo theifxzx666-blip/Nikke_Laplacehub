@@ -5,7 +5,23 @@ using Laplacehub.Services;
 
 namespace Laplacehub.Core;
 
-public sealed record EnvIssue(string Key, string Label, bool Ok, string Detail, bool NeedsElevation = false);
+public sealed record EnvIssue(string Key, string Label, bool Ok, string Detail, bool NeedsElevation = false, string? Code = null)
+{
+    /// <summary>
+    /// 事件代码：界面横幅、日志、体检表共用同一套号，用户报问题时贴一句就够定位。
+    /// 缺省按 Key 推导，特殊项可以显式传 Code 覆盖。
+    /// </summary>
+    public string DisplayCode => Code ?? Key switch
+    {
+        "paths" => "ENV-0101",
+        "server" => "ENV-0102",
+        "client" => "ENV-0103",
+        "hosts" => "ENV-0104",
+        "cert" => "ENV-0105",
+        "port" => "ENV-0106",
+        _ => "ENV-0100"
+    };
+}
 
 public sealed class EnvReport
 {
@@ -81,7 +97,9 @@ public static class EnvCheckService
         ClientPatcher.TraceOnce("PATCH-0001 " + sodium.Line);
 
         if (client is null)
-            issues.Add(new EnvIssue("client", "客户端", false, "检查超时；sodium " + sodium.Verdict));
+            // 清单拉取超时 ≠ 环境有问题：启动页横幅只该报「真拦路」的项（路径/hosts/证书/端口）。
+            // 客户端版本与文件完整性有版更页的显式检查，这里标成「未检测」，不计入待处理。
+            issues.Add(new EnvIssue("client", "客户端", true, $"未检测（清单拉取超时）；sodium {sodium.Verdict}"));
         else
         {
             var detail = client.Status switch

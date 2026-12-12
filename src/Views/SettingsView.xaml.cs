@@ -14,9 +14,22 @@ public partial class SettingsView : UserControl
 {
     private bool _loading;
 
+    /// <summary>
+    /// 背景滑块的落盘/重算防抖：拖动过程只改廉价属性，停手 350ms 才重算模糊并写配置。
+    /// </summary>
+    private readonly System.Windows.Threading.DispatcherTimer _bgDebounce = new()
+    {
+        Interval = TimeSpan.FromMilliseconds(350)
+    };
+
     public SettingsView()
     {
         InitializeComponent();
+        _bgDebounce.Tick += (_, _) =>
+        {
+            _bgDebounce.Stop();
+            ApplyAndSave();
+        };
         Loaded += (_, _) => LoadFromSettings();
     }
 
@@ -158,7 +171,15 @@ public partial class SettingsView : UserControl
 
         AppServices.Settings.BackgroundBlur = SldBlur.Value;
         AppServices.Settings.BackgroundDim = SldDim.Value;
-        ApplyAndSave();
+
+        // 拖动过程只改预览属性（BlurEffect.Radius / 遮罩透明度），不重算缓存。
+        // 以前每次 ValueChanged 都走 ApplyBackground → LoadBlurred（640px 高斯 + 落盘 PNG），
+        // 主线程被占满，鼠标事件堆积，看起来就是「滑块不跟手、每次只跳 1 级」。
+        if (Window.GetWindow(this) is ShellWindow shell)
+            shell.PreviewBackground(SldBlur.Value, SldDim.Value);
+
+        _bgDebounce.Stop();
+        _bgDebounce.Start();
     }
 
     private void TxtColor_Changed(object sender, TextChangedEventArgs e)

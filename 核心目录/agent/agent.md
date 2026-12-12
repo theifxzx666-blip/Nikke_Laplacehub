@@ -532,6 +532,7 @@ WinForms 那版仍留在 `02_工位\50_客户端运维\双服切换\`，作为�
 | CHG-20261213-39 | B13 降级 / B14 关闭（路线图收口） | 路线图/文档 | P2 | **已完成（01:55）** | B13 改为 0.5–1 天小手术、B14 标关闭；`待办与路线图_v2` / `开发框架_v1` 同步改；出口标准「页面平均行数 ≤300」口径修正 | 回退：把两行改回原描述即可，无代码依赖 |
 | CHG-20261213-40 | 故障可观测性（v1.40.8 未发布） | 诊断包/日志/体检 | P1 | **已完成（02:10）** | 诊断包加 `client-patch.json`+`server-crypto.json`；日志共享读（正在写的也进包）+ 收 `console*.log`；体检失败项入 `err=`、客户端项版本+钥匙双判；`--patch-check` 增指纹、新增 `--diag-export`；103 测试绿、gate 通过、实测导出 17 条目 | 去掉 `AddLogEntry` 退回 `CreateEntryFromFile` 即回退；诊断包多 2 个 json 无兼容影响 |
 | CHG-20261213-41 | B13 降级执行（结构整理） | Views/Core | P2 | **已完成（02:40）** | 新增 `Core/StatusPresenter`（状态→文案/色调/动作，26 条单测）；`UpdatePage` 1174→240 行拆 4 个 partial；页面 10 处 `AppDialog` 改走 `AppServices.Dialog`；129 测试绿、gate 零新增、真机截图验证 InSync/未安装两条分支 | 纯搬运 + 映射外提，回退=恢复 `UpdatePage.cs.bak`（已在 git 历史）；`UiKit` 故意保留，未收编 |
+| CHG-20261213-42 | 客户端体验整改 批 1（BUG-01~05 / OPT-01） | 启动页/设置页/体检/更新页 | P0 | **已完成（03:40）** | 官服 hosts 权限给结论+一键提权（`ENV-1001`）；「安全·更新源」→「安全·补丁完整性」；环境横幅带代码/可跳转/关掉不重弹；浅色背景图可见 + 修 Win11 白底；滑块实时预览 + 350ms 防抖；进版更页只检一轮；客户端清单超时不算环境坏 | 回退点：`HostsManager.Save` 去掉 catch、`ApplyBackground` 恢复 0.22 分支、`UpdatePage` 恢复 `CheckSelectedAsync`；批 2/3 未做 |
 
 ### 普查方法备忘（下次直接复用）
 
@@ -1123,3 +1124,42 @@ DSH 侧把剩余待办收到只剩 B13（MVVM 切片）与 B14（签名/arm64）
 验证时误点把主题切成 light，已把 `%APPDATA%\Laplacehub\Laplacehub.json` 的 `ThemeMode` 改回 `dark`。
 
 ---
+
+## 2026-12-13 03:40 · 客户端体验整改 批 1（CHG-20261213-42）
+
+用户一次给了 5 条 bug + 9 条优化，要求「先完善 prompt 再动手、不许越界、兼容 Win10/11」。
+先把 14 条整理成 `核心目录\需求_客户端体验整改_v1_20261213.md`（编号 / 现状 / 目标 / 验收 / 批次），
+然后只实施**批 1**：5 条 bug + 检测时机。外壳（标题栏/铭牌/状态块/设置页）与版更页重排放批 2/3。
+
+### 全部改动
+
+| 编号 | 根因 | 改法 |
+| :--- | :--- | :--- |
+| BUG-01 | `HostsManager.Save` 直接 `File.WriteAllText`，非管理员必抛 `UnauthorizedAccessException`，`GoOfficial` 没包 | `HostsPermissionException` + `NeedAdminText`（`ENV-1001/1002`）；`GoOfficial` 在 `needHosts` 时**先**判 `IsElevated`，不再先停服务端再失败；LaunchPage 弹「以管理员身份重试」，走 `--elevated-go-official` 在 UAC 进程里切完即退 |
+| BUG-02 | `SecurityAudit.CheckGameVersion` 只要出现 `cloud.nikke-kr.com` 就判风险，而私服包**本来就指官方 CDN** | 换成 `CheckPatchIntegrity`：`ClientGuard.Probe`（启动器 841 / CA 命中）+ `ClientPatcher.Probe`（sodium 配对）；代码 `SEC-2010/2014` |
+| BUG-03 | `RefreshEnvBadge` 每 2 秒被 `RefreshStatus` 调一次，无条件 `IsOpen = bad>0`，覆盖用户关闭；文案只拼 Label | 自绘横幅（图标+标题+说明+去处理+✕），文案 `问题（ENV-0101）`；`_envDismissed` 挡住刷新；`EnvIssue.DisplayCode` 按 Key 映射 |
+| BUG-04 | 浅色分支 `图 0.22 + 白遮罩 0.55 起` = 纯白；`None` 先于 `Background` 生效，中间一帧透明 | 浅色改图 0.85 / 遮罩 `0.35+dim*0.45`；`image`/`solid` 先落底色再撤 Mica；`system` 在 `MicaUsable=false` 时显式落 `WindowScrim` |
+| BUG-05 | `ValueChanged` → `ApplyBackground` → `LoadBlurred`（640px 高斯 + 落盘 PNG），主线程堵死，鼠标事件堆积 | 新增 `ShellWindow.PreviewBackground(blur,dim)` 只改 `BlurEffect.Radius`/遮罩；停手 350ms 由 `DispatcherTimer` 落 `ApplyAndSave` |
+| OPT-01 | `AddItem` 点击即 `CheckSelectedAsync`，`Loaded` 再检一次 | 点击只 `Select`；`Loaded` 走 `CheckAllAsync`，`static _lastAutoCheck` 60 秒去重；「全部检查」保留 |
+| 顺手 | 清单拉取 3 秒超时 → 「客户端未就绪」常驻横幅 | 超时改判「未检测（清单拉取超时）」且 `Ok=true`，不计入待处理 |
+
+### 验证
+
+- `build -warnaserror` 0/0；`dotnet test` **129 通过**；`架构体检 --gate` 通过、存量债全 0。
+- 真机 `--shot` 启动：横幅显示「官服客户端目录无效（ENV-0101），客户端未就绪（ENV-0103）」+「去处理」+ ✕；
+  点 ✕ 后跨 2 个刷新周期（5 秒）未再弹出，侧栏仍保留「2 项待处理」。
+- 设置页浅色 + 自定义图片：窗口边缘可见背景图纹理（旧版纯白），模糊/暗化面板正常展开。
+
+### 踩坑
+
+- **WPF-UI 4.3.0 的 `InfoBar` 只有 `IsOpen/Message/Title/Severity/IsClosable`**，没有 `Closed`、`ActionButton`。
+  想加按钮只能自绘。以后再看到博客写 `ActionButton` 别信，先 `grep` 包里的 `Wpf.Ui.xml`。
+- **截图坐标换算**：`ViewImage` 预览是缩放图（1080×720），实际窗口 1340×880，按 `×1.2407 / ×1.2222` 换算才点得中。
+- 本机同时有另一个 Laplacehub 实例（PID 33888，窗口 (57,0)-(1397,880)），与验证实例区域重叠导致点击落到别处；
+  自动化点击前必须确认前台 hwnd 与目标 pid 一致。
+- 验证时把 `BackgroundMode` 切到 image，已改回 `system`。
+
+### 未做（批 2 / 3）
+
+标题栏左右分区重构、客户端铭牌、连接状态块、设置入口替换「显示日志」、日志折叠控件、设置页分区重构；
+版更页进度条独立成下载管理器、按钮按场景分组、检测性能（ETag/缓存/清单版本可见化）。

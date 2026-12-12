@@ -27,6 +27,9 @@ public sealed partial class UpdatePage : UserControl
     readonly List<TextBlock> _logs = [];
     Comp _selected = Comp.Client;
 
+    /// <summary>上次自动检测时间（进程级）：重复进出页面不重复打网络，手动刷新走「全部检查」。</summary>
+    static DateTime _lastAutoCheck = DateTime.MinValue;
+
     static Comp InitialComponent()
     {
         var args = Environment.GetCommandLineArgs();
@@ -122,7 +125,12 @@ public sealed partial class UpdatePage : UserControl
         Loaded += async (_, _) =>
         {
             Select(_selected);
-            await CheckSelectedAsync();
+            // 进页面只自动跑一轮；切左列表不再触发检测（以前每次点组件都 CheckSelectedAsync，
+            // 三类安装器被反复拉着测，网络与磁盘请求排成队）。
+            // 60 秒内重复进出也不重测，用户想刷新点右上「全部检查」。
+            if (DateTime.Now - _lastAutoCheck < TimeSpan.FromSeconds(60)) return;
+            _lastAutoCheck = DateTime.Now;
+            await CheckAllAsync();
         };
     }
 
@@ -149,11 +157,7 @@ public sealed partial class UpdatePage : UserControl
             Height = 52, CornerRadius = new CornerRadius(UiMetrics.R6), Padding = new Thickness(6, 0, 6, 0),
             Background = Brushes.Transparent, Child = grid, Cursor = System.Windows.Input.Cursors.Hand
         };
-        border.MouseLeftButtonUp += async (_, _) =>
-        {
-            Select(key);
-            await CheckSelectedAsync();
-        };
+        border.MouseLeftButtonUp += (_, _) => Select(key);
         list.Children.Add(border);
         _items.Add(new Item { Key = key, Root = border, Dot = dot, Name = nameTb, Sub = subTb, Right = right });
     }
@@ -173,13 +177,6 @@ public sealed partial class UpdatePage : UserControl
             item.Root.BorderThickness = new Thickness(on ? 3 : 0, 0, 0, 0);
         }
         RefreshPanel();
-    }
-
-    async Task CheckSelectedAsync()
-    {
-        if (_selected == Comp.Client) await CheckClientAsync(verify: false);
-        else if (_selected == Comp.Self) await CheckSelfAsync();
-        else if (_selected == Comp.Server) await CheckServerAsync();
     }
 
     async Task CheckAllAsync()
