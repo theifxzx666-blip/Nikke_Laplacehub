@@ -67,9 +67,16 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
-      - name: Build release package
+      - name: Build legacy package
         shell: pwsh
         run: pwsh -NoProfile -ExecutionPolicy Bypass -File src/scripts/发布.ps1
+
+      - name: Install vpk
+        run: dotnet tool install --global vpk --version 1.2.161
+
+      - name: Build Velopack package
+        shell: pwsh
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File src/scripts/打包Velopack.ps1
 
       - name: Upload package
         uses: actions/upload-artifact@v4
@@ -78,4 +85,8 @@ jobs:
           path: |
             临时车间/release/**/*.zip
             临时车间/release/**/manifest.json
+            临时车间/release/**/Laplacehub-win-Setup.exe
+            临时车间/release/**/releases.win.json
+            临时车间/release/**/assets.win.json
+            临时车间/release/**/*.nupkg
           if-no-files-found: error

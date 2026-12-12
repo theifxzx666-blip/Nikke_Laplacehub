@@ -38,6 +38,7 @@ public sealed class UpdatePage : UserControl
     ServerPackageState? _serverPkg;
     ClientPatchStatus? _patch;
     SelfUpdateCheckResult? _self;
+    VelopackStatus? _velo;
     UpdateCheckResult? _server;
     ProgressBar _progress = null!;
     TextBlock _progressText = null!;
@@ -638,6 +639,26 @@ public sealed class UpdatePage : UserControl
     {
         if (LauncherState.OfflineMode) { SetItemStatus(Comp.Self, "离线", Color.FromRgb(138, 143, 152)); return; }
         SetItemStatus(Comp.Self, "检查中…", Color.FromRgb(226, 184, 86));
+
+        // B11-P3：安装版走 Velopack，便携/单文件继续走旧自更新
+        if (VelopackUpdateService.IsInstalled())
+        {
+            _velo = await VelopackUpdateService.CheckAsync();
+            if (_velo.Error is { } verr)
+            {
+                SetItemStatus(Comp.Self, "检查失败", Color.FromRgb(214, 84, 84));
+                AppServices.Log.Warn("Velopack 检查失败：" + verr);
+            }
+            else
+            {
+                SetItemStatus(Comp.Self, _velo.HasUpdate ? "有新版本" : "已是最新",
+                    _velo.HasUpdate ? Color.FromRgb(226, 184, 86) : Color.FromRgb(76, 200, 120));
+                SetItemSub(Comp.Self, _velo.Current ?? SelfUpdateChecker.CurrentVersion);
+            }
+            RefreshPanel();
+            return;
+        }
+
         try
         {
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
@@ -666,6 +687,12 @@ public sealed class UpdatePage : UserControl
 
     void BuildSelf()
     {
+        if (VelopackUpdateService.IsInstalled())
+        {
+            BuildSelfVelopack();
+            return;
+        }
+
         var chip = _self is null ? ("未检查", Color.FromRgb(138, 143, 152))
             : _self.HasUpdate ? ("有新版本", Color.FromRgb(226, 184, 86))
             : ("已是最新", Color.FromRgb(76, 200, 120));
@@ -688,6 +715,74 @@ public sealed class UpdatePage : UserControl
             AddButtons(("重新检查", true, CheckSelfAsync), ("回滚上一版本", false, () => RunSelfRollbackAsync()));
     }
 
+    /// <summary>B11-P3：安装版（Velopack）的状态卡。</summary>
+    void BuildSelfVelopack()
+    {
+        var s = _velo;
+        var chip = s is null ? ("未检查", Color.FromRgb(138, 143, 152))
+            : s.HasUpdate ? ("有新版本", Color.FromRgb(226, 184, 86))
+            : s.Error is not null ? ("检查失败", Color.FromRgb(214, 84, 84))
+            : ("已是最新", Color.FromRgb(76, 200, 120));
+
+        AddTitle("Laplacehub", chip.Item1, chip.Item2);
+        AddLabel("安装位置");
+        AddPath(AppContext.BaseDirectory);
+        AddLabel("状态");
+        AddKv(("安装方式", "Velopack（安装版）"),
+              ("当前", s?.Current ?? SelfUpdateChecker.CurrentVersion),
+              ("目标", s?.Latest ?? "—"),
+              ("更新源", VelopackUpdateService.Repo));
+        AddProgress(JobKind.Self);
+        AddLogLine(s?.Error is { } err ? "[UPD-7002] " + err
+            : s is null ? "[UPD-7001] 等待检查"
+            : $"[UPD-0000] 安装版 {s.Current}，最新 {s.Latest}");
+        if (s?.HasUpdate == true)
+            AddButtons(("安装更新", true, RunVelopackUpdateAsync), ("重新检查", false, CheckSelfAsync));
+        else
+            AddButtons(("重新检查", true, CheckSelfAsync));
+    }
+
+    /// <summary>B11-P3：下载并应用 Velopack 更新，完成后自动重启。</summary>
+    async Task RunVelopackUpdateAsync()
+    {
+        if (_velo?.HasUpdate != true || LauncherState.OfflineMode) return;
+        if (!AppServices.Dialog.Confirm(Window.GetWindow(this), "Laplacehub", $"安装更新到 v{_velo.Latest}？下载完成后会自动重启。")) return;
+
+        if (!JobManager.TryStart(JobKind.Self, "Velopack 更新", out var job))
+        {
+            AppServices.Log.Info("更新已在运行", "job busy");
+            return;
+        }
+
+        var bar = _progress;
+        var txt = _progressText;
+        try
+        {
+            job.SetStep("下载更新包");
+            await VelopackUpdateService.DownloadAsync(p => Post(() =>
+            {
+                job.Report(p);
+                if (bar is not null) bar.Value = p;
+                if (txt is not null) txt.Text = $"下载更新 {p}%";
+            }), job.Token);
+
+            AppServices.Log.Success("Velopack 更新已下载，准备重启", "velopack update downloaded");
+            VelopackUpdateService.ApplyAndRestart();
+        }
+        catch (OperationCanceledException)
+        {
+            AppServices.Log.Warn("Velopack 更新已取消", "JOB-0100", "velopack canceled");
+        }
+        catch (Exception ex)
+        {
+            AppServices.Log.Error("Velopack 更新失败：" + ex.Message);
+            AppServices.Dialog.Error(Window.GetWindow(this), "更新失败", ex.Message);
+        }
+        finally
+        {
+            job.Dispose();
+        }
+    }
     async Task RunSelfUpdateAsync()
     {
         if (_self is null || !_self.HasUpdate || LauncherState.OfflineMode) return;

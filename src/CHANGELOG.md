@@ -1,5 +1,13 @@
 # 更新日志
 
+## 1.39.1 — 2026-12-12
+
+服务端开箱可用 + 配置目录迁移 + Velopack 安装版试点。
+
+- **服务端**：启动前预检 6 个必需文件（EpinelPS.exe/gameconfig/gamecommon/appsettings/log4net/sodium），缺 `gamecommon.json` 直接给修复指引；重装/更新保留 `db.json`、`gamecommon.json`、`appsettings*.json`、`log4net.config`、`site.pfx` 等；版更页新增「导入服务端文件…」；服务端包 r2 已内置这些文件。
+- **配置目录**：配置迁到 `%APPDATA%\Laplacehub`，日志迁到 `%LOCALAPPDATA%\Laplacehub\logs`；旧文件自动迁移并改名 `*.migrated-*`；`portable.txt` 保留便携模式。
+- **Velopack**：安装版入口（`VelopackApp`）与版更页安装版更新（检查/下载/重启）接入；CI 增加 Setup/Portable/delta 打包；便携/单文件仍走原自更新。
+- **其它**：空 catch 归零、MessageBox 统一、日志增量读、运行指标页、体检/扫描任务化（1.39.0 之后合入）。
 ## 1.39.0 — 2026-12-12
 
 弹窗/配置/UI/启动四项收口（B3/B4/B6/B7/B5）。
