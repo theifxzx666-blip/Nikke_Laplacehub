@@ -11,13 +11,15 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <!-- exe / 任务栏 / 资源管理器显示的图标 -->
     <ApplicationIcon>Resources\laplacehub.ico</ApplicationIcon>
-    <Version>1.38.0</Version>
-    <FileVersion>1.38.0.0</FileVersion>
+    <Version>1.39.0</Version>
+    <FileVersion>1.39.0.0</FileVersion>
     <Product>Laplacehub</Product>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <PublishSingleFile>true</PublishSingleFile>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <!-- B5：R2R 让冷启动从 4.3s 降到 3.0s（包 +6.8MB）；压缩保留，避免包翻倍 -->
+    <PublishReadyToRun>true</PublishReadyToRun>
     <SatelliteResourceLanguages>zh-Hans;en</SatelliteResourceLanguages>
   </PropertyGroup>
 

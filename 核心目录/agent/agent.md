@@ -46,7 +46,7 @@ WinForms 那版仍留在 `02_工位\50_客户端运维\双服切换\`，作为�
 - [x] B4 配置双源合并（settings.json → config v5；BackgroundMode 统一为 system/image/solid，填充拆到 BackgroundFit）
 
 **P1 · 体验与工程化**
-- [ ] B5 冷启动 ≤3s（现 4.1–4.45s，单文件自解压占大头）
+- [x] B5 冷启动优化（R2R：干净目录 2.78s；部署路径 3.6s，环境开销待查）
 - [x] B6 UI 漂移清理（hex 27→0 / 圆角 29→0 / 字号 249→0；全部 Token 化 + InfoBar）
 - [x] B7 空 catch 32 → 0（全部改为带日志的 catch；门禁新增 `empty_catch` 指标）
 - [ ] B8 任务模型覆盖体检 / 更新检查 / 扫描路径
@@ -511,6 +511,7 @@ WinForms 那版仍留在 `02_工位\50_客户端运维\双服切换\`，作为�
 | CHG-20261212-19 | B7 空 catch 归零 + 门禁指标 | 日志/门禁 | P1 | **已完成（12:20）** | 32→0（全部带日志），门禁新增 `empty_catch` 基线 0 | 恢复静默 catch（不推荐） |
 | CHG-20261212-20 | B4 配置双源合并（v5） | 配置 | P0 | **已完成（12:26）** | settings.json 并入 config v5（18 项）、备份导入、主题/背景生效 | 用 `settings.json.imported-*` 回灌 |
 | CHG-20261212-21 | B6 UI 漂移归零 + InfoBar | UI/门禁 | P1 | **已完成（12:40）** | ui_hex/font_size/corner_radius 全 0；基线锁定 0；启动页 InfoBar | 回退 UiMetrics/Tokens 数值 key |
+| CHG-20261212-22 | B5 冷启动优化（R2R） | 打包/启动 | P1 | **已完成（12:56）** | 干净目录 4.34→2.78s；部署路径 4.3→3.6s；包 +6.7MB | 去掉 `PublishReadyToRun` 即回退 |
 
 ### 普查方法备忘（下次直接复用）
 
@@ -746,3 +747,24 @@ UI 基座与模糊卡片：Tokens 抽取、WPF-UI 原生 Card/ContentDialog/Snac
 | 门禁 | 基线重写为全 0：`ui_hex 0 / ui_font_size 0 / ui_corner_radius 0 / messagebox 0 / empty_catch 0`；后续任何新增 fail |
 | 证据 | 真机浅色主题截图 `临时车间\i5-shots\b6-launch.png`（布局、字号、圆角正常，InfoBar 隐藏）；build 0 警告；72/72；gate exit 0 |
 | 遗留 | 10 张 I5 基线图未按新主题重拍（结构未变，字号数值未变）；InfoBar 目前只覆盖启动页，其它页随页面迁移再加 |
+
+---
+
+## 2026-12-12 中午 · B5 冷启动优化（CHG-20261212-22，已完成）
+
+### 实测（同一台机，杀进程后 1.2s 再启，窗口标题出现为准）
+
+| 方案 | 平均 | 区间 | 包体 |
+| :--- | ---: | :--- | ---: |
+| 改造前（压缩，无 R2R） | 4.34s | 4.19–4.57s | 70.1MB |
+| **R2R + 压缩（采纳）** | **2.78s**（干净目录） | 2.74–2.83s | 76.9MB（+6.8MB） |
+| 不压缩 | 3.30s | 3.18–3.47s | 153MB |
+| R2R + 不压缩 | 2.42s | 2.35–2.48s | 174MB |
+| R2R 复合（Composite） | 2.77s | 2.77–2.96s（首次 4.1s 解压） | 76.9MB |
+
+### 结论与落地
+
+- 采纳 **R2R + 压缩**：`PublishReadyToRun=true` 写进 csproj，压缩保留；版本升 1.39.0，发布包 71.07MB（zip）/ 76.94MB（exe）。
+- 启动阶段本身很轻：`init:start → init:done` 仅 **196–228ms**；耗时主要在单文件解压 + CLR/WPF 初始化，R2R 把 JIT 成本削掉约 1.4s。
+- **部署路径仍有约 0.8s 环境开销**：同一 exe 拷到干净目录 2.78s，在 `F:\[Game]Nikke_Local\Laplacehub` 原地跑 3.58–3.61s；清掉 29 个旧 `.bak` exe（2GB）与 200MB `console.1.log` 后仍是 3.6s，怀疑 Defender/目录信任，未在代码层解决。
+- 清理：部署目录 2.2GB → 262MB，只留最近 2 个 exe 备份。

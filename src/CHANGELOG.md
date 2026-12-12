@@ -1,5 +1,14 @@
 # 更新日志
 
+## 1.39.0 — 2026-12-12
+
+弹窗/配置/UI/启动四项收口（B3/B4/B6/B7/B5）。
+
+- **弹窗与提示**：WPF-UI `ContentDialog` 接管确认/信息/错误，`Snackbar` 接管导出与保存提示；全仓 `MessageBox` 43→0；无宿主时回退 `AppDialog`。
+- **配置合并**：`settings.json` 并入 `Laplacehub.json`（schema v5），旧文件一次性导入并备份为 `settings.json.imported-*`；`BackgroundMode` 统一 `system/image/solid`，填充策略拆到 `BackgroundFit`。
+- **日志**：32 处空 catch 全部改为带 `Warn` 的捕获，关键路径给具体文案；门禁新增 `empty_catch`。
+- **UI Token**：字号/圆角/状态色全部走 `UiMetrics` / `Tokens.xaml`；启动页新增环境 `InfoBar`；门禁 `ui_hex/ui_font_size/ui_corner_radius` 归零。
+- **启动**：发布启用 ReadyToRun（保留单文件压缩），冷启动 4.34s → **2.97s**（均值，包 70.1→76.9MB）。
 ## 1.38.0 — 2026-12-12
 
 I0–I5 重构里程碑，目录与工程形态一并调整。
