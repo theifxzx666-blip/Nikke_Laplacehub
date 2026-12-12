@@ -948,6 +948,32 @@ public sealed class UpdatePage : UserControl
             _right.Children.Add(new TextBlock { Text = "只写一个标记文件，不下载、不改动现有服务端文件。", FontSize = UiMetrics.F11, Opacity = 0.55, Margin = new Thickness(0, 6, 0, 0) });
     }
 
+    /// <summary>停服务端 → 删除 cache（静态数据）→ 下次启动由 EpinelPS 重新下载。</summary>
+    async Task ClearServerCacheAsync()
+    {
+        var dir = ServerCache.CacheDir(_cfg);
+        var (files, bytes) = ServerCache.Measure(_cfg);
+        if (files == 0)
+        {
+            AppServices.Dialog.Info(Window.GetWindow(this), "清理静态缓存", "当前没有静态数据缓存，不需要清理。");
+            return;
+        }
+
+        if (!AppServices.Dialog.Confirm(Window.GetWindow(this), "清理静态缓存",
+            $"将先停止服务端，再删除：\r\n{dir}\r\n\r\n共 {files} 个文件 / {bytes / 1048576.0:0.0} MB。\r\n下次「玩私服」会重新下载静态数据。继续？",
+            danger: true)) return;
+
+        await Task.Run(() =>
+        {
+            var stopped = ServerProcess.Stop(_cfg.ServerDir);
+            var (n, b) = ServerCache.Clear(_cfg);
+            AppServices.Log.Info($"已清理服务端静态缓存：{n} 个文件 / {b / 1048576.0:0.0} MB（停止服务端 {stopped} 个进程）", "server cache cleared");
+            AppServices.Toast.Show("静态缓存已清理", $"{n} 个文件 / {b / 1048576.0:0.0} MB；点「玩私服」会重新下载");
+        });
+
+        await CheckServerAsync();
+        RefreshPanel();
+    }
     /// <summary>B16：从旧安装/压缩包来源挑选必需文件，复制进服务端目录并校验。</summary>
     async Task ImportServerFilesAsync()
     {
