@@ -294,6 +294,7 @@ def baseline_counts(rep: Report) -> dict:
         "ui_font_size": rep.counts.get("ui_font_size", 0),
         "ui_corner_radius": rep.counts.get("ui_corner_radius", 0),
         "messagebox": rep.counts.get("messagebox", 0),
+        "empty_catch": rep.counts.get("empty_catch", 0),
     }
 
 

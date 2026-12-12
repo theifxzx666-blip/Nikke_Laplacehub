@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using Laplacehub.Services;
 
 namespace Laplacehub.Core;
 
@@ -64,7 +65,7 @@ public static class NetInfo
             using var p = Process.GetProcessById(pid);
             if (!string.IsNullOrEmpty(p.ProcessName)) name = p.ProcessName;
         }
-        catch { }
+        catch (Exception ex) { LogService.Current?.Warn("已忽略非关键异常：" + ex.Message); }
 
         return (pid, name);
     }

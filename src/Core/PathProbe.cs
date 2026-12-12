@@ -1,4 +1,5 @@
 using System.IO;
+using Laplacehub.Services;
 
 namespace Laplacehub.Core;
 
@@ -165,7 +166,7 @@ public static class PathProbe
                 list.Add(d);
             }
         }
-        catch { }
+        catch (Exception ex) { LogService.Current?.Warn("已忽略非关键异常：" + ex.Message); }
         return list;
     }
 

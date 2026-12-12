@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Laplacehub.Services;
 
 namespace Laplacehub;
 
@@ -289,7 +290,7 @@ public static class GearStore
             File.Copy(dbPath, dst, overwrite: true);
 
             foreach (var old in Directory.GetFiles(dir, "db-*.json").OrderByDescending(f => f).Skip(KeepBackups))
-                try { File.Delete(old); } catch { }
+                try { File.Delete(old); } catch (Exception ex) { LogService.Current?.Warn("已忽略非关键异常：" + ex.Message); }
 
             return dst;
         }

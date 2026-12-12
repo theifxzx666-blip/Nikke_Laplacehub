@@ -51,7 +51,7 @@ public static class EnvCheckService
         var clientTask = ClientManager.CheckAsync(cfg, false, cts.Token);
 
         try { await Task.WhenAll(envTask, clientTask).WaitAsync(timeout, cts.Token); }
-        catch { }
+        catch (Exception ex) { LogService.Current?.Warn("环境检查超时或失败：" + ex.Message); }
 
         var env = envTask.Status == TaskStatus.RanToCompletion ? envTask.Result : null;
         var client = clientTask.Status == TaskStatus.RanToCompletion ? clientTask.Result : null;

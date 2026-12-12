@@ -59,7 +59,7 @@ public partial class SettingsView : UserControl
             ChkGmRemember.IsChecked = cfg?.GmRemember ?? true;
             ChkGmClear.IsChecked = cfg?.GmClearOnExit ?? false;
         }
-        catch { }
+        catch (Exception ex) { LogService.Current?.Warn("读取设置失败：" + ex.Message); }
 
         UpdatePanels();
         RefreshCacheText();
@@ -423,7 +423,7 @@ public partial class SettingsView : UserControl
                     changed.Add("工作目录=" + root);
                 }
             }
-            catch { }
+            catch (Exception ex) { LogService.Current?.Warn("记忆工作目录失败：" + ex.Message); }
         }
 
         if (!string.IsNullOrWhiteSpace(cfg.Root))
@@ -476,7 +476,7 @@ public partial class SettingsView : UserControl
 
     async Task RefreshEnvAsync()
     {
-        try { LauncherState.SetEnvReport(await EnvCheckService.RunAsync(ConfigStore.Load() ?? new AppConfig())); } catch { }
+        try { LauncherState.SetEnvReport(await EnvCheckService.RunAsync(ConfigStore.Load() ?? new AppConfig())); } catch (Exception ex) { LogService.Current?.Warn("后台环境检查失败：" + ex.Message); }
     }
 
     private void ApplyAndSave()

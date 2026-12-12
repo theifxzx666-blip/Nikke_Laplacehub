@@ -160,7 +160,7 @@ public sealed class HostsWindow : Window
                     using var fs = File.Create(shot);
                     enc.Save(fs);
                 }
-                catch { }
+                catch (Exception ex) { LogService.Current?.Warn("已忽略非关键异常：" + ex.Message); }
                 Application.Current?.Shutdown();
             });
         };
@@ -261,6 +261,6 @@ public sealed class HostsWindow : Window
         {
             Process.Start(new ProcessStartInfo { FileName = "explorer.exe", Arguments = $"\"{dir}\"", UseShellExecute = true });
         }
-        catch { }
+        catch (Exception ex) { LogService.Current?.Warn("已忽略非关键异常：" + ex.Message); }
     }
 }

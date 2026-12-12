@@ -48,7 +48,7 @@ WinForms 那版仍留在 `02_工位\50_客户端运维\双服切换\`，作为�
 **P1 · 体验与工程化**
 - [ ] B5 冷启动 ≤3s（现 4.1–4.45s，单文件自解压占大头）
 - [ ] B6 UI 漂移清理（hex 27 / 圆角 29 / 字号 249）
-- [ ] B7 空 catch 32 → 0
+- [x] B7 空 catch 32 → 0（全部改为带日志的 catch；门禁新增 `empty_catch` 指标）
 - [ ] B8 任务模型覆盖体检 / 更新检查 / 扫描路径
 - [ ] B9 服务端日志改增量读（现 2s 全量读 200MB）
 - [ ] B10 集成测试 + FlaUI 冒烟入自动化
@@ -508,6 +508,7 @@ WinForms 那版仍留在 `02_工位\50_客户端运维\双服切换\`，作为�
 | CHG-20261212-16 | B2 源码入库（独立仓 Nikke_Laplacehub） | 版本库/目录 | P0 | **已完成（11:07）** | 仓库根迁到工位根；提交 f1d2622；tag pre-release-20261212 已推送 | `git revert f1d2622` 或重走迁移 |
 | CHG-20261212-17 | B1 发布 v1.38.0 | 版本/发布 | P0 | **已完成（11:31）** | zip 64,383,406B / sha `ee8a9b36…`；Release 资产已上传；干净机向导 2.2–2.3s | 删 Release / 回退部署 exe.bak |
 | CHG-20261212-18 | B3 I5.1 弹窗与提示统一 | UI/弹窗 | P0 | **已完成（11:50）** | ContentDialog 接管确认/信息/错误；MessageBox 43→0；Snackbar 接入 4 处 | 回退 `IDialogService` 到 AppDialog |
+| CHG-20261212-19 | B7 空 catch 归零 + 门禁指标 | 日志/门禁 | P1 | **已完成（12:20）** | 32→0（全部带日志），门禁新增 `empty_catch` 基线 0 | 恢复静默 catch（不推荐） |
 
 ### 普查方法备忘（下次直接复用）
 
@@ -703,3 +704,15 @@ UI 基座与模糊卡片：Tokens 抽取、WPF-UI 原生 Card/ContentDialog/Snac
 - 截图：`临时车间\i5-shots\dialog-contentdialog.png`（「一键结束」确认弹窗为深色 ContentDialog，遮罩+是/否按钮，无系统白框）。
 - 部署机启动正常，日志 `组合根` / `就绪` 正常。
 - 迁移脚本（一次性）在 `临时车间\msg2dialog.py`，未入库。
+
+---
+
+## 2026-12-12 中午 · B7 空 catch 归零（CHG-20261212-19，已完成）
+
+| 项 | 内容 |
+| :--- | :--- |
+| 转换 | 全仓 32 处空 catch 统一改为 `catch (Exception ex) { LogService.Current?.Warn("…" + ex.Message); }`；脚本在 `临时车间\catch2log.py`（一次性，未入库） |
+| 重点路径 | 9 处换成具体文案：环境检查超时/后台检查失败、读取设置、记忆工作目录、自动接管服务端、清理暂存目录、写版本戳（客户端/服务端）、删除增量残留 |
+| 编译坑 | `UpdatePipeline` 里外层已有 `catch (Exception ex)`，内层重名 CS0136，改 `cleanup` 后通过 |
+| 门禁 | `架构体检.py` 的 `baseline_counts` 新增 `empty_catch`；基线登记 `messagebox:0`、`empty_catch:0`，后续任何新增都会 fail |
+| 证据 | `dotnet build -warnaserror` 0 警告；67/67；gate 输出 `messagebox: 0, empty_catch: 0`；部署机启动正常 |

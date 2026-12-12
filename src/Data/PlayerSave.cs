@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Laplacehub.Data;
+using Laplacehub.Services;
 
 namespace Laplacehub.Core;
 
@@ -106,7 +107,7 @@ public static class PlayerSave
             if (u["Currency"] is JsonObject cur)
                 foreach (var kv in cur)
                     if (kv.Value is not null)
-                        try { currency[kv.Key] = kv.Value.GetValue<long>(); } catch { }
+                        try { currency[kv.Key] = kv.Value.GetValue<long>(); } catch (Exception ex) { LogService.Current?.Warn("已忽略非关键异常：" + ex.Message); }
 
             return new PlayerSnapshot
             {

@@ -257,7 +257,7 @@ public static class ClientManager
                 foreach (var rel in delta.Deleted)
                 {
                     var p = Path.Combine(root, rel.Replace('/', '\\'));
-                    if (File.Exists(p)) { try { File.Delete(p); } catch { } }
+                    if (File.Exists(p)) { try { File.Delete(p); } catch (Exception ex) { LogService.Current?.Warn("删除增量残留失败：" + ex.Message); } }
                 }
             }
             else
@@ -459,7 +459,7 @@ public static class ClientManager
             }, new JsonSerializerOptions { WriteIndented = true });
             File.WriteAllText(Path.Combine(root, ".laplacehub-client.json"), json);
         }
-        catch { }
+        catch (Exception ex) { LogService.Current?.Warn("写入客户端版本戳失败：" + ex.Message); }
     }
 
     static async Task<string> DownloadAsync(ClientArtifact artifact, string tag, ClientManifest m,

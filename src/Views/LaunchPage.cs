@@ -348,7 +348,7 @@ public sealed class LaunchPage : UserControl
                 _clientGateHint.MouseLeftButtonUp += (_, _) => LauncherState.RequestPage("update");
             }
         }
-        catch { }
+        catch (Exception ex) { LogService.Current?.Warn("已忽略非关键异常：" + ex.Message); }
     }
 
     void RefreshEnvBadge()

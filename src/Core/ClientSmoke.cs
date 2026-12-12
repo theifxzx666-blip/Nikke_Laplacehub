@@ -1,4 +1,5 @@
 using System.Text;
+using Laplacehub.Services;
 
 namespace Laplacehub.Core;
 
@@ -22,7 +23,7 @@ public static class ClientSmoke
         {
             var line = $"{DateTime.Now:HH:mm:ss} {s}";
             sb.AppendLine(line);
-            try { File.AppendAllText(logFile, line + Environment.NewLine); } catch { }
+            try { File.AppendAllText(logFile, line + Environment.NewLine); } catch (Exception ex) { LogService.Current?.Warn("已忽略非关键异常：" + ex.Message); }
             Console.WriteLine(line);
         }
 

@@ -809,7 +809,7 @@ public sealed class UpdatePage : UserControl
                 AppServices.Log.Info("已自动接管现有服务端", "UPD-0000");
                 managed = true;
             }
-            catch { }
+            catch (Exception ex) { LogService.Current?.Warn("自动接管服务端失败：" + ex.Message); }
         }
         var installState = !installed ? "未安装" : managed ? "由工作台安装（已自动接管）" : "外部安装（可接管）";
         AddTitle("EpinelPS 服务端", installState,

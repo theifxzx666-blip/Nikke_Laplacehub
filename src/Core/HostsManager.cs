@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Laplacehub.Services;
 
 namespace Laplacehub.Core;
 
@@ -211,7 +212,7 @@ public static class HostsManager
             });
             p?.WaitForExit(5000);
         }
-        catch { }
+        catch (Exception ex) { LogService.Current?.Warn("已忽略非关键异常：" + ex.Message); }
     }
 
     /// <summary>

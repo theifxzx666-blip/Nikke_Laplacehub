@@ -4,6 +4,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
+using Laplacehub.Services;
 
 namespace Laplacehub.Views;
 
@@ -131,7 +132,7 @@ public sealed class AppDialog : Window
                     using var fs = File.Create(shot);
                     enc.Save(fs);
                 }
-                catch { }
+                catch (Exception ex) { LogService.Current?.Warn("已忽略非关键异常：" + ex.Message); }
                 Application.Current?.Shutdown();
             });
         };

@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Laplacehub.Services;
 
 namespace Laplacehub.Core;
 
@@ -238,7 +239,7 @@ public sealed class UpdatePipeline
         }
         finally
         {
-            try { _writer?.Dispose(); } catch { }
+            try { _writer?.Dispose(); } catch (Exception ex) { LogService.Current?.Warn("已忽略非关键异常：" + ex.Message); }
             _writer = null;
         }
     }
@@ -311,7 +312,7 @@ public sealed class UpdatePipeline
         var clean = Ansi.Replace((message ?? "").Replace("\r", " ").Replace("\n", " / "), "");
         var entry = new UpdateLogEntry(DateTime.Now, level, code, prefix, clean);
 
-        try { _writer?.Write(entry.FileLine); } catch { }
+        try { _writer?.Write(entry.FileLine); } catch (Exception ex) { LogService.Current?.Warn("已忽略非关键异常：" + ex.Message); }
         _onLog?.Invoke(entry);
     }
 
@@ -1015,7 +1016,7 @@ public sealed class UpdatePipeline
         }
         catch (Exception ex)
         {
-            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+            try { if (File.Exists(tmp)) File.Delete(tmp); } catch (Exception cleanup) { LogService.Current?.Warn("已忽略非关键异常：" + cleanup.Message); }
             throw new UpdateStepException(code, $"{label} 失败：{Describe(ex)}");
         }
     }

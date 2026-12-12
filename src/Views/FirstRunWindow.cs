@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using Microsoft.Win32;
 using Laplacehub.Core;
+using Laplacehub.Services;
 
 namespace Laplacehub.Views;
 
@@ -87,7 +88,7 @@ public sealed class FirstRunWindow : Window
         close.Click += (_, _) => DialogResult = false;
         Grid.SetColumn(close, 1);
         titleBar.Children.Add(close);
-        titleBar.MouseLeftButtonDown += (_, _) => { try { DragMove(); } catch { } };
+        titleBar.MouseLeftButtonDown += (_, _) => { try { DragMove(); } catch (Exception ex) { LogService.Current?.Warn("已忽略非关键异常：" + ex.Message); } };
         outer.Children.Add(titleBar);
 
         var panel = new StackPanel { Margin = new Thickness(24, 52, 24, 18) };
@@ -169,7 +170,7 @@ public sealed class FirstRunWindow : Window
             _client.SelectAll();
             _ = ScanAsync();
         };
-        Closed += (_, _) => { _closed = true; try { _scanCts.Cancel(); } catch { } };
+        Closed += (_, _) => { _closed = true; try { _scanCts.Cancel(); } catch (Exception ex) { LogService.Current?.Warn("已忽略非关键异常：" + ex.Message); } };
     }
 
     static TextBlock Label(string text) => new()
@@ -260,7 +261,7 @@ public sealed class FirstRunWindow : Window
                 if (near is not null) _server.Text = near;
             }
         }
-        catch { }
+        catch (Exception ex) { LogService.Current?.Warn("已忽略非关键异常：" + ex.Message); }
     }
 
     Button HitButton(Core.PathHit hit)

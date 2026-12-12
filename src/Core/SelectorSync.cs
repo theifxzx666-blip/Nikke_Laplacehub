@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using Laplacehub.Services;
 
 namespace Laplacehub.Core;
 
@@ -44,7 +45,7 @@ public static class SelectorSync
                     if (!string.IsNullOrWhiteSpace(current) && Directory.Exists(current)) return null;
                 }
             }
-            catch { }
+            catch (Exception ex) { LogService.Current?.Warn("已忽略非关键异常：" + ex.Message); }
         }
 
         try

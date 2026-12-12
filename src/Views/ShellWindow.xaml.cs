@@ -703,7 +703,7 @@ public partial class ShellWindow : FluentWindow
                 using var fs = File.Create(path);
                 enc.Save(fs);
             }
-            catch { }
+            catch (Exception ex) { LogService.Current?.Warn("已忽略非关键异常：" + ex.Message); }
             Application.Current.Shutdown();
         };
     }
@@ -892,5 +892,5 @@ public partial class ShellWindow : FluentWindow
             int round = 2; // DWMWCP_ROUND
             DwmSetWindowAttribute(hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, ref round, sizeof(int));
         }
-        catch { }
+        catch (Exception ex) { LogService.Current?.Warn("已忽略非关键异常：" + ex.Message); }
     }}

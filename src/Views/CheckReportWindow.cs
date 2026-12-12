@@ -388,7 +388,7 @@ public sealed class CheckReportWindow : Window
                 using var fs = File.Create(shot);
                 enc.Save(fs);
             }
-            catch { }
+            catch (Exception ex) { LogService.Current?.Warn("已忽略非关键异常：" + ex.Message); }
             Application.Current?.Shutdown();
         };
     }

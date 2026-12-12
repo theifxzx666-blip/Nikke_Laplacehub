@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
+using Laplacehub.Services;
 
 namespace Laplacehub.Core;
 
@@ -135,7 +136,7 @@ public static class SecurityAudit
                 var p = Path.Combine(root, dll);
                 if (File.Exists(p)) hits.Add(dll);
             }
-            catch { }
+            catch (Exception ex) { LogService.Current?.Warn("已忽略非关键异常：" + ex.Message); }
         }
 
         return hits.Count == 0

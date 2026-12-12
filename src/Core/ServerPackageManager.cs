@@ -2,6 +2,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Net.Http;
 using System.Text.Json;
+using Laplacehub.Services;
 
 namespace Laplacehub.Core;
 
@@ -141,7 +142,7 @@ public static class ServerPackageManager
 
         await Task.Run(() => CopyDirOverlay(source, target, m.KeepExisting), ct);
         WriteStamp(target, m);
-        try { Directory.Delete(stage, true); } catch { }
+        try { Directory.Delete(stage, true); } catch (Exception ex) { LogService.Current?.Warn("清理暂存目录失败：" + ex.Message); }
     }
 
     /// <summary>按文件名把备份里要保留的文件放回目标目录（保持相对层级）。</summary>
@@ -229,6 +230,6 @@ public static class ServerPackageManager
                     account = m.DefaultAccount
                 }, new JsonSerializerOptions { WriteIndented = true }));
         }
-        catch { }
+        catch (Exception ex) { LogService.Current?.Warn("写入服务端版本戳失败：" + ex.Message); }
     }
 }

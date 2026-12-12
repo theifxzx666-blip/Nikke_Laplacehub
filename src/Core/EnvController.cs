@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Laplacehub.Services;
 
 namespace Laplacehub.Core;
 
@@ -124,7 +125,7 @@ public static class EnvController
                 else if (maybeClient)
                     clients.Add(new ProcInfo(p.Id, p.ProcessName, path));
             }
-            catch { }
+            catch (Exception ex) { LogService.Current?.Warn("已忽略非关键异常：" + ex.Message); }
             finally { p.Dispose(); }
         }
         return (servers, clients);

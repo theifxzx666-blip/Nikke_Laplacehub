@@ -6,5 +6,6 @@
   "ui_hex": 27,
   "ui_font_size": 250,
   "ui_corner_radius": 29,
-  "messagebox": 47
+  "messagebox": 0,
+  "empty_catch": 0
 }
