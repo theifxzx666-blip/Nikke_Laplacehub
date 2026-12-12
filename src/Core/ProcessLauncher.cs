@@ -63,6 +63,28 @@ internal static class ProcessLauncher
             if (!CreateProcess(null, cmd, IntPtr.Zero, IntPtr.Zero, false, flags, IntPtr.Zero, workDir, ref si, out pi))
             {
                 var code = Marshal.GetLastWin32Error();
+
+                // 740 / 5：目标要求管理员（NIKKE 启动器常见）。用 ShellExecute 的 runas 触发 UAC。
+                if (code is 740 or 5)
+                {
+                    try
+                    {
+                        var psi = new System.Diagnostics.ProcessStartInfo(exe)
+                        {
+                            UseShellExecute = true,
+                            Verb = "runas",
+                            WorkingDirectory = workDir ?? System.IO.Path.GetDirectoryName(exe) ?? ""
+                        };
+                        var proc = System.Diagnostics.Process.Start(psi);
+                        if (proc is not null) return proc.Id;
+                    }
+                    catch (Exception ex2)
+                    {
+                        throw new Win32Exception(code,
+                            $"无法启动：{exe}\r\n该程序需要管理员权限；UAC 被取消或提升失败（{ex2.Message}）。");
+                    }
+                }
+
                 throw new Win32Exception(code, $"无法启动：{exe}（错误码 {code}：{new Win32Exception(code).Message}）");
             }
         }

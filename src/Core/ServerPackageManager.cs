@@ -143,6 +143,42 @@ public static class ServerPackageManager
     {
         var target = Root(cfg);
         var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
+
+        // 配置历史遗留：ServerRel 指向 EpinelPS.bak-*；先停服务端、恢复成 EpinelPS 再装，
+        // 否则会往备份目录里再套一层备份，重装永远失败（文件被运行中的 EpinelPS 占用）。
+        if (cfg.Root is not null && cfg.ServerRel?.Contains(".bak-", StringComparison.OrdinalIgnoreCase) == true)
+        {
+            var fixedDir = Path.Combine(cfg.Root, "EpinelPS");
+            var stopped = ServerProcess.Stop(target);
+            if (stopped > 0) log?.Invoke(LauncherLogLevel.Normal, "UPD-5010", "..", $"已停止运行中的服务端（{stopped} 个进程）");
+            try
+            {
+                if (!Directory.Exists(fixedDir) && Directory.Exists(target)) Directory.Move(target, fixedDir);
+                cfg.ServerRel = "EpinelPS";
+                ConfigStore.Save(cfg);
+                target = fixedDir;
+                log?.Invoke(LauncherLogLevel.Success, "UPD-5010", "OK", "服务端目录已从备份恢复为 EpinelPS");
+            }
+            catch (Exception ex)
+            {
+                log?.Invoke(LauncherLogLevel.Warn, "UPD-5010", "WRN", "服务端目录无法从备份恢复：" + ex.Message);
+            }
+        }
+
+        // 目标目录不存在但旁边有备份：先把最近备份放回来，保证 db.json 能被 BuiltInKeep 保留
+        if (cfg.Root is not null && !Directory.Exists(target))
+        {
+            var nearest = Directory.Exists(cfg.Root)
+                ? Directory.GetDirectories(cfg.Root, "EpinelPS.bak-*").OrderByDescending(d => d, StringComparer.OrdinalIgnoreCase).FirstOrDefault()
+                : null;
+            if (nearest is not null)
+            {
+                try { Directory.Move(nearest, target); log?.Invoke(LauncherLogLevel.Normal, "UPD-5010", "..", "已把最近的服务端备份放回 EpinelPS"); }
+                catch { /* ignore: 还原失败就按全新安装处理 */ }
+            }
+        }
+
+        ServerProcess.Stop(target);
         string? bak = null;
         if (Directory.Exists(target))
         {

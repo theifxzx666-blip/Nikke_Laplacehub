@@ -74,4 +74,19 @@ public class ConfigPathsTests
         }
         finally { Directory.Delete(dir, true); }
     }
+    [Fact]
+    public void OfficialPaths_NormalizesParentAndNikkeLevel()
+    {
+        var parent = Path.Combine(Path.GetTempPath(), "lph-official-" + Guid.NewGuid().ToString("N"));
+        var nikke = Path.Combine(parent, "NIKKE");
+        Directory.CreateDirectory(Path.Combine(nikke, "sail_files"));
+        File.WriteAllText(Path.Combine(nikke, "sail_files", "sail_version.dat"), "154.8.6");
+        try
+        {
+            Assert.Equal(parent, Laplacehub.Core.OfficialPaths.Normalize(parent));
+            Assert.Equal(parent, Laplacehub.Core.OfficialPaths.Normalize(nikke));
+            Assert.False(Laplacehub.Core.OfficialPaths.IsValid(Path.GetTempPath()));
+        }
+        finally { Directory.Delete(parent, true); }
+    }
 }
