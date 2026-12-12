@@ -340,34 +340,48 @@ public partial class App : Application
         catch { return false; }
         if (others.Length == 0) return false;
 
-        var hung = others.FirstOrDefault(p =>
+        Process? target = null;
+        foreach (var p in others)
         {
-            try { return !p.Responding || p.MainWindowHandle == IntPtr.Zero; }
-            catch { return false; }
-        });
-        foreach (var p in others) { try { if (!ReferenceEquals(p, hung)) p.Dispose(); } catch { /* ignore: 清理/探测失败不影响主流程（I2 统一标注） */ } }
-        if (hung is null) return false;
-
-        if (!AppServices.Dialog.Confirm(null, "Laplacehub",
-            $"Laplacehub 已经有一个没有响应的窗口（PID {hung.Id}）。\r\n\r\n" +
-            "这是上次卡死留下的进程，单实例锁还被它占着。\r\n结束它并继续启动吗？",
-            danger: true)) return false;
-
-        try
-        {
-            hung.Kill(entireProcessTree: true);
-            hung.WaitForExit(5000);
+            try { if (p.MainWindowHandle == IntPtr.Zero) { target = p; break; } }
+            catch { /* ignore: 进程已退出 */ }
         }
-        catch { /* ignore: 清理/探测失败不影响主流程（I2 统一标注） */ }
-        finally { try { hung.Dispose(); } catch { /* ignore: 清理/探测失败不影响主流程（I2 统一标注） */ } }
+        target ??= others[0];
 
-        try
+        var hasWindow = false;
+        try { hasWindow = target.MainWindowHandle != IntPtr.Zero; } catch { /* ignore */ }
+
+        var text = hasWindow
+            ? $"Laplacehub 已经在运行（PID {target.Id}）。\r\n\r\n要结束它并继续启动吗？"
+            : $"Laplacehub 有一个没有响应的窗口（PID {target.Id}）。\r\n\r\n" +
+              "这是上次卡死留下的进程，单实例锁还被它占着。\r\n结束它并继续启动吗？";
+
+        if (!AppServices.Dialog.Confirm(null, "Laplacehub", text, danger: true))
         {
-            _singleMutex?.Dispose();
-            _singleMutex = new Mutex(true, "Laplacehub.SingleInstance", out var created);
-            return created;
+            foreach (var p in others) { try { p.Dispose(); } catch { /* ignore */ } }
+            return false;
         }
-        catch { return false; }
+
+        // Velopack 的 stub 和真正的 current\Laplacehub.exe 同名：全部结束，避免只杀掉一个空壳
+        foreach (var p in others)
+        {
+            try { p.Kill(entireProcessTree: true); p.WaitForExit(3000); }
+            catch { /* ignore: 已退出或权限不足 */ }
+            finally { try { p.Dispose(); } catch { /* ignore */ } }
+        }
+
+        for (var i = 0; i < 20; i++)
+        {
+            try
+            {
+                _singleMutex?.Dispose();
+                _singleMutex = new Mutex(true, "Laplacehub.SingleInstance", out var created);
+                if (created) return true;
+            }
+            catch { /* ignore: 锁还没释放，继续等 */ }
+            Thread.Sleep(150);
+        }
+        return false;
     }
 
     /// <summary>

@@ -80,6 +80,7 @@ public partial class ShellWindow : FluentWindow
             UpdateCacheStatus();
             if (_refreshOnce) _ = RunRefreshOnceAsync();
             _ = AutoConnectOnStartupAsync();
+            _ = RefreshEnvCheckAsync();
 
             // 诊断：--dialog-demo 弹出「确认更新」对话框，配合 LH_DIALOG_SHOT 截图验收配色
             if (Environment.GetCommandLineArgs().Any(a => a.Equals("--hosts-demo", StringComparison.OrdinalIgnoreCase)))
@@ -354,6 +355,19 @@ public partial class ShellWindow : FluentWindow
         UpdateCacheStatus();
     }
 
+    /// <summary>启动时跑一次环境检查并刷侧栏；失败也给出「点此体检」，不要一直卡在“检查中”。</summary>
+    async Task RefreshEnvCheckAsync()
+    {
+        try
+        {
+            LauncherState.SetEnvReport(await EnvCheckService.RunAsync(ConfigStore.Load() ?? new AppConfig(), TimeSpan.FromSeconds(8)));
+        }
+        catch (Exception ex)
+        {
+            LogService.Current?.Warn("启动环境检查失败：" + ex.Message);
+        }
+        RefreshEnvUi();
+    }
     void RefreshEnvUi()
     {
         if (EnvState is null) return;
@@ -374,6 +388,7 @@ public partial class ShellWindow : FluentWindow
     {
         if (LauncherState.EnvReport is null) return;
         new CheckReportWindow(ConfigStore.Load() ?? new AppConfig()) { Owner = this }.ShowDialog();
+        RefreshEnvUi();
     }
 
     private void ChkOffline_Click(object sender, RoutedEventArgs e)

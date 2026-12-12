@@ -369,6 +369,7 @@ public static class ConfigStore
 
                 var cfg = JsonSerializer.Deserialize<AppConfig>(migration.Json);
                 if (cfg is null) continue;
+                RepairServerPath(cfg);
 
                 // 旧配置：PrivateRoot → Root + 相对段；不移动文件
                 if (string.IsNullOrWhiteSpace(cfg.Root) && !string.IsNullOrWhiteSpace(cfg.LegacyPrivateRoot))
@@ -390,6 +391,38 @@ public static class ConfigStore
     /// 原子写：先写 .tmp，再把旧文件复制成 .bak，最后 Move 覆盖。
     /// 直接 WriteAllText 时，写到一半断电/被杀就是一个半截 JSON，下次启动等于配置全丢。
     /// </summary>
+    /// <summary>
+    /// 修掉「配置指向 EpinelPS.bak-* 备份目录」的历史问题：优先改回同级的 EpinelPS；
+    /// 只有备份、没有正式目录时，把备份改名为 EpinelPS（改不动就保留并继续）。
+    /// </summary>
+    static void RepairServerPath(AppConfig cfg)
+    {
+        if (string.IsNullOrWhiteSpace(cfg.Root) || string.IsNullOrWhiteSpace(cfg.ServerRel)) return;
+
+        var current = Path.Combine(cfg.Root, cfg.ServerRel);
+        var name = Path.GetFileName(current);
+        var isBackup = name.Contains(".bak-", StringComparison.OrdinalIgnoreCase);
+        if (!isBackup && Directory.Exists(current)) return;
+
+        var fixedDir = Path.Combine(cfg.Root, "EpinelPS");
+        if (File.Exists(Path.Combine(fixedDir, "EpinelPS.exe")))
+        {
+            cfg.ServerRel = "EpinelPS";
+            return;
+        }
+
+        if (isBackup && Directory.Exists(current) && !Directory.Exists(fixedDir))
+        {
+            try
+            {
+                Directory.Move(current, fixedDir);
+                cfg.ServerRel = "EpinelPS";
+                AppServices.Log?.Info("服务端目录已从备份恢复：" + fixedDir, "server path repaired");
+            }
+            catch { /* ignore: 目录被占用时保留原路径，下次启动再修 */ }
+        }
+    }
+
     public static string Save(AppConfig cfg)
     {
         MigrateIfNeeded();

@@ -239,4 +239,24 @@ public class PathProbeTests
         var hits = Laplacehub.Core.PathProbe.Scan(2, 500, cts.Token);
         Assert.Empty(hits);
     }
+    [Fact]
+    public void FindServerNear_SkipsBackupDirs()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "lph-near-" + Guid.NewGuid().ToString("N"));
+        var client = Path.Combine(root, "NIKKEG");
+        var bak = Path.Combine(root, "EpinelPS.bak-20261212-085222");
+        Directory.CreateDirectory(client);
+        Directory.CreateDirectory(bak);
+        File.WriteAllText(Path.Combine(bak, "EpinelPS.exe"), "x");
+        try
+        {
+            Assert.Null(Laplacehub.Core.PathProbe.FindServerNear(client));
+
+            var real = Path.Combine(root, "EpinelPS");
+            Directory.CreateDirectory(real);
+            File.WriteAllText(Path.Combine(real, "EpinelPS.exe"), "x");
+            Assert.Equal(real, Laplacehub.Core.PathProbe.FindServerNear(client));
+        }
+        finally { Directory.Delete(root, true); }
+    }
 }

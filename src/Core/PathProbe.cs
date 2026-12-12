@@ -256,7 +256,16 @@ public static class PathProbe
         if (IsServerDir(parent)) return parent;
 
         foreach (var sub in SafeDirs(parent, 60))
-            if (IsServerDir(sub)) return sub;
+            if (!IsBackupName(sub) && IsServerDir(sub)) return sub;
         return null;
+    }
+
+    /// <summary>EpinelPS.bak-* / *.old-* / backup 都不是可用的服务端目录。</summary>
+    static bool IsBackupName(string path)
+    {
+        var name = Path.GetFileName(path.TrimEnd(Path.DirectorySeparatorChar));
+        return name.Contains(".bak-", StringComparison.OrdinalIgnoreCase)
+            || name.Contains(".old-", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("backup", StringComparison.OrdinalIgnoreCase);
     }
 }

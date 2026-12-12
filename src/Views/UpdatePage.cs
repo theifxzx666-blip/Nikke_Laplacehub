@@ -412,7 +412,8 @@ public sealed class UpdatePage : UserControl
         catch (Exception ex)
         {
             AppServices.Log.Error("服务端程序安装失败：" + ex.Message, "LOG-0200", "server install failed");
-            AppServices.Dialog.Error(Window.GetWindow(this), "服务端程序", "安装失败：" + ex.Message);
+            ServerPackageManager.RestoreLatestBackup(_cfg);
+            AppServices.Dialog.Error(Window.GetWindow(this), "服务端程序", "安装失败：" + ex.Message + "\r\n\r\n已尝试还原上一次服务端备份；若仍无法启动，可点「导入服务端文件…」。");
         }
         finally
         {

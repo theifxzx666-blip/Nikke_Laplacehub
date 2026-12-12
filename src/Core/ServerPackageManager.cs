@@ -114,6 +114,30 @@ public static class ServerPackageManager
         catch (Exception ex) { return (null, null, ex.Message); }
     }
 
+    /// <summary>安装失败且目标目录没有 EpinelPS.exe 时，把最近一次 .bak-* 备份还原回正式目录。</summary>
+    public static void RestoreLatestBackup(AppConfig cfg)
+    {
+        var target = Root(cfg);
+        if (string.IsNullOrWhiteSpace(target)) return;
+        if (File.Exists(Path.Combine(target, "EpinelPS.exe"))) return;
+
+        var parent = Path.GetDirectoryName(target);
+        if (string.IsNullOrWhiteSpace(parent) || !Directory.Exists(parent)) return;
+
+        var pattern = Path.GetFileName(target) + ".bak-*";
+        var bak = Directory.GetDirectories(parent, pattern)
+            .OrderByDescending(d => d, StringComparer.OrdinalIgnoreCase)
+            .FirstOrDefault();
+        if (bak is null) return;
+
+        try
+        {
+            if (Directory.Exists(target)) Directory.Delete(target, true);
+            Directory.Move(bak, target);
+            LogService.Current?.Info("服务端安装失败，已还原备份：" + target, "server backup restored");
+        }
+        catch (Exception ex) { LogService.Current?.Warn("还原服务端备份失败：" + ex.Message); }
+    }
     public static async Task InstallAsync(AppConfig cfg, ServerManifest m, IProgress<SelfUpdateProgress>? progress,
         Action<LauncherLogLevel, string, string, string>? log, CancellationToken ct)
     {

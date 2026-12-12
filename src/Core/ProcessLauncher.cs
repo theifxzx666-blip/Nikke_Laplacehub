@@ -61,7 +61,10 @@ internal static class ProcessLauncher
         {
             flags &= ~CREATE_BREAKAWAY_FROM_JOB;
             if (!CreateProcess(null, cmd, IntPtr.Zero, IntPtr.Zero, false, flags, IntPtr.Zero, workDir, ref si, out pi))
-                throw new Win32Exception(Marshal.GetLastWin32Error(), $"无法启动：{exe}");
+            {
+                var code = Marshal.GetLastWin32Error();
+                throw new Win32Exception(code, $"无法启动：{exe}（错误码 {code}：{new Win32Exception(code).Message}）");
+            }
         }
 
         try { return pi.dwProcessId; }

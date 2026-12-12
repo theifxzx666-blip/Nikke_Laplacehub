@@ -127,7 +127,6 @@ public sealed class FirstRunWindow : Window
         _official = PathRow(panel, "官服客户端", out var officialBrowse);
         officialBrowse.Click += (_, _) => PickFolder(_official, "选择官服客户端目录（含 NIKKE\\sail_files 的那一层，可留空）");
 
-        panel.Children.Add(Label("工作目录"));
         _root = PathRow(panel, "工作目录", out var rootBrowse);
         rootBrowse.Click += (_, _) => PickFolder(_root, "选择工作目录（放配置与日志）");
         _root.TextChanged += (_, _) =>
@@ -183,8 +182,8 @@ public sealed class FirstRunWindow : Window
 
     TextBox PathRow(Panel panel, string caption, out Button browse)
     {
-        var grid = new Grid { Margin = new Thickness(0, 2, 0, 2) };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(92) });
+        var grid = new Grid { Margin = new Thickness(0, 3, 0, 3) };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(100) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.Children.Add(new TextBlock
@@ -193,10 +192,18 @@ public sealed class FirstRunWindow : Window
             FontSize = UiMetrics.F12,
             VerticalAlignment = VerticalAlignment.Center
         });
-        var box = new TextBox { Height = 30, VerticalContentAlignment = VerticalAlignment.Center };
+        var box = new TextBox
+        {
+            Height = 34,
+            FontSize = UiMetrics.F12_5,
+            Padding = new Thickness(8, 0, 8, 0),
+            VerticalContentAlignment = VerticalAlignment.Center,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto
+        };
+        box.TextChanged += (_, _) => box.ToolTip = box.Text;
         Grid.SetColumn(box, 1);
         grid.Children.Add(box);
-        browse = new Button { Content = "浏览…", Height = 30, Width = 72, Margin = new Thickness(8, 0, 0, 0) };
+        browse = new Button { Content = "浏览…", Height = 34, Width = 76, Margin = new Thickness(8, 0, 0, 0) };
         Grid.SetColumn(browse, 2);
         grid.Children.Add(browse);
         panel.Children.Add(grid);
