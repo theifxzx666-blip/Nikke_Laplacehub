@@ -960,3 +960,33 @@ Velopack 能装、能升、能卸，delta 体积优势明显（0.27MB vs 71.5MB�
 **发布**：v1.40.0，zip 72,313,751 B，zip sha256 `88cdbdf0…2ac9`，exe sha256 `4f36d6da…27fc`；已拷 `20_交付\`，运行时 `F:\[Game]Nikke_Local\Laplacehub\` 已换新（旧 exe 留 `.bak-20261212-181x`）。
 
 **给用户的下一步**：另一台设备装这个包 → 直接点「玩私服」。启动守护会把启动器/CA/gameversion 修回 841；如果客户端本体已被官服更新（更新页显示「本地 154.9.x 比私服新」），点「回滚到 154.8.6 · 整包」。
+---
+
+## 2026-12-12 23:40 · 154.8.6 登录后加密包全 500：根因收口 = 客户端 sodium.dll
+
+**一句话**：客户端 `NIKKE\game\nikke_Data\Plugins\x86_64\sodium.dll` 必须是内置 EpinelPS 服务端 X25519 公钥的定制 libsodium（**358,400 B**），被换成官方原版（**462,848 B**）就必崩在登录后第一批加密包。
+
+**证据链（可复算）**
+- 判据：在 dll 里找服务端公钥这 32 字节（base64 `04hFDd1e/BOEF2h4b0MdkX2h6W5REeqyW+0r9+eSeh0=`）。
+  实测 官方 462,848 → 命中 **0**；私服 358,400 → 命中 **1**；且与 `EpinelPS\sodium.dll` **sha256 完全相同**（`54ee18f5ee3d16fe…`）。
+- 现象对齐：明文 4 个端点全 200、`ResEnterServer = Success`、之后 `gzip,enc` 全挂 —— 只有密钥不对才会这样（token 不对报的是 `Invalid decryption token`）。
+- 所以之前排除法全部作废也没白做：`PacketDecryption` 的帧格式、rx/tx、私钥零化都已实测没问题，剩下的就是「这把钥匙根本没换」。
+
+**代码侧根因（Laplacehub 自己的 bug）**
+- `ClientPatcher.Missing()` / `AllApplied()` 只判 CA + 启动器，`SodiumSize` 采了但只拿去界面显示「只读」——判定入口漏项，装完就报「补丁已就绪」。
+- 补丁包 `client-patches-154.8.6.zip` 只含 launcher 841 + myCA.pem，从不写 sodium；而「校验并修复」/整包装完会把官方 dll 放回去 → 一修就坏。
+
+**修复（v1.40.7，commit `829979a`）**
+- `ClientPatchStatus` 加 `SodiumApplied`；`ClientPatcher.EnsureSodium` 从服务端目录取源、备份、覆盖、复核；`EnvController.GoPrivate` 的 `envReady` 纳入 sodium，修复段自动执行；`ApplyPatchesAsync` 末尾也补一刀；「还原原文件」连带还原 sodium。
+- 坑：`sodium.dll` 已在 `PatchTouched` 白名单里（清单哈希对不上是正常的），别因为「校验通过」就以为没事 —— 白名单只管哈希，不管内容对不对。
+
+**验证套路（可复用）**
+- 沙箱：造 `临时车间\sodium-smoke\NIKKEG\...`（放官方 dll）+ `...\EpinelPS\sodium.dll`（放补丁 dll），跑
+  `Laplacehub.exe --patch-check "<沙箱客户端>"` → 应 `sodium=False(462848B)`；
+  `--patch-apply` → `sodium=True(358400B)` 且生成 `sodium.dll.bak-*`。日志在 `<客户端>\.laplacehub-client\patch-check.log`。
+- 真机：`--patch-check` 输出 `all=True, missing=[]` 才算过。
+
+**待办**
+- `client-patches-154.8.6.zip` 补进 `sodium.dll`（现在靠服务端目录兜，服务端包 r2 起带）。
+- v1.40.7 Release 没发（本机无 gh / token），`20_交付\velopack-1.40.7\` 产物齐了等上传。
+- 应急手动包：`20_交付\客户端修复-154.8.6-sodium\`（sodium.dll + 说明.txt）。
