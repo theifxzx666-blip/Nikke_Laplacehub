@@ -230,6 +230,24 @@ public static class EnvController
 
         RequireNoClient(s, cfg);
 
+        // 官服启动器一升级（0.0.6.905 这类），会把私服启动器 exe、CA、gameversion 一起带偏。
+        // 先看再修：只动这三样，客户端本体没被换就不用拉整包。
+        var drift = ClientGuard.Probe(cfg);
+        if (drift.Any)
+        {
+            var got = drift.LauncherVersion.Length > 0 ? drift.LauncherVersion : "缺文件";
+            log($"  启动器被官服动过（{got}），就地修回");
+            var fix = ClientGuard.Repair(cfg);
+            log("  " + fix.Message);
+        }
+
+        var gv = VersionRepair.Probe(cfg);
+        if (!gv.LauncherOk && File.Exists(cfg.GameVersionPath))
+        {
+            var fix = VersionRepair.FixLauncher(cfg);
+            log("  " + fix.Message);
+        }
+
         var todo = new List<string>();
         if (!s.HostsBlock) todo.Add("hosts");
         if (!s.CaInstalled) todo.Add("证书");

@@ -528,6 +528,7 @@ WinForms 那版仍留在 `02_工位\50_客户端运维\双服切换\`，作为�
 | CHG-20261212-35 | v1.39.2 安装版反馈修复 | 服务端/UI/单实例 | P0 | **已完成（16:30）** | `.bak` 路径修复、结束全部同名进程、环境状态刷新、向导布局、启动器错误码；Release 8 资产（含 0.96MB delta） | 回退到 v1.39.1 |
 | CHG-20261212-36 | v1.39.3 UAC/重装/官服路径 | 启动/服务端 | P0 | **已完成（16:57）** | 740 自动 runas；重装前停 EpinelPS；`.bak` 先恢复再装；官服目录归一化；Release 含 0.76MB delta | 回退到 v1.39.2 |
 | CHG-20261212-37 | v1.39.4 设置保存修正 + 启动体检 | 配置/启动 | P0 | **已完成（17:35）** | Save 写主配置、回收旧 fallback；启动自动检查，已提权自动修 hosts/证书 | 回退到 v1.39.3 |
+| CHG-20261212-38 | 启动守护 + 官服更新回退（v1.40.0） | 启动/客户端/更新页 | P0 | **已完成（18:22）** | 启动前把被官服换掉的启动器/CA/gameversion 修回 841（离线资产）；ClientNewer 可回滚到 154.8.6；103 测试绿、gate 通过、selftest 62 项 | 去掉 GoPrivate 里的守护调用即回退；客户端回滚仍走 base 包 |
 
 ### 普查方法备忘（下次直接复用）
 
@@ -933,3 +934,29 @@ Velopack 能装、能升、能卸，delta 体积优势明显（0.27MB vs 71.5MB�
 | 用户问「路径里有字符问题吗」 | 无，`[3]` 方括号路径一直正常 | 真因是保存目标错位，与字符无关 |
 
 **发布**：v1.39.4；1.39.3→1.39.4 delta **0.81MB**；96 测试。
+
+---
+
+## 2026-12-12 傍晚 · v1.40.0 启动守护 + 官服更新回退（CHG-20261212-38，已完成）
+
+**起因**：用户另一台设备的私服启动器被官服更新成 `0.0.6.905`，私服进不去（「现在玩不了了」）。官服启动器一升级会连带三样：客户端启动器 exe 被换、`intl_cacert.pem` 里的私服 CA 被盖、服务端 `gameversion.json` 的启动器版本被改写。
+
+| 层 | 做了什么 |
+| :--- | :--- |
+| 探测 | `Core\ClientGuard.Probe`：比对 `Launcher\nikke_launcher.exe` 文件版本是否等于 `0.0.6.841`；两个 `intl_cacert.pem` 里有没有私服 CA（CA 从内置资产读） |
+| 修复 | `ClientGuard.Repair`：内置 `assets\launcher-0.0.6.841.exe` 覆盖回去、`myCA.pem` 追加回两个 pem；旧文件留 `.bak-时间戳`。**不联网、不拉 830MB 整包** |
+| 接入 | `EnvController.GoPrivate` 在 `RequireNoClient` 之后、起服务之前调用；随后用 `VersionRepair.Probe/FixLauncher` 把 `gameversion.json` 的 `version_name` 改回 `nikke_launcher_0.0.6.841` |
+| 回滚 | 更新页客户端 `ClientNewer` 状态：死按钮「服务端需升级」→「回滚到 154.8.6 · 整包」（走 `ClientManager.InstallAsync` 覆盖 base 包） |
+| 资产 | `src\assets\launcher-0.0.6.841.exe` + `myCA.pem` 以 `EmbeddedResource` 打进单文件 exe（此前这两个文件在源码里没人引用） |
+
+**踩坑**：
+
+- `LogService` 在 `Laplacehub.Services`，`Core` 里直接写会 CS0103；加 using 才过。
+- 发布脚本在本机被 ExecutionPolicy 拦：用 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File` 跑，别指望 `pwsh`（本机没有 pwsh）。
+- 验证窗口时旧实例占着单实例锁，新实例会弹「结束它并继续」对话框（标题为空）。**先关掉在跑的 Laplacehub 再验**，否则 `MainWindowTitle` 读出来是空，容易误判成 XAML 崩了。
+
+**验收**：`build -warnaserror` 0 警告；测试 98→103（`ClientGuardTests` 5 条）；`架构体检.py --gate` 通过；`--selftest` 62 项全过；publish 后真启动标题 `Laplacehub`。
+
+**发布**：v1.40.0，zip 72,313,751 B，zip sha256 `88cdbdf0…2ac9`，exe sha256 `4f36d6da…27fc`；已拷 `20_交付\`，运行时 `F:\[Game]Nikke_Local\Laplacehub\` 已换新（旧 exe 留 `.bak-20261212-181x`）。
+
+**给用户的下一步**：另一台设备装这个包 → 直接点「玩私服」。启动守护会把启动器/CA/gameversion 修回 841；如果客户端本体已被官服更新（更新页显示「本地 154.9.x 比私服新」），点「回滚到 154.8.6 · 整包」。

@@ -484,6 +484,7 @@ public sealed class UpdatePage : UserControl
             : st is null ? "[UPD-5000] 等待检查"
             : st.Status == ClientStatus.UpdateAvailable ? "[UPD-5020] 发现新版本，按 delta/base 选择更新"
             : st.Status == ClientStatus.NeedsRepair ? $"[UPD-5020] 校验发现 {st.IssueCount} 个缺/坏文件"
+            : st.Status == ClientStatus.ClientNewer ? $"[UPD-5020] 本地 {st.LocalVersion} 比私服新，多半是官服启动器带上来的，回滚才能进"
             : "[UPD-0000] 客户端状态正常");
 
         if (st is not null)
@@ -504,7 +505,7 @@ public sealed class UpdatePage : UserControl
                 btns.Add(("校验并修复", false, () => RunClientAsync("verify")));
             }
             else if (st.Status == ClientStatus.ClientNewer)
-                btns.Add(("服务端需升级", true, () => Task.CompletedTask));
+                btns.Add(($"回滚到 {st.TargetVersion} · 整包", true, () => RunClientAsync("rollback")));
             else
                 btns.Add(("校验并修复", true, () => RunClientAsync("verify")));
             AddButtons(btns.ToArray());
@@ -569,12 +570,13 @@ public sealed class UpdatePage : UserControl
             else AppServices.Dialog.Info(Window.GetWindow(this), "校验", "校验通过，没有缺/坏文件。");
             return;
         }
-        if (action == "install" || action == "update" || action == "repair")
+        if (action == "install" || action == "update" || action == "repair" || action == "rollback")
         {
             var msg = action switch
             {
                 "install" => "安装私服客户端到 " + ClientManager.Root(_cfg) + "？",
                 "update" => "更新客户端到 " + st.TargetVersion + "？",
+                "rollback" => $"把客户端回滚到 {st.TargetVersion}？本地被官服更新过的文件会被覆盖。",
                 _ => $"修复 {st.IssueCount} 个文件？"
             };
             if (!AppServices.Dialog.Confirm(Window.GetWindow(this), "私服客户端", msg)) return;
@@ -612,8 +614,8 @@ public sealed class UpdatePage : UserControl
         };
         try
         {
-            job.SetStep(action == "install" ? "下载并解压客户端" : action == "update" ? "更新客户端" : "修复客户端");
-            if (action == "install") await ClientManager.InstallAsync(_cfg, _client.Manifest, progress, log, job.Token);
+            job.SetStep(action == "install" ? "下载并解压客户端" : action == "update" ? "更新客户端" : action == "rollback" ? "回滚客户端" : "修复客户端");
+            if (action == "install" || action == "rollback") await ClientManager.InstallAsync(_cfg, _client.Manifest, progress, log, job.Token);
             else if (action == "update") await ClientManager.UpdateAsync(_cfg, _client, progress, log, job.Token);
             else await ClientManager.RepairAsync(_cfg, _client, progress, log, job.Token);
             await CheckClientAsync(true);

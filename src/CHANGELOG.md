@@ -1,5 +1,13 @@
 # 更新日志
 
+## 1.40.0 — 2026-12-12
+
+官服启动器升级后私服打不开的兜底（CHG-20261212-38）。
+
+- **启动守护（新）**：`ClientGuard` 在「启动私服」前比对客户端启动器版本，不是 `0.0.6.841`（例如被官服换成 `0.0.6.905`）就就地换回内置的 841，并把两个 `intl_cacert.pem` 里的私服 CA 补回去；旧文件留 `.bak-时间戳`。启动器与 CA 内置在 exe 里，断网、不拉客户端整包也能修。
+- **gameversion 回正**：同一步检查服务端 `gameversion.json` 的 `launcher_version_info.version_name`，被上游改写时改回 `nikke_launcher_0.0.6.841`（改前自动 `.bak-时间戳`）。
+- **客户端回滚**：更新页「客户端」在本地版本比私服新（`ClientNewer`）时，原来的死按钮「服务端需升级」改成「回滚到 154.8.6 · 整包」，直接覆盖回私服版本的文件。
+- **验收**：测试 98 → 103（新增 `ClientGuardTests`：版本判定 / 探测 / 修复 / 健康时不重复修）；`build -warnaserror` 0 警告；`架构体检.py --gate` 通过；`--selftest` 62 项全过；publish 后真启动窗口标题为 `Laplacehub`。
 ## 1.39.4 — 2026-12-12
 
 - **设置改完不生效（官服路径一直「未设置」）**：B11-P1 后 `ConfigStore.Save` 仍按旧逻辑写 `LocalAppData\config.json`，`Load` 读 `%APPDATA%\Laplacehub.json`，两边错位。现在 Save 永远写主配置；启动时若发现旧 fallback 更新，自动回收成主配置。

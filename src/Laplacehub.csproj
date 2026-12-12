@@ -11,8 +11,8 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <!-- exe / 任务栏 / 资源管理器显示的图标 -->
     <ApplicationIcon>Resources\laplacehub.ico</ApplicationIcon>
-    <Version>1.39.4</Version>
-    <FileVersion>1.39.4.0</FileVersion>
+    <Version>1.40.0</Version>
+    <FileVersion>1.40.0.0</FileVersion>
     <Product>Laplacehub</Product>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <PublishSingleFile>true</PublishSingleFile>
@@ -70,6 +70,9 @@
     <!-- 客户端 Locale_*.lss 里导出的「key → 中文名」，用于把 boss 的原始 key 翻成中文 -->
     <EmbeddedResource Include="name_map.json" />
     <EmbeddedResource Include="Resources\gacha_catalog.json" />
+    <!-- 启动守护用：官服启动器升级后，离线把 841 启动器与私服 CA 修回来（ClientGuard） -->
+    <EmbeddedResource Include="assets\launcher-0.0.6.841.exe" />
+    <EmbeddedResource Include="assets\myCA.pem" />
     <EmbeddedResource Include="Resources\jukebox_ids.json" />
     <!-- 同一份 ico 交给 WPF 打包，窗口标题栏 / 侧边栏用 pack URI 取 -->
     <Resource Include="Resources\**" />
