@@ -218,7 +218,9 @@ public static class EnvController
         // hosts 不能只看「有没有区块」—— 内容过期（域名列表变了）也得重写。
         // 不勾「同时启动客户端」时，客户端开没开不算「没就绪」。
         var envReady = s.PortOpen && s.HostsBlock && s.CaInstalled
-                       && !s.NewsPolluted && HostsManager.IsBlockCurrent(cfg);
+                       && !s.NewsPolluted && HostsManager.IsBlockCurrent(cfg)
+                       // sodium 不对，前面全绿也白搭：登录后第一批加密包必失败
+                       && ClientPatcher.SodiumPatched(cfg);
 
         if (envReady && (!startClient || launcherRunning))
         {
@@ -247,6 +249,18 @@ public static class EnvController
             var fix = VersionRepair.FixLauncher(cfg);
             log("  " + fix.Message);
         }
+
+        // B17：客户端 sodium.dll 必须与服务端内置同一把 X25519 公钥。
+        // 重装客户端 / 「校验并修复」会把官方原版 libsodium 放回去，补丁包又不含它，
+        // 结果就是握手成功、登录后第一批 gzip,enc 请求全部 MAC 校验失败（客户端弹「系统错误」）。
+        var sodium = ClientPatcher.EnsureSodium(cfg, log);
+        if (!sodium.Ok)
+            throw new EnvException(
+                "客户端加密库 sodium.dll 不是私服补丁版，进游戏必卡在登录后第一批加密包。\r\n\r\n" +
+                sodium.Message + "\r\n\r\n" +
+                "两种修法：\r\n" +
+                "① 服务端目录里应该有同款 sodium.dll（服务端包 r2 起内置），把 EpinelPS 路径指对再来一次；\r\n" +
+                "② 或到「版本更新 → 一键打补丁」，它会自动从服务端目录取并覆盖。");
 
         var todo = new List<string>();
         if (!s.HostsBlock) todo.Add("hosts");

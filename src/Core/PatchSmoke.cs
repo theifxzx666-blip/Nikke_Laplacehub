@@ -36,7 +36,7 @@ public static class PatchSmoke
             var ct = CancellationToken.None;
             var m = await ClientManager.LoadManifestAsync(cfg, ct);
             var st = await ClientPatcher.CheckAsync(cfg, m, ct);
-            W($"check: ca={st.CaApplied} launcher={st.LauncherApplied} sodium={st.SodiumSize} all={ClientPatcher.AllApplied(st)} missing=[{string.Join(",", ClientPatcher.Missing(st))}]");
+            W($"check: ca={st.CaApplied} launcher={st.LauncherApplied} sodium={st.SodiumApplied}({st.SodiumSize}B) all={ClientPatcher.AllApplied(st)} missing=[{string.Join(",", ClientPatcher.Missing(st))}]");
 
             if (mode.Contains("apply", StringComparison.OrdinalIgnoreCase))
             {
@@ -44,7 +44,7 @@ public static class PatchSmoke
                 await ClientManager.ApplyPatchesOnlyAsync(cfg, m,
                     (level, code, tag, msg) => W($"[{code}] {msg}"), ct);
                 var st2 = await ClientPatcher.CheckAsync(cfg, m, ct);
-                W($"check-after: ca={st2.CaApplied} launcher={st2.LauncherApplied} all={ClientPatcher.AllApplied(st2)} missing=[{string.Join(",", ClientPatcher.Missing(st2))}]");
+                W($"check-after: ca={st2.CaApplied} launcher={st2.LauncherApplied} sodium={st2.SodiumApplied}({st2.SodiumSize}B) all={ClientPatcher.AllApplied(st2)} missing=[{string.Join(",", ClientPatcher.Missing(st2))}]");
                 return ClientPatcher.AllApplied(st2) ? 0 : 2;
             }
 

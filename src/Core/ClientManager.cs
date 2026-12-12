@@ -67,7 +67,7 @@ public enum ClientStatus { NotInstalled, UpdateAvailable, ClientNewer, InSync, N
 
 public sealed record ClientIssue(string Path, string Reason);
 
-public sealed record ClientPatchStatus(bool CaApplied, bool LauncherApplied, long SodiumSize, string? Error);
+public sealed record ClientPatchStatus(bool CaApplied, bool LauncherApplied, bool SodiumApplied, long SodiumSize, string? Error);
 
 public sealed record ClientState(
     ClientStatus Status,
@@ -376,6 +376,16 @@ public static class ClientManager
                 log?.Invoke(LauncherLogLevel.Normal, "UPD-6002", "..", "启动器已是 841，跳过替换");
             }
         }
+
+        // 补丁包只含 CA 与启动器，不含 sodium。客户端「安装 / 校验并修复」会把官方原版
+        // libsodium 放回去，而私服服务端用的是内置同一把 X25519 公钥的定制版 ——
+        // 少了这一步就是「握手成功、登录后第一批加密包全部 MAC 校验失败」。
+        var sodiumFix = ClientPatcher.EnsureSodium(cfg,
+            msg => log?.Invoke(LauncherLogLevel.Normal, "UPD-6003", "..", msg.Trim()));
+        if (sodiumFix.Ok)
+            log?.Invoke(LauncherLogLevel.Success, "UPD-6003", "OK", "sodium 加密库：" + sodiumFix.Message);
+        else
+            log?.Invoke(LauncherLogLevel.Warn, "UPD-6003", "WRN", "sodium 加密库未就绪：" + sodiumFix.Message);
     }
 
     public static async Task<ClientPatchStatus> GetPatchStatusAsync(AppConfig cfg, ClientManifest m,
@@ -399,11 +409,13 @@ public static class ClientManager
                 launcherApplied = (FileVersionInfo.GetVersionInfo(launcher).FileVersion ?? "").Contains("841", StringComparison.Ordinal);
             var sodium = Path.Combine(root, @"NIKKE\game\nikke_Data\Plugins\x86_64\sodium.dll");
             long sodiumSize = File.Exists(sodium) ? new FileInfo(sodium).Length : 0;
-            return new ClientPatchStatus(caApplied, launcherApplied, sodiumSize, null);
+            // 只看「文件里有没有服务端公钥」，不看尺寸：尺寸只是构建差异，公钥才是能不能解开包
+            bool sodiumApplied = ClientPatcher.IsSodiumPatched(sodium);
+            return new ClientPatchStatus(caApplied, launcherApplied, sodiumApplied, sodiumSize, null);
         }
         catch (Exception ex)
         {
-            return new ClientPatchStatus(false, false, 0, ex.Message);
+            return new ClientPatchStatus(false, false, false, 0, ex.Message);
         }
     }
 
@@ -420,7 +432,9 @@ public static class ClientManager
         {
             Path.Combine(root, @"NIKKE\game\nikke_Data\Plugins\x86_64\intl_cacert.pem"),
             Path.Combine(root, @"Launcher\intl_service\intl_cacert.pem"),
-            Path.Combine(root, "Launcher", "nikke_launcher.exe")
+            Path.Combine(root, "Launcher", "nikke_launcher.exe"),
+            // sodium 也一起还原：私服补丁版留着，玩官服时按官方原版回滚才干净
+            Path.Combine(root, @"NIKKE\game\nikke_Data\Plugins\x86_64\sodium.dll")
         };
         int restored = 0;
         foreach (var file in files)

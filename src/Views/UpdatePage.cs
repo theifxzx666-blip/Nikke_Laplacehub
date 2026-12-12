@@ -541,8 +541,10 @@ public sealed class UpdatePage : UserControl
         {
             AddPatchLine("证书 CA（游戏 + 启动器）", _patch, _patch.CaApplied ? "已应用" : "未应用", _patch.CaApplied);
             AddPatchLine("启动器 0.0.6.841", _patch, _patch.LauncherApplied ? "已应用" : "未应用", _patch.LauncherApplied);
-            var sodium = _patch.SodiumSize switch { 462848 => "官方 462,848", 358400 => "补丁 358,400", 0 => "未找到", _ => $"{_patch.SodiumSize:N0}" };
-            AddPatchLine("sodium（官方原版）", _patch, $"只读 · {sodium}", null);
+            var sodium = ClientPatcher.DescribeSodium(_patch.SodiumSize);
+            AddPatchLine("sodium 加密库（必需）", _patch, _patch.SodiumApplied ? "已应用" : sodium + " · 未配对", _patch.SodiumApplied);
+            if (!_patch.SodiumApplied)
+                AddLogLine("[UPD-6003] sodium 未配对：客户端能握手，但登录后第一批加密包会全部 500。点「一键打补丁」即可");
             if (_patch.Error is { Length: > 0 } pe) AddLogLine("[UPD-5000] 补丁包：" + pe);
         }
         AddButtons(("一键打补丁", true, RunPatchAsync), ("还原原文件", false, RestorePatchAsync));
@@ -945,12 +947,33 @@ public sealed class UpdatePage : UserControl
         btns.Add(("开始更新", false, RunServerUpdateAsync));
         btns.Add(("导入服务端文件…", false, ImportServerFilesAsync));
         btns.Add(("清理静态缓存", false, ClearServerCacheAsync));
+        btns.Add(("恢复缓存备份", false, RestoreServerCacheAsync));
         AddButtons(btns.ToArray());
         if (installed && !managed)
             _right.Children.Add(new TextBlock { Text = "只写一个标记文件，不下载、不改动现有服务端文件。", FontSize = UiMetrics.F11, Opacity = 0.55, Margin = new Thickness(0, 6, 0, 0) });
     }
 
-    /// <summary>停服务端 → 删除 cache（静态数据）→ 下次启动由 EpinelPS 重新下载。</summary>
+    /// <summary>把最近一次 cache.bak-* 恢复回 cache。</summary>
+    async Task RestoreServerCacheAsync()
+    {
+        if (!AppServices.Dialog.Confirm(Window.GetWindow(this), "恢复缓存备份",
+            "将停止服务端，并把最近一次 cache.bak-* 恢复为 cache。继续？", danger: true)) return;
+
+        await Task.Run(() =>
+        {
+            var stopped = ServerProcess.Stop(_cfg.ServerDir);
+            var restored = ServerCache.RestoreLatest(_cfg);
+            if (restored is null)
+                AppServices.Toast.Show("没有缓存备份", "找不到 cache.bak-*；只能联网重新下载");
+            else
+                AppServices.Toast.Show("缓存已恢复", $"已从 {Path.GetFileName(restored)} 恢复（停止服务端 {stopped} 个进程）");
+        });
+
+        await CheckServerAsync();
+        RefreshPanel();
+    }
+
+    /// <summary>停服务端 → 备份 cache（静态数据）→ 下次启动由 EpinelPS 重新下载。</summary>
     async Task ClearServerCacheAsync()
     {
         var dir = ServerCache.CacheDir(_cfg);
@@ -962,15 +985,15 @@ public sealed class UpdatePage : UserControl
         }
 
         if (!AppServices.Dialog.Confirm(Window.GetWindow(this), "清理静态缓存",
-            $"将先停止服务端，再删除：\r\n{dir}\r\n\r\n共 {files} 个文件 / {bytes / 1048576.0:0.0} MB。\r\n下次「玩私服」会重新下载静态数据。继续？",
+            $"将先停止服务端，把缓存改名备份（不删除）：\r\n{dir}\r\n\r\n共 {files} 个文件 / {bytes / 1048576.0:0.0} MB。\r\n下次「玩私服」会重新下载；失败可点「恢复缓存备份」。继续？",
             danger: true)) return;
 
         await Task.Run(() =>
         {
             var stopped = ServerProcess.Stop(_cfg.ServerDir);
-            var (n, b) = ServerCache.Clear(_cfg);
-            AppServices.Log.Info($"已清理服务端静态缓存：{n} 个文件 / {b / 1048576.0:0.0} MB（停止服务端 {stopped} 个进程）", "server cache cleared");
-            AppServices.Toast.Show("静态缓存已清理", $"{n} 个文件 / {b / 1048576.0:0.0} MB；点「玩私服」会重新下载");
+            var (n, b, bak) = ServerCache.BackupAndClear(_cfg);
+            AppServices.Log.Info($"已备份并清理服务端静态缓存：{n} 个文件 / {b / 1048576.0:0.0} MB（停止服务端 {stopped} 个进程，备份 {bak ?? "无"}）", "server cache cleared");
+            AppServices.Toast.Show("静态缓存已备份并清理", $"{n} 个文件 / {b / 1048576.0:0.0} MB；点「玩私服」会重新下载，失败可用「恢复缓存备份」");
         });
 
         await CheckServerAsync();
