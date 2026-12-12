@@ -50,7 +50,7 @@ WinForms 那版仍留在 `02_工位\50_客户端运维\双服切换\`，作为�
 - [x] B6 UI 漂移清理（hex 27→0 / 圆角 29→0 / 字号 249→0；全部 Token 化 + InfoBar）
 - [x] B7 空 catch 32 → 0（全部改为带日志的 catch；门禁新增 `empty_catch` 指标）
 - [ ] B8 任务模型覆盖体检 / 更新检查 / 扫描路径
-- [ ] B9 服务端日志改增量读（现 2s 全量读 200MB）
+- [x] B9 服务端日志增量读（LogTail：只读新增，首次回看 256KB；CPU 1.61%→0.05%）
 - [ ] B10 集成测试 + FlaUI 冒烟入自动化
 
 **P2 · 长期**
@@ -513,6 +513,7 @@ WinForms 那版仍留在 `02_工位\50_客户端运维\双服切换\`，作为�
 | CHG-20261212-21 | B6 UI 漂移归零 + InfoBar | UI/门禁 | P1 | **已完成（12:40）** | ui_hex/font_size/corner_radius 全 0；基线锁定 0；启动页 InfoBar | 回退 UiMetrics/Tokens 数值 key |
 | CHG-20261212-22 | B5 冷启动优化（R2R） | 打包/启动 | P1 | **已完成（12:56）** | 干净目录 4.34→2.78s；部署路径 4.3→3.6s；包 +6.7MB | 去掉 `PublishReadyToRun` 即回退 |
 | CHG-20261212-23 | 发布 v1.39.0 | 发布 | P0 | **已完成（13:03）** | Release latest v1.39.0（zip 71,067,910B + manifest，sha `d2dcd59b…`） | 删 Release / 回退部署 exe |
+| CHG-20261212-24 | B9 服务端日志增量读 | 日志/性能 | P1 | **已完成（13:18）** | 空闲 CPU 1.61%→0.05%，WS 481→306MB；4 条单测 | 换回全量读（不推荐） |
 
 ### 普查方法备忘（下次直接复用）
 
@@ -769,3 +770,15 @@ UI 基座与模糊卡片：Tokens 抽取、WPF-UI 原生 Card/ContentDialog/Snac
 - 启动阶段本身很轻：`init:start → init:done` 仅 **196–228ms**；耗时主要在单文件解压 + CLR/WPF 初始化，R2R 把 JIT 成本削掉约 1.4s。
 - **部署路径仍有约 0.8s 环境开销**：同一 exe 拷到干净目录 2.78s，在 `F:\[Game]Nikke_Local\Laplacehub` 原地跑 3.58–3.61s；清掉 29 个旧 `.bak` exe（2GB）与 200MB `console.1.log` 后仍是 3.6s，怀疑 Defender/目录信任，未在代码层解决。
 - 清理：部署目录 2.2GB → 262MB，只留最近 2 个 exe 备份。
+
+---
+
+## 2026-12-12 下午 · B9 服务端日志增量读（CHG-20261212-24，已完成）
+
+| 项 | 内容 |
+| :--- | :--- |
+| 新组件 | `Services\LogTail`：按字节偏移只读新增行；首次打开回看末尾 256KB；单次最多 1MB；文件变短（轮转/清空）自动重置并报告 `ResetHappened` |
+| 接入 | `LogPanel.RefreshServer` 改用它，只把新增行追加进 `_serverRows`（上限 200 行），不再每 2 秒 `ReadLine` 全文件 |
+| 单测 | 4 条：增量、半行等待、截断重置、大文件只读尾部 |
+| 实测 | 部署机（console.log 54MB）：空闲 CPU **1.61% → 0.05%**，工作集 **481MB → 306MB**；日志页仍正常滚动 |
+| 门禁 | build 0 警告；76/76；gate 全 0 |

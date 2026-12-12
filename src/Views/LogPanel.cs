@@ -23,6 +23,7 @@ public sealed class LogPanel : UserControl
     readonly LogTable _server = new();
     readonly LogTable _ops = new();
     readonly ObservableCollection<LogEntry> _serverRows = [];
+    readonly LogTail _serverTail = new();
     readonly ObservableCollection<OpRow> _opRows = [];
     readonly DispatcherTimer _timer;
 
@@ -142,26 +143,20 @@ public sealed class LogPanel : UserControl
         ScrollToEnd(_ops);
     }
 
-    /// <summary>服务端日志（console.log）按行读，级别按关键字粗判，错误码留空——它本身没有码。</summary>
+    /// <summary>服务端日志（console.log）按行增量读，级别按关键字粗判，错误码留空——它本身没有码。</summary>
     void RefreshServer()
     {
         var file = Path.Combine(ConfigStore.LogDir, "console.log");
         if (!File.Exists(file)) return;
 
-        string[] lines;
-        try
-        {
-            using var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-            using var sr = new StreamReader(fs);
-            var all = new List<string>();
-            while (sr.ReadLine() is { } line) all.Add(line);
-            lines = all.Count > 200 ? all.GetRange(all.Count - 200, 200).ToArray() : all.ToArray();
-        }
-        catch { return; }
+        var lines = _serverTail.ReadNew(file);
+        if (_serverTail.ResetHappened) _serverRows.Clear();
+        if (lines.Count == 0) return;
 
-        _serverRows.Clear();
         foreach (var line in lines)
             _serverRows.Add(new LogEntry(ExtractTime(line), GuessLevel(line), line));
+
+        while (_serverRows.Count > 200) _serverRows.RemoveAt(0);
         ScrollToEnd(_server);
     }
 
