@@ -70,6 +70,7 @@ public sealed class LaunchPage : UserControl
         head.Children.Add(sub);
         root.Children.Add(head);
 
+
         _envBar = new Border
         {
             Margin = new Thickness(0, 0, 0, 10),
@@ -131,7 +132,7 @@ public sealed class LaunchPage : UserControl
         barGrid.Children.Add(barClose);
 
         _envBar.Child = barGrid;
-        root.Children.Add(_envBar);
+        head.Children.Add(_envBar);
 
         var cards = new Grid();
         for (var i = 0; i < 4; i++)

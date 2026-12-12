@@ -14,6 +14,9 @@ public partial class SettingsView : UserControl
 {
     private bool _loading;
 
+    /// <summary>存档路径那一行是代码生成的，文本引用自己留着，别再挂到 XAML 上。</summary>
+    private System.Windows.Controls.TextBlock DbPathText = null!;
+
     /// <summary>
     /// 背景滑块的落盘/重算防抖：拖动过程只改廉价属性，停手 350ms 才重算模糊并写配置。
     /// </summary>
@@ -57,8 +60,6 @@ public partial class SettingsView : UserControl
         SldDim.Value = Math.Clamp(s.BackgroundDim, 0, 80);
         TxtColor.Text = s.BackgroundColor;
 
-        DbPathText.Text = AppServices.Archive.DbPath ?? "未定位到 db.json";
-
         try
         {
             var cfg = ConfigStore.Load();
@@ -77,6 +78,11 @@ public partial class SettingsView : UserControl
         UpdatePanels();
         RefreshCacheText();
         BuildPathSection();
+        DbPathText.Text = AppServices.Archive.DbPath ?? "未定位到 db.json";
+        // Win11 与 Win10 的差异（Mica 可用性、窗口圆角）经常被问到，直接把系统版本摆出来
+        var osVer = Environment.OSVersion.Version;
+        string osName = osVer.Build >= 22000 ? "Windows 11" : "Windows 10";
+        AboutVersionText.Text = $"版本 v{SelfUpdateChecker.CurrentVersion} · {osName} {osVer.Build}";
         _loading = false;
     }
 
@@ -226,6 +232,10 @@ public partial class SettingsView : UserControl
         }
     }
 
+    private void BtnRedetect_Click(object sender, RoutedEventArgs e) => RedetectPaths();
+
+    private void BtnAbout_Click(object sender, RoutedEventArgs e) => AboutDialogs.ShowAbout(Window.GetWindow(this));
+
     private void BtnReset_Click(object sender, RoutedEventArgs e)
     {
         var s = AppServices.Settings;
@@ -262,84 +272,109 @@ public partial class SettingsView : UserControl
     }
 
     /// <summary>
-    /// 路径区只留真正需要人管的五项：工作目录、私服客户端、服务端、官服客户端、日志目录。
-    /// 启动器/补丁/备份/背景图这些以前也列在这里，但它们都是从上面几项派生的，
-    /// 列出来只能让人以为自己要一项项填（2026-12-12 反馈「没必要的文件夹入口可以不显示」）。
+    /// 路径区只留真正需要人管的几项：工作目录、私服客户端、服务端、官服客户端、存档、日志。
+    /// 启动器/补丁/备份/背景图这些是从上面几项派生的，列出来只能让人以为自己要一项项填。
+    /// 卡片外壳和「重新扫描」在 XAML 里，这里只负责把行拼进去。
     /// </summary>
     void BuildPathSection()
     {
         PathSection.Children.Clear();
         var cfg = ConfigStore.Load() ?? new AppConfig();
-        var card = new Border
-        {
-            CornerRadius = new CornerRadius(UiMetrics.R8),
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(16, 14, 16, 14),
-            BorderBrush = (Brush)Application.Current.Resources["ControlStrokeColorDefaultBrush"]
-        };
-        var panel = new StackPanel();
-        card.Child = panel;
 
-        var head = new Grid();
-        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        head.Children.Add(new TextBlock { Text = "文件路径", FontSize = UiMetrics.F13, FontWeight = FontWeights.SemiBold });
-        var redetect = new Wpf.Ui.Controls.Button { Content = "重新扫描", Height = 28, Padding = new Thickness(12, 0, 12, 0) };
-        redetect.Click += (_, _) => RedetectPaths();
-        Grid.SetColumn(redetect, 1);
-        head.Children.Add(redetect);
-        panel.Children.Add(head);
-        panel.Children.Add(new TextBlock
-        {
-            Text = "客户端、服务端可以各选各的目录（不在工作目录下也行）；改了立即生效，行尾 ⚠ 表示没对上。",
-            FontSize = UiMetrics.F11, Opacity = 0.55, Margin = new Thickness(0, 4, 0, 8), TextWrapping = TextWrapping.Wrap
-        });
-
-        AddPathRow(panel, "工作目录", cfg.Root, "浏览", () => BrowseRoot(false), WarnPrivate(cfg));
-        AddPathRow(panel, "私服客户端", cfg.ClientRoot, "浏览", () => BrowseDir(true), WarnClient(cfg));
-        AddPathRow(panel, "服务端目录", cfg.ServerDir, "浏览", () => BrowseDir(false), WarnServer(cfg));
-        AddPathRow(panel, "官服客户端", cfg.OfficialRoot, "浏览", () => BrowseRoot(true), WarnOfficial(cfg));
-        AddPathRow(panel, "日志目录", ConfigStore.LogDir, null, null, null);
-
-        PathSection.Children.Add(card);
+        AddPathRow(PathSection, "工作目录", cfg.Root, "浏览", () => BrowseRoot(false), WarnPrivate(cfg));
+        AddPathRow(PathSection, "私服客户端", cfg.ClientRoot, "浏览", () => BrowseDir(true), WarnClient(cfg));
+        AddPathRow(PathSection, "服务端目录", cfg.ServerDir, "浏览", () => BrowseDir(false), WarnServer(cfg));
+        AddPathRow(PathSection, "官服客户端", cfg.OfficialRoot, "浏览", () => BrowseRoot(true), WarnOfficial(cfg));
+        AddArchiveRow(PathSection);
+        AddPathRow(PathSection, "日志目录", ConfigStore.LogDir, null, null, null);
     }
 
+    /// <summary>一行 = 名称 / 路径（等宽、超长省略、悬停看全文）/ 操作按钮。⚠ 只标在路径尾部，原因进 ToolTip。</summary>
     void AddPathRow(StackPanel panel, string name, string? path, string? browseText, Action? browseAction, string? warn)
     {
-        var row = new Grid { Margin = new Thickness(0, 4, 0, 4) };
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(120) });
+        var row = PathRow(name, out var pathText, out var actions);
+
+        pathText.Text = (string.IsNullOrWhiteSpace(path) ? "未设置" : path) + (warn is null ? "" : "  ⚠");
+        pathText.ToolTip = warn is null
+            ? (string.IsNullOrWhiteSpace(path) ? "未设置" : path)
+            : warn + "\r\n" + path;
+        if (warn is not null)
+            pathText.SetResourceReference(System.Windows.Controls.Control.ForegroundProperty, "StatusWarnBrush");
+
+        if (browseText is not null && browseAction is not null)
+        {
+            var browse = RowButton(browseText);
+            browse.Click += (_, _) => browseAction();
+            actions.Children.Add(browse);
+        }
+
+        var open = RowButton("打开");
+        open.IsEnabled = !string.IsNullOrWhiteSpace(path) && (File.Exists(path) || Directory.Exists(path));
+        open.Click += (_, _) => OpenPath(path, false);
+        actions.Children.Add(open);
+
+        panel.Children.Add(row);
+    }
+
+    /// <summary>存档和路径项放同一张卡里：它们本来就是同一类「去哪读写」的配置。</summary>
+    void AddArchiveRow(StackPanel panel)
+    {
+        var row = PathRow("存档 db.json", out var pathText, out var actions);
+        DbPathText = pathText;
+        DbPathText.Text = AppServices.Archive.DbPath ?? "未定位到 db.json";
+        DbPathText.ToolTip = DbPathText.Text;
+
+        var change = RowButton("更改");
+        change.Click += (_, _) => BtnChangeDb_Click(this, new RoutedEventArgs());
+        actions.Children.Add(change);
+
+        var open = RowButton("打开");
+        open.Click += (_, _) => OpenPath(AppServices.Archive.DbPath, true);
+        actions.Children.Add(open);
+
+        panel.Children.Add(row);
+    }
+
+    /// <summary>路径行骨架：名称 96 / 路径 * / 按钮 Auto。</summary>
+    Grid PathRow(string name, out System.Windows.Controls.TextBlock pathText, out StackPanel actions)
+    {
+        var row = new Grid { Margin = new Thickness(0, 5, 0, 5) };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(96) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        row.Children.Add(new TextBlock { Text = name, FontSize = UiMetrics.F12, VerticalAlignment = VerticalAlignment.Center });
 
-        var tb = new TextBlock
+        row.Children.Add(new System.Windows.Controls.TextBlock
         {
-            Text = (string.IsNullOrWhiteSpace(path) ? "未设置" : path) + (warn is null ? "" : "  ⚠"),
+            Text = name,
+            FontSize = UiMetrics.F11_5,
+            Foreground = (Brush)FindResource("TextSecondaryBrush"),
+            VerticalAlignment = VerticalAlignment.Center
+        });
+
+        pathText = new System.Windows.Controls.TextBlock
+        {
             FontFamily = new FontFamily("Consolas"),
             FontSize = UiMetrics.F11_5,
             TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center,
-            ToolTip = warn ?? path
+            Margin = new Thickness(0, 0, 8, 0)
         };
-        if (warn is not null) tb.Foreground = new SolidColorBrush(Color.FromRgb(0xE0, 0xA0, 0x30));
-        Grid.SetColumn(tb, 1);
-        row.Children.Add(tb);
+        Grid.SetColumn(pathText, 1);
+        row.Children.Add(pathText);
 
-        var btns = new StackPanel { Orientation = Orientation.Horizontal };
-        if (browseText is not null && browseAction is not null)
-        {
-            var b = new Wpf.Ui.Controls.Button { Content = browseText, Height = 26, Padding = new Thickness(10, 0, 10, 0), Margin = new Thickness(0, 0, 6, 0) };
-            b.Click += (_, _) => browseAction();
-            btns.Children.Add(b);
-        }
-        var open = new Wpf.Ui.Controls.Button { Content = "打开", Height = 26, Padding = new Thickness(10, 0, 10, 0) };
-        open.IsEnabled = !string.IsNullOrWhiteSpace(path) && (File.Exists(path) || Directory.Exists(path));
-        open.Click += (_, _) => OpenPath(path, false);
-        btns.Children.Add(open);
-        Grid.SetColumn(btns, 2);
-        row.Children.Add(btns);
-        panel.Children.Add(row);
+        actions = new StackPanel { Orientation = Orientation.Horizontal };
+        Grid.SetColumn(actions, 2);
+        row.Children.Add(actions);
+        return row;
     }
+
+    static Wpf.Ui.Controls.Button RowButton(string text) => new()
+    {
+        Content = text,
+        Height = 26,
+        Padding = new Thickness(10, 0, 10, 0),
+        Margin = new Thickness(6, 0, 0, 0)
+    };
 
     void BrowseRoot(bool official)
     {

@@ -115,6 +115,9 @@ public static class ThemeService
         res["StatusBadBrush"] = Brush(dark ? "#D65454" : "#B3261E");
         res["StatusIdleBrush"] = Brush(dark ? "#8A8F98" : "#6B7280");
         res["AccentBrush"] = Brush(dark ? "#0078D4" : "#0F6CBD");
+        // 强调色淡底：标题栏「离线模式」这类开关态图标按钮的选中底。
+        // 深色下白字压在透明蓝上会发灰，所以深浅用不同 alpha
+        res["AccentSoft"] = Brush(dark ? "#3D2E7DD1" : "#240F6CBD");
 
         // 日志级别专用（比状态色更亮/更深一档，小字号也要能扫）
         res["LogInfoBrush"] = Brush(dark ? "#DDE1E6" : "#3A4048");

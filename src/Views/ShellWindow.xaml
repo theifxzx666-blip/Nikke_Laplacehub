@@ -3,6 +3,7 @@
                  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                  xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
                  xmlns:local="clr-namespace:Laplacehub.Views"
+                 xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
                  Title="Laplacehub"
                  Icon="pack://application:,,,/Laplacehub;component/Resources/laplacehub.ico"
                  Height="820" Width="1320"
@@ -15,6 +16,148 @@
 
     <ui:FluentWindow.Resources>
         <local:LogLevelToBrushConverter x:Key="LogBrush" />
+
+        <!-- ══════ 标题栏图标按钮：32×32 透明底，悬停/按下靠浅色叠层给反馈 ══════ -->
+        <Style x:Key="TitleIconButton" TargetType="Button">
+            <Setter Property="Width" Value="32" />
+            <Setter Property="Height" Value="32" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}"
+                                CornerRadius="{StaticResource R6}" SnapsToDevicePixels="True">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource GlassHover}" />
+                                <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.72" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.38" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- 开关态版本（离线模式）：选中时强调色淡底 + 强调色图标 -->
+        <Style x:Key="TitleIconToggle" TargetType="ToggleButton">
+            <Setter Property="Width" Value="32" />
+            <Setter Property="Height" Value="32" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}"
+                                CornerRadius="{StaticResource R6}" SnapsToDevicePixels="True">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource GlassHover}" />
+                                <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource AccentSoft}" />
+                                <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.72" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- 弹层里的菜单行 -->
+        <Style x:Key="MenuRowButton" TargetType="Button">
+            <Setter Property="Height" Value="30" />
+            <Setter Property="Padding" Value="8,0,8,0" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}"
+                                CornerRadius="{StaticResource R6}" SnapsToDevicePixels="True">
+                            <ContentPresenter Margin="{TemplateBinding Padding}"
+                                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource GlassHover}" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.4" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- 侧栏「待处理」行：整行可点，悬停给底色 -->
+        <Style x:Key="TodoRow" TargetType="Border">
+            <Setter Property="CornerRadius" Value="{StaticResource R6}" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource GlassHover}" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- 日志抽屉表头：语义＝展开/折叠，所以整条都是 ToggleButton -->
+        <Style x:Key="LogHeaderToggle" TargetType="ToggleButton">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}"
+                                CornerRadius="{StaticResource R6}" Padding="4,0,4,0" SnapsToDevicePixels="True">
+                            <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource GlassHover}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- 侧栏小组标题 -->
+        <Style x:Key="SideLabel" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="{StaticResource F10_5}" />
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+            <Setter Property="LineHeight" Value="16" />
+            <Setter Property="LineStackingStrategy" Value="MaxHeight" />
+        </Style>
     </ui:FluentWindow.Resources>
 
     <Grid>
@@ -38,127 +181,150 @@
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
-            <!-- 标题栏：浅色下给一层实色底。浅色主题若让标题栏透明，背景图（暗图）会把白灰文字吞掉 -->
+            <!-- 标题栏：左＝常用动作（账号 / 刷新 / 离线 / 刷新客户端），右＝系统窗口按钮（原样）。
+                 不再放产品名与图标——铭牌已经挪到侧栏顶卡，标题栏再放一遍是重复。
+                 浅色下给一层实色底：浅色主题若让标题栏透明，背景图会把灰字吞掉。 -->
             <ui:TitleBar Grid.Row="0" Height="48" Background="{DynamicResource TitleBarBg}">
-                <!-- 不用 TitleBar.Icon：那个插槽是给 IconElement 的固定小格子，方图进去会被上下裁掉。
-                     改用 Header 自己排：圆角 Border + ImageBrush(UniformToFill) + 文字，尺寸完全受控。 -->
                 <ui:TitleBar.Header>
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,0,0">
-                        <Border Width="24" Height="24" CornerRadius="{StaticResource R6}" ClipToBounds="True">
-                            <Border.Background>
-                                <ImageBrush ImageSource="pack://application:,,,/Laplacehub;component/Resources/laplacehub_mark.png"
-                                            Stretch="UniformToFill" />
-                            </Border.Background>
-                        </Border>
-                        <TextBlock Text="Laplacehub" Margin="9,0,0,0" FontSize="{StaticResource F13}"
-                                   VerticalAlignment="Center" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0"
+                                shell:WindowChrome.IsHitTestVisibleInChrome="True">
+                        <Button x:Name="BtnAccount" Style="{StaticResource TitleIconButton}"
+                                Click="BtnAccount_Click" ToolTip="账号与存档">
+                            <ui:SymbolIcon Symbol="Person24" FontSize="{StaticResource F16}" />
+                        </Button>
+
+                        <Border Width="1" Height="18" Margin="6,0" Background="{DynamicResource GlassBorder}" />
+
+                        <Button x:Name="BtnRefreshAll" Style="{StaticResource TitleIconButton}"
+                                Click="BtnRefreshAll_Click" ToolTip="刷新数据（F5）">
+                            <ui:SymbolIcon Symbol="ArrowSync24" FontSize="{StaticResource F16}" />
+                        </Button>
+
+                        <ToggleButton x:Name="ChkOffline" Style="{StaticResource TitleIconToggle}"
+                                      Click="ChkOffline_Click"
+                                      ToolTip="离线模式：跳过所有联网检查，更新按钮置灰">
+                            <ui:SymbolIcon Symbol="WifiOff24" FontSize="{StaticResource F16}" />
+                        </ToggleButton>
+
+                        <Border Width="1" Height="18" Margin="6,0" Background="{DynamicResource GlassBorder}" />
+
+                        <Button x:Name="BtnReconnect" Style="{StaticResource TitleIconButton}"
+                                Click="BtnReconnect_Click" Visibility="Collapsed"
+                                ToolTip="让目标账号的客户端退回标题界面并重新登录，从而重新拉取刚改过的数据（等级 / 道具 / 装备词条 / 活动 / 突袭期次）。不用关客户端进程；在战斗中时建议打完这局再点。">
+                            <ui:SymbolIcon Symbol="DesktopSync24" FontSize="{StaticResource F16}" />
+                        </Button>
+
+                        <!-- 账号菜单：目标用户切换 / 重新登录 / 退出账号 -->
+                        <Popup x:Name="AccountPopup" PlacementTarget="{Binding ElementName=BtnAccount}"
+                               Placement="Bottom" StaysOpen="False" AllowsTransparency="True"
+                               PopupAnimation="Fade" VerticalOffset="6" HorizontalOffset="-4">
+                            <Border Width="236" Padding="6" CornerRadius="{StaticResource R10}"
+                                    Background="{DynamicResource DialogBg}"
+                                    BorderBrush="{DynamicResource GlassBorder}" BorderThickness="1">
+                                <Border.Effect>
+                                    <DropShadowEffect BlurRadius="16" ShadowDepth="2" Opacity="0.16" Color="Black" />
+                                </Border.Effect>
+                                <ScrollViewer MaxHeight="320" VerticalScrollBarVisibility="Auto"
+                                              HorizontalScrollBarVisibility="Disabled">
+                                    <StackPanel x:Name="AccountMenu" />
+                                </ScrollViewer>
+                            </Border>
+                        </Popup>
                     </StackPanel>
                 </ui:TitleBar.Header>
-                <ui:TitleBar.TrailingContent>
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,8,0">
-                        <TextBlock x:Name="CacheStatus" VerticalAlignment="Center"
-                                   FontSize="{StaticResource F12}" Margin="0,0,14,0"
-                                   Foreground="{DynamicResource TextSecondaryBrush}"
-                                   MaxWidth="220" TextTrimming="CharacterEllipsis"
-                                   ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"
-                                   Text="缓存：未载入" LineHeight="19" LineStackingStrategy="MaxHeight" />
-
-                        <!-- 高度不能低于 34：WPF-UI 的 ComboBox/TextBox 模板内边距较大，
-                             30/32 时内容区放不下 12.5px 字，上下会被裁掉 -->
-                        <ComboBox x:Name="UserBox" Width="190" Height="34"
-                                  VerticalContentAlignment="Center"
-                                  DisplayMemberPath="Display"
-                                  SelectionChanged="UserBox_SelectionChanged"
-                                  ToolTip="选择目标用户（GM 命令的 p1）" />
-
-                        <Button x:Name="BtnReconnect" Content="刷新客户端" Height="32" Padding="12,0"
-                                Margin="10,0,0,0" Click="BtnReconnect_Click" Visibility="Collapsed"
-                                ToolTip="让目标账号的客户端退回标题界面并重新登录，从而重新拉取你刚改过的数据（等级 / 道具 / 装备词条 / 活动 / 突袭期次）。不用关客户端进程；客户端在战斗中时建议打完这局再点。" />
-
-                        <CheckBox x:Name="ChkOffline" Content="离线" Height="32" FontSize="{StaticResource F12_5}"
-                                  VerticalAlignment="Center" Margin="10,0,0,0" Click="ChkOffline_Click"
-                                  ToolTip="开启后跳过所有联网检查，更新按钮置灰" />
-
-                        <Button x:Name="BtnLogin" Content="登录" Height="32" Width="72"
-                                Margin="6,0,0,0" Click="BtnLogin_Click" />
-
-                        <Button x:Name="BtnLogout" Content="退出" Height="32" Width="60"
-                                Margin="6,0,0,0" Visibility="Collapsed" Click="BtnLogout_Click" />
-                    </StackPanel>
-                </ui:TitleBar.TrailingContent>
             </ui:TitleBar>
 
             <!-- 主体 -->
-            <Grid Grid.Row="1" Margin="10,0,10,8">
+            <Grid Grid.Row="1" Margin="10,4,10,8">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
 
                 <!-- 侧边导航 -->
-                <Border Grid.Column="0" Width="172" CornerRadius="{StaticResource R12}"
+                <Border Grid.Column="0" Width="176" CornerRadius="{StaticResource R12}"
                         Background="{DynamicResource GlassPanel}"
                         BorderBrush="{DynamicResource GlassBorder}"
                         BorderThickness="1"
                         Padding="8,10">
                     <DockPanel>
-                        <!-- 品牌 / 状态：这里只显示状态，登录入口统一放右上角 -->
-                        <Border DockPanel.Dock="Top" CornerRadius="{StaticResource R6}" Padding="10,9" Margin="0,0,0,10"
+                        <!-- 铭牌 + 状态：铭牌＝图标 + 英文名 + 版本（版本读程序集，不手写） -->
+                        <Border DockPanel.Dock="Top" CornerRadius="{StaticResource R8}" Padding="10,9" Margin="0,0,0,10"
                                 Background="{DynamicResource GlassStrong}">
                             <StackPanel>
                                 <StackPanel Orientation="Horizontal">
-                                    <Border Width="32" Height="32" CornerRadius="{StaticResource R10}" BorderThickness="1"
+                                    <Border Width="30" Height="30" CornerRadius="{StaticResource R8}" BorderThickness="1"
                                             BorderBrush="{DynamicResource GlassBorder}" ClipToBounds="True">
                                         <Image Source="pack://application:,,,/Laplacehub;component/Resources/laplacehub_mark.png"
-                                               Width="32" Height="32"
+                                               Width="30" Height="30"
                                                RenderOptions.BitmapScalingMode="HighQuality" />
                                     </Border>
                                     <StackPanel Margin="9,0,0,0" VerticalAlignment="Center">
-                                        <TextBlock Text="LAPLACEHUB" FontSize="{StaticResource F13}" FontWeight="Bold"
+                                        <TextBlock Text="LAPLACEHUB" FontSize="{StaticResource F12_5}" FontWeight="Bold"
                                                    LineHeight="18" LineStackingStrategy="MaxHeight" />
-                                        <TextBlock Text="双端启动器 · GM 控制台" FontSize="{StaticResource F10}"
+                                        <TextBlock x:Name="EditionText" Text="v0.0.0" FontSize="{StaticResource F10_5}"
                                                    Foreground="{DynamicResource TextTertiaryBrush}"
                                                    Margin="0,1,0,0" LineHeight="15" LineStackingStrategy="MaxHeight" />
                                     </StackPanel>
                                 </StackPanel>
 
-                                <Border Height="1" Margin="0,9,0,8" Background="{DynamicResource GlassBorder}" />
+                                <Border Height="1" Margin="0,10,0,9" Background="{DynamicResource GlassBorder}" />
 
-                                <TextBlock Text="连接状态" FontSize="{StaticResource F10_5}" Foreground="{DynamicResource TextSecondaryBrush}" LineHeight="17" LineStackingStrategy="MaxHeight" />
+                                <TextBlock Text="连接状态" Style="{StaticResource SideLabel}" />
                                 <StackPanel Orientation="Horizontal" Margin="0,3,0,0">
                                     <Ellipse x:Name="ConnDot" Width="8" Height="8" Fill="{DynamicResource StatusBadBrush}"
                                              VerticalAlignment="Center" />
                                     <TextBlock x:Name="ConnState" Text="未连接" FontSize="{StaticResource F12_5}"
-                                               FontWeight="SemiBold" Margin="7,0,0,0" LineHeight="19" LineStackingStrategy="MaxHeight" />
+                                               FontWeight="SemiBold" Margin="7,0,0,0" TextTrimming="CharacterEllipsis"
+                                               LineHeight="19" LineStackingStrategy="MaxHeight" />
                                 </StackPanel>
+                                <!-- 只在没连上时给下一步提示；已连接时这行是废话 -->
                                 <TextBlock x:Name="ConnHint" Text="先启动服务端，再登录 GM"
-                                           FontSize="{StaticResource F10_5}" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap"
-                                           Margin="0,3,0,0" LineHeight="16" LineStackingStrategy="MaxHeight"  />
-                                <TextBlock x:Name="EnvState" Text="环境检查中…" FontSize="{StaticResource F11}"
-                                           Margin="0,7,0,0" Cursor="Hand" TextWrapping="Wrap"
-                                           MouseLeftButtonUp="EnvState_Click" />
+                                           FontSize="{StaticResource F10_5}" Foreground="{DynamicResource TextSecondaryBrush}"
+                                           TextWrapping="Wrap" Margin="0,3,0,0"
+                                           LineHeight="16" LineStackingStrategy="MaxHeight" />
+
+                                <Border x:Name="TodoRow" Style="{StaticResource TodoRow}" Margin="0,8,0,0"
+                                        Padding="6,5" MouseLeftButtonUp="EnvState_Click"
+                                        ToolTip="打开一键体检，逐项修复">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="待处理" Style="{StaticResource SideLabel}" VerticalAlignment="Center" />
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock x:Name="EnvState" Text="检查中…" FontSize="{StaticResource F11}"
+                                                       FontWeight="SemiBold" LineHeight="17" LineStackingStrategy="MaxHeight" />
+                                            <ui:SymbolIcon Symbol="ChevronRight24" FontSize="{StaticResource F10}"
+                                                           Margin="2,0,0,0"
+                                                           Foreground="{DynamicResource TextTertiaryBrush}" />
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
                             </StackPanel>
                         </Border>
 
-                        <!-- 底部操作 -->
+                        <!-- 底部：缓存摘要 + 设置（关于并入设置页，刷新数据搬到标题栏） -->
                         <StackPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
-                            <Button x:Name="BtnRefreshAll" Content="刷新数据  F5" Height="30"
-                                    HorizontalAlignment="Stretch" Margin="0,0,0,6"
-                                    ToolTip="重新拉取用户列表、重新定位存档，并重建全部页面（快捷键 F5）"
-                                    Click="BtnRefreshAll_Click" />
-                            <Button x:Name="BtnToggleLog" Content="显示日志" Height="30"
-                                    HorizontalAlignment="Stretch" Margin="0,0,0,6"
-                                    Click="BtnToggleLog_Click" />
-                            <Button x:Name="BtnAbout" Content="关于 / 赞助" Height="30"
-                                    HorizontalAlignment="Stretch"
-                                    ToolTip="作者、公会与赞助入口"
-                                    Click="BtnAbout_Click" />
+                            <TextBlock x:Name="CacheStatus" Text="缓存：未载入" Margin="3,0,3,6"
+                                       FontSize="{StaticResource F10_5}" Foreground="{DynamicResource TextTertiaryBrush}"
+                                       TextTrimming="CharacterEllipsis" LineHeight="15" LineStackingStrategy="MaxHeight"
+                                       ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
+                            <Button x:Name="BtnSettings" Height="30" HorizontalAlignment="Stretch"
+                                    Click="BtnSettings_Click" ToolTip="设置（外观 / 缓存 / 路径 / 账号）">
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                    <ui:SymbolIcon Symbol="Settings24" FontSize="{StaticResource F14}" VerticalAlignment="Center" />
+                                    <TextBlock Text="设置" FontSize="{StaticResource F12_5}" Margin="6,0,0,0"
+                                               VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
                         </StackPanel>
 
                         <!-- 导航列表 -->
                         <ScrollViewer x:Name="NavScroll" VerticalScrollBarVisibility="Auto"
                                       HorizontalScrollBarVisibility="Disabled"
-                                      Padding="0,0,14,0">
+                                      Padding="0,0,14,6">
                             <ScrollViewer.Resources>
                                 <!-- 细圆角滚动条：无箭头、无轨道，缩略图用主题次要色；悬停才显示 -->
                                 <Style TargetType="ScrollBar">
@@ -230,29 +396,45 @@
                 </Border>
             </Grid>
 
-            <!-- 日志抽屉 -->
+            <!-- 日志抽屉：表头本身就是折叠开关（语义＝展开/折叠），不再单独放一个远离日志的按钮 -->
             <Border x:Name="LogBar" Grid.Row="2" Margin="10,0,10,10" CornerRadius="{StaticResource R12}"
                     Background="{DynamicResource GlassPanel}"
                     BorderBrush="{DynamicResource GlassBorder}"
                     BorderThickness="1"
-                    Padding="12,4">
+                    Padding="8,3">
                 <DockPanel>
-                    <Grid DockPanel.Dock="Top" Height="30">
+                    <Grid DockPanel.Dock="Top" Height="32">
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
 
-                        <TextBlock Grid.Column="0" Text="日志" FontSize="{StaticResource F12}" FontWeight="SemiBold"
-                                   VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,10,0" LineHeight="19" LineStackingStrategy="MaxHeight" />
+                        <ToggleButton x:Name="LogToggle" Style="{StaticResource LogHeaderToggle}"
+                                      Checked="LogToggle_Changed" Unchecked="LogToggle_Changed"
+                                      ToolTip="展开 / 折叠运行日志">
+                            <DockPanel>
+                                <Path x:Name="LogArrow" DockPanel.Dock="Left" Width="9" Height="9"
+                                      Data="M 0 0 L 4 4 L 8 0" Stretch="None"
+                                      Stroke="{DynamicResource TextSecondaryBrush}" StrokeThickness="1.4"
+                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                      VerticalAlignment="Center" Margin="4,0,8,0">
+                                    <Path.RenderTransform>
+                                        <RotateTransform x:Name="LogArrowTurn" Angle="-90" CenterX="4" CenterY="2" />
+                                    </Path.RenderTransform>
+                                </Path>
+                                <TextBlock DockPanel.Dock="Left" Text="日志" FontSize="{StaticResource F12}" FontWeight="SemiBold"
+                                           VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}"
+                                           Margin="0,0,10,0" LineHeight="19" LineStackingStrategy="MaxHeight" />
+                                <TextBlock x:Name="LastLog" FontSize="{StaticResource F12}"
+                                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                           Foreground="{DynamicResource TextSecondaryBrush}" Text="就绪"
+                                           LineHeight="19" LineStackingStrategy="MaxHeight" />
+                            </DockPanel>
+                        </ToggleButton>
 
-                        <TextBlock Grid.Column="1" x:Name="LastLog" FontSize="{StaticResource F12}"
-                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
-                                   Foreground="{DynamicResource TextSecondaryBrush}" Text="就绪" LineHeight="19" LineStackingStrategy="MaxHeight" />
-
-                        <Button Grid.Column="2" x:Name="BtnClearLog" Content="清空" Height="24"
-                                Padding="10,0" VerticalAlignment="Center" Click="BtnClearLog_Click" />
+                        <Button Grid.Column="1" x:Name="BtnClearLog" Content="清空" Height="24"
+                                Padding="10,0" VerticalAlignment="Center" Margin="8,0,2,0"
+                                Click="BtnClearLog_Click" />
                     </Grid>
 
                     <!-- 底部抽屉复用日志表格：级别配色走主题资源，深浅两套都清楚 -->

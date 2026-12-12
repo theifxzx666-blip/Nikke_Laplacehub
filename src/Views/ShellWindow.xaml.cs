@@ -20,11 +20,14 @@ public partial class ShellWindow : FluentWindow
     private readonly Dictionary<string, (Border Host, RotateTransform Arrow, ToggleButton Header)> _groupViews = new();
     private NavItem? _selectedNav;
     private readonly Dictionary<string, FrameworkElement> _pageCache = [];
-    private bool _syncingUserBox;
 
     public ShellWindow()
     {
         InitializeComponent();
+
+        // 铭牌版本号读程序集，别再和 csproj 里手写的号脱节
+        EditionText.Text = "v" + SelfUpdateChecker.CurrentVersion;
+
         WpfUiDialogService.Attach(RootContentDialogHost);
         ToastService.Attach(RootSnackbar);
 
@@ -202,74 +205,199 @@ public partial class ShellWindow : FluentWindow
     {
         var s = AppServices.Session;
 
-        _syncingUserBox = true;
-        UserBox.ItemsSource = null;
-        UserBox.ItemsSource = s.Users;
-        UserBox.SelectedItem = s.CurrentUser;
-        UserBox.IsEnabled = s.IsLoggedIn;
-        _syncingUserBox = false;
-
-        // 用户名/UID 比下拉宽度长时鼠标悬停看全文，别让人猜被截掉的是什么
-        UserBox.ToolTip = s.CurrentUser is null
-            ? "选择目标用户（GM 命令的 p1）"
-            : $"当前用户：{s.CurrentUser.Display}（点开切换）";
-
         if (s.IsLoggedIn)
         {
             ConnState.Text = $"已连接 · {s.Users.Count} 个用户";
-            ConnHint.Text = "已连接 GM";
+            // 连上了就不需要再教「先启动服务端」——这行只在没连上时才有信息量
+            ConnHint.Visibility = Visibility.Collapsed;
             ConnDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "StatusOkBrush");
         }
         else if (LauncherState.GmConnecting)
         {
             ConnState.Text = "连接中…";
             ConnHint.Text = "正在连接 GM";
+            ConnHint.Visibility = Visibility.Visible;
             ConnDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "StatusWarnBrush");
         }
         else if (!string.IsNullOrWhiteSpace(LauncherState.GmError))
         {
             ConnState.Text = "连接失败";
             ConnHint.Text = "连接失败：" + LauncherState.GmError;
+            ConnHint.Visibility = Visibility.Visible;
             ConnDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "StatusWarnBrush");
         }
         else
         {
             ConnState.Text = "未连接";
-            ConnHint.Text = LauncherState.ServerReady ? "服务端已就绪，右上角登录 GM" : "先启动服务端，再登录 GM";
+            ConnHint.Text = LauncherState.ServerReady ? "服务端已就绪，点头像登录 GM" : "先启动服务端，再登录 GM";
+            ConnHint.Visibility = Visibility.Visible;
             ConnDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "StatusBadBrush");
         }
-        BtnLogin.Content = s.IsLoggedIn ? "重登" : "登录";
-        BtnLogout.Visibility = s.IsLoggedIn ? Visibility.Visible : Visibility.Collapsed;
+
         BtnReconnect.Visibility = s.IsLoggedIn ? Visibility.Visible : Visibility.Collapsed;
         BtnReconnect.IsEnabled = s.CurrentUser is not null;
+        BtnAccount.ToolTip = s.IsLoggedIn
+            ? $"账号与存档 · {s.CurrentUser?.Display ?? "未选目标用户"}"
+            : "登录 GM";
+
+        RefreshAccountMenu();
         ApplyGates();
     }
+
+    // ───────────────────────────── 账号菜单 ─────────────────────────────
+
+    /// <summary>
+    /// 标题栏头像下拉：目标账号切换 / 重新登录 / 退出账号。
+    /// 以前这几件事摊在标题栏右侧（一个 190px 下拉 + 两个按钮），把常用图标挤到了右边，
+    /// 现在统一收进头像菜单，标题栏只留图标。
+    /// </summary>
+    private void RefreshAccountMenu()
+    {
+        if (AccountMenu is null) return;
+        AccountMenu.Children.Clear();
+        var s = AppServices.Session;
+
+        if (!s.IsLoggedIn)
+        {
+            AccountMenu.Children.Add(MenuCaption("尚未登录"));
+            AccountMenu.Children.Add(MenuRow("登录 GM…", SymbolRegular.Person24, () =>
+            {
+                AccountPopup.IsOpen = false;
+                ShowLogin();
+            }));
+            AccountMenu.Children.Add(MenuDivider());
+            AccountMenu.Children.Add(MenuRow("设置…", SymbolRegular.Settings24, OpenSettings, enabled: true, openFirst: true));
+            return;
+        }
+
+        AccountMenu.Children.Add(MenuCaption($"目标账号 · {s.Users.Count} 个存档"));
+        foreach (var user in s.Users)
+        {
+            var current = s.CurrentUser is not null && user.Id == s.CurrentUser.Id;
+            AccountMenu.Children.Add(MenuRow(user.Display,
+                current ? SymbolRegular.CheckmarkCircle24 : SymbolRegular.Person24,
+                () => SetTargetUser(user),
+                highlight: current, openFirst: true));
+        }
+
+        AccountMenu.Children.Add(MenuDivider());
+        AccountMenu.Children.Add(MenuRow("重新登录 GM…", SymbolRegular.ArrowSync24, () =>
+        {
+            AccountPopup.IsOpen = false;
+            ShowLogin();
+        }));
+        AccountMenu.Children.Add(MenuRow("刷新客户端数据", SymbolRegular.DesktopSync24, async () =>
+        {
+            AccountPopup.IsOpen = false;
+            await ForceReconnectAsync();
+        }));
+        AccountMenu.Children.Add(MenuRow("退出账号", SymbolRegular.SignOut24, () =>
+        {
+            AccountPopup.IsOpen = false;
+            AppServices.Session.Invalidate();
+            RefreshSessionUi();
+        }, danger: true));
+    }
+
+    private void BtnAccount_Click(object sender, RoutedEventArgs e)
+    {
+        RefreshAccountMenu();
+        AccountPopup.IsOpen = !AccountPopup.IsOpen;
+    }
+
+    private void SetTargetUser(GameUser? user)
+    {
+        AccountPopup.IsOpen = false;
+        AppServices.Session.SetCurrentUser(user);
+        AppServices.SaveSettings();
+        AppServices.Log.Info(user is null ? "已取消目标用户" : $"目标用户切换为 {user.Display}");
+        RefreshSessionUi();
+    }
+
+    private System.Windows.Controls.TextBlock MenuCaption(string text) => new()
+    {
+        Text = text,
+        FontSize = UiMetrics.F10_5,
+        Foreground = (Brush)FindResource("TextTertiaryBrush"),
+        Margin = new Thickness(8, 4, 8, 4),
+        TextTrimming = TextTrimming.CharacterEllipsis
+    };
+
+    private Border MenuDivider() => new()
+    {
+        Height = 1,
+        Margin = new Thickness(4, 5, 4, 5),
+        Background = (Brush)FindResource("GlassBorder")
+    };
+
+    private System.Windows.Controls.Button MenuRow(string text, SymbolRegular icon, Action act,
+        bool danger = false, bool highlight = false, bool enabled = true, bool openFirst = false)
+    {
+        var content = new DockPanel { LastChildFill = true };
+        var glyph = new SymbolIcon { Symbol = icon, FontSize = UiMetrics.F14, VerticalAlignment = VerticalAlignment.Center };
+        glyph.SetResourceReference(System.Windows.Controls.Control.ForegroundProperty,
+            danger ? "StatusBadBrush" : highlight ? "AccentBrush" : "TextSecondaryBrush");
+        content.Children.Add(glyph);
+
+        var label = new System.Windows.Controls.TextBlock
+        {
+            Text = text,
+            FontSize = UiMetrics.F12_5,
+            Margin = new Thickness(9, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            ToolTip = text
+        };
+        if (danger) label.SetResourceReference(System.Windows.Controls.Control.ForegroundProperty, "StatusBadBrush");
+        content.Children.Add(label);
+
+        var button = new System.Windows.Controls.Button
+        {
+            Style = (Style)FindResource("MenuRowButton"),
+            Content = content,
+            IsEnabled = enabled,
+            ToolTip = text
+        };
+        if (highlight) button.SetResourceReference(System.Windows.Controls.Control.BackgroundProperty, "AccentSoft");
+        button.Click += (_, _) =>
+        {
+            if (openFirst) AccountPopup.IsOpen = false;
+            act();
+        };
+        return button;
+    }
+
+    private void OpenSettings()
+    {
+        var target = _nav.FirstOrDefault(n => n.Id.Equals("settings", StringComparison.OrdinalIgnoreCase));
+        if (target is not null) ShowPage(target);
+    }
+
+    private void BtnSettings_Click(object sender, RoutedEventArgs e) => OpenSettings();
+
 
     /// <summary>
     /// 让目标账号的客户端退回标题界面（会话失效），重新登录后会重新拉取数据。
     /// 固定用「会话失效」这一种方式：客户端对 kicked-session 的反应就是回标题，另两种只会重试不刷新。
     /// </summary>
-    private async void BtnReconnect_Click(object sender, RoutedEventArgs e)
+    private async void BtnReconnect_Click(object sender, RoutedEventArgs e) => await ForceReconnectAsync();
+
+    /// <summary>
+    /// 让目标账号的客户端退回标题界面（会话失效），重新登录后会重新拉取数据。
+    /// 固定用「会话失效」这一种方式：客户端对 kicked-session 的反应就是回标题，另两种只会重试不刷新。
+    /// 标题栏图标与头像菜单里的「刷新客户端数据」都走这里。
+    /// </summary>
+    private async Task ForceReconnectAsync()
     {
         if (AppServices.Session.CurrentUser is null)
         {
-            AppServices.Log.Warn("请先在右上角选择目标用户");
+            AppServices.Log.Warn("请先在标题栏头像菜单里选择目标用户");
             return;
         }
 
         BtnReconnect.IsEnabled = false;
         try { await AppServices.Session.ForceReconnectAsync(10, "alert"); }
         finally { BtnReconnect.IsEnabled = true; }
-    }
-
-    private void UserBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_syncingUserBox) return;
-
-        var user = UserBox.SelectedItem as GameUser;
-        AppServices.Session.SetCurrentUser(user);
-        AppServices.SaveSettings();
-        AppServices.Log.Info(user is null ? "已取消目标用户" : $"目标用户切换为 {user.Display}");
     }
 
     private async void BtnRefreshAll_Click(object sender, RoutedEventArgs e) => await RefreshAllAsync();
@@ -394,13 +522,18 @@ public partial class ShellWindow : FluentWindow
         if (r is null)
         {
             // 自检没回来（超时/异常）也不要一直卡在「检查中」，给个可点的兜底文案
-            EnvState.Text = "环境未检测 · 点此体检";
+            EnvState.Text = "未检测";
             EnvState.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty, "StatusWarnBrush");
+            TodoRow.ToolTip = "环境检查未完成，点此重新体检";
             return;
         }
-        EnvState.Text = r.AllOk ? "环境正常" : $"{r.IssueCount} 项待处理";
+        // 侧栏宽度只够放结论，问题明细在体检窗口里；这里保持「一个数字」不啰嗦
+        EnvState.Text = r.AllOk ? "无" : $"{r.IssueCount} 项";
         EnvState.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty,
             r.AllOk ? "TextSecondaryBrush" : "StatusWarnBrush");
+        TodoRow.ToolTip = r.AllOk
+            ? "环境正常，点此查看体检详情"
+            : $"{r.IssueCount} 项待处理，点此打开一键体检逐项修复";
     }
 
     private void EnvState_Click(object sender, System.Windows.Input.MouseButtonEventArgs e)
@@ -449,8 +582,6 @@ public partial class ShellWindow : FluentWindow
         AppServices.Log.Info(summary, "kill all processes");
         AppServices.Dialog.Info(this, "一键结束", summary);
     }
-    private void BtnLogin_Click(object sender, RoutedEventArgs e) => ShowLogin();
-
     private async Task TryAutoConnectAsync()
     {
         if (AppServices.Session.IsLoggedIn) return;
@@ -480,12 +611,6 @@ public partial class ShellWindow : FluentWindow
         {
             LauncherState.SetGmConnecting(false);
         }
-    }
-
-    private void BtnLogout_Click(object sender, RoutedEventArgs e)
-    {
-        AppServices.Session.Invalidate();
-        RefreshSessionUi();
     }
 
     // ───────────────────────────── 导航 ─────────────────────────────
@@ -690,7 +815,7 @@ public partial class ShellWindow : FluentWindow
         {
             var selected = id.Equals(item.Id, StringComparison.OrdinalIgnoreCase);
             button.Background = selected
-                ? new SolidColorBrush(Color.FromArgb(52, 0, 120, 212))
+                ? (Brush)FindResource("AccentSoft")
                 : Brushes.Transparent;
             if (selected) button.Foreground = (Brush)FindResource("TextFillColorPrimaryBrush");
             else button.ClearValue(ForegroundProperty);
@@ -753,15 +878,14 @@ public partial class ShellWindow : FluentWindow
         LastLog.Text = $"{entry.TimeText}  {entry.Text}";
     }
 
-    private void BtnAbout_Click(object sender, RoutedEventArgs e) => AboutDialogs.ShowAbout(this);
-
-    private void BtnToggleLog_Click(object sender, RoutedEventArgs e)
+    /// <summary>日志抽屉的展开/折叠：表头本身就是开关，箭头跟着转，不再有一个远离日志的独立按钮。</summary>
+    private void LogToggle_Changed(object sender, RoutedEventArgs e)
     {
-        bool showing = LogList.Visibility == Visibility.Visible;
-        LogList.Visibility = showing ? Visibility.Collapsed : Visibility.Visible;
-        BtnToggleLog.Content = showing ? "显示日志" : "隐藏日志";
+        bool expand = LogToggle.IsChecked == true;
+        LogList.Visibility = expand ? Visibility.Visible : Visibility.Collapsed;
+        if (LogArrowTurn is not null) LogArrowTurn.Angle = expand ? 0 : -90;
 
-        if (!showing && LogList.Items.Count > 0)
+        if (expand && LogList.Items.Count > 0)
             LogList.ScrollIntoView(LogList.Items[^1]);
     }
 
@@ -802,7 +926,7 @@ public partial class ShellWindow : FluentWindow
         UpdateCacheStatus();
     }
 
-    /// <summary>刷新顶部缓存状态文案（预载入完成后调用）。</summary>
+    /// <summary>刷新侧栏缓存摘要（预载入完成后调用）。侧栏只有 150px 宽，文案要短。</summary>
     public void UpdateCacheStatus()
     {
         int total = 0, loaded = 0;
@@ -820,7 +944,10 @@ public partial class ShellWindow : FluentWindow
 
         CacheStatus.Text = loaded == 0
             ? "缓存：未载入"
-            : $"缓存：{loaded}/{total} 类 · {(latest is null ? "" : Ago(latest.Value))}";
+            : $"缓存 {loaded}/{total} · {(latest is null ? "已就绪" : Ago(latest.Value))}";
+        CacheStatus.ToolTip = loaded == 0
+            ? "尚未预载入游戏数据；首次进入页面时逐项拉取"
+            : $"{loaded}/{total} 类游戏数据已缓存，最近一次 {Ago(latest ?? DateTime.Now)}";
     }
 
     private static string Ago(DateTime t)

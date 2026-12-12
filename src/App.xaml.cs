@@ -187,6 +187,7 @@ public partial class App : Application
         // 单实例 + 旧版进程保护；--selftest / --shot 是诊断路径，不抢正式实例。
         var diagnostic = e.Args.Contains("--selftest", StringComparer.OrdinalIgnoreCase)
             || e.Args.Contains("--shot", StringComparer.OrdinalIgnoreCase)
+            || e.Args.Contains("--ui-check", StringComparer.OrdinalIgnoreCase)
             || e.Args.Contains("--dialog-demo", StringComparer.OrdinalIgnoreCase)
             || e.Args.Contains("--hosts-demo", StringComparer.OrdinalIgnoreCase)
             || e.Args.Contains("--check-demo", StringComparer.OrdinalIgnoreCase)
