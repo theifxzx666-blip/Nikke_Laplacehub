@@ -51,11 +51,11 @@ WinForms 那版仍留在 `02_工位\50_客户端运维\双服切换\`，作为�
 - [x] B7 空 catch 32 → 0（全部改为带日志的 catch；门禁新增 `empty_catch` 指标）
 - [ ] B8 任务模型覆盖体检 / 更新检查 / 扫描路径
 - [x] B9 服务端日志增量读（LogTail：只读新增，首次回看 256KB；CPU 1.61%→0.05%）
-- [ ] B10 集成测试 + FlaUI 冒烟入自动化
+- [x] B10 集成测试 + FlaUI 冒烟（79 用例；冒烟用 LH_SMOKE_EXE 显式触发）
 
 **P2 · 长期**
 - [ ] B11 Velopack 更新链（替 SelfUpdater 605 行）
-- [ ] B12 CI（build / test / gate / publish）
+- [x] B12 CI（build/test/gate 已绿；tag/手动触发打包 artifact）
 - [ ] B13 MVVM 切片迁移（UpdatePage / ShellWindow / GearsView）
 - [ ] B14 arm64 / 代码签名 / 安装包
 - [ ] B15 诊断指标与 Job 历史页
@@ -514,6 +514,8 @@ WinForms 那版仍留在 `02_工位\50_客户端运维\双服切换\`，作为�
 | CHG-20261212-22 | B5 冷启动优化（R2R） | 打包/启动 | P1 | **已完成（12:56）** | 干净目录 4.34→2.78s；部署路径 4.3→3.6s；包 +6.7MB | 去掉 `PublishReadyToRun` 即回退 |
 | CHG-20261212-23 | 发布 v1.39.0 | 发布 | P0 | **已完成（13:03）** | Release latest v1.39.0（zip 71,067,910B + manifest，sha `d2dcd59b…`） | 删 Release / 回退部署 exe |
 | CHG-20261212-24 | B9 服务端日志增量读 | 日志/性能 | P1 | **已完成（13:18）** | 空闲 CPU 1.61%→0.05%，WS 481→306MB；4 条单测 | 换回全量读（不推荐） |
+| CHG-20261212-25 | B12 GitHub Actions CI | CI | P1 | **已完成（13:40）** | 每次 push 自动 build/test/gate；tag 打包 artifact；两次绿 | 删 workflow 即回退 |
+| CHG-20261212-26 | B10 集成测试 + FlaUI 冒烟 | 测试 | P1 | **已完成（13:42）** | 安装链回环测试 2 条 + FlaUI 冒烟；79 用例 | 移除 FlaUI 包即回退 |
 
 ### 普查方法备忘（下次直接复用）
 
@@ -782,3 +784,19 @@ UI 基座与模糊卡片：Tokens 抽取、WPF-UI 原生 Card/ContentDialog/Snac
 | 单测 | 4 条：增量、半行等待、截断重置、大文件只读尾部 |
 | 实测 | 部署机（console.log 54MB）：空闲 CPU **1.61% → 0.05%**，工作集 **481MB → 306MB**；日志页仍正常滚动 |
 | 门禁 | build 0 警告；76/76；gate 全 0 |
+
+---
+
+## 2026-12-12 下午 · B12 CI + B10 测试体系（CHG-20261212-25/26，已完成）
+
+### B12 GitHub Actions
+
+- `.github/workflows/ci.yml`：push/PR → `dotnet restore` → `build -warnaserror` → `dotnet test` → `架构体检 --gate`；tag `v*` 或手动触发 → `发布.ps1` 打包并上传 artifact（zip + manifest）。
+- 首次运行失败：Windows runner 默认 cp1252，Python 打印中文 `UnicodeEncodeError`；已在脚本里 `reconfigure(encoding="utf-8")`，workflow 加 `PYTHONUTF8=1/PYTHONIOENCODING=utf-8`。
+- 验证：`a323ecb` 与 `42ec596` 两次 run **success**（run 48936893557 / 48937387452）。
+
+### B10 测试体系
+
+- `InstallChainTests`：TcpListener 回环 HTTP 供 `/base.zip`、`/patches.zip` → `ClientManager.InstallAsync` → 校验解压文件、`.laplacehub-client.json`、`UPD-5000 安装完成`；sha 错误用例断言抛异常。
+- `SmokeTests`（FlaUI.UIA3 5.0.0）：仅当 `LH_SMOKE_EXE` 显式指定时启动真实 exe 并断言窗口标题，CI 默认跳过；本地实测通过（3s）。
+- 用例总数 **79**（76 + 2 安装链 + 1 冒烟）。
