@@ -535,7 +535,7 @@ WinForms 那版仍留在 `02_工位\50_客户端运维\双服切换\`，作为�
 | CHG-20261213-42 | 客户端体验整改 批 1（BUG-01~05 / OPT-01） | 启动页/设置页/体检/更新页 | P0 | **已完成（03:40）** | 官服 hosts 权限给结论+一键提权（`ENV-1001`）；「安全·更新源」→「安全·补丁完整性」；环境横幅带代码/可跳转/关掉不重弹；浅色背景图可见 + 修 Win11 白底；滑块实时预览 + 350ms 防抖；进版更页只检一轮；客户端清单超时不算环境坏 | 回退点：`HostsManager.Save` 去掉 catch、`ApplyBackground` 恢复 0.22 分支、`UpdatePage` 恢复 `CheckSelectedAsync`；批 2/3 未做 |
 | CHG-20261213-43 | 客户端体验整改 批 2（外壳与信息架构） | ShellWindow / SettingsView / LaunchPage | P1 | **已完成（04:20）** | 标题栏改 icon 区（账号菜单/刷新/离线/刷新客户端，右侧留给系统按钮）；侧栏铭牌=图标+`LAPLACEHUB`+程序集版本；状态块只留连接状态+待处理；左下三连→「设置」、关于入设置页；日志表头整条折叠开关；设置页按「标题→分组→卡片」重排成 5 组、路径升主卡带「浏览/打开」；顺带修环境横幅压住「启动」标题；新增 `--ui-check`（不抢锁、不自动退出） | 回退点：`ShellWindow.xaml` 标题栏段、`RefreshAccountMenu`、`LogToggle_Changed`、`SettingsView.xaml` 整文件；批 3（版更页重排 + 检测性能）未做 |
 
-| CHG-20261213-44 | 客户端体验整改 批 3（版更页重排 + 检测性能） | UpdatePage / ClientManager / JobManager | P1 | **已完成（04:45）** | UI-03：按钮按主/修/危三组、进度区独立成单任务下载管理器（阶段/速率/剩余/取消，空闲只留一行摘要）；OPT-02：清单 60s 内存缓存 + 时间戳绕 CDN + ETag 条件请求，面板显式列出「清单版本/清单生成时间/上次检测」，服务端静态缓存加文件数与大小校验；146 测试绿、gate 通过、真机起窗正常 | 回退点：`UpdatePage.Downloads.cs` 整文件删除、`AddActions` 退回 `AddButtons`、`ClientManager.LoadManifestAsync` 去掉缓存参数 |
+| CHG-20261213-44 | 客户端体验整改 批 3（版更页重排 + 检测性能） | UpdatePage / ClientManager / JobManager | P1 | **已完成（04:45）· 已上线 v1.40.8** | UI-03：按钮按主/修/危三组、进度区独立成单任务下载管理器（阶段/速率/剩余/取消，空闲只留一行摘要）；OPT-02：清单 60s 内存缓存 + 时间戳绕 CDN + ETag 条件请求，面板显式列出「清单版本/清单生成时间/上次检测」，服务端静态缓存加文件数与大小校验；146 测试绿、gate 通过、真机起窗正常 | 回退点：`UpdatePage.Downloads.cs` 整文件删除、`AddActions` 退回 `AddButtons`、`ClientManager.LoadManifestAsync` 去掉缓存参数 |
 
 ### 普查方法备忘（下次直接复用）
 
@@ -1239,3 +1239,42 @@ DSH 侧把剩余待办收到只剩 B13（MVVM 切片）与 B14（签名/arm64）
 - **服务端「外部安装」的主操作从「重新安装」改成「接管」**：重装是破坏性动作（覆盖目录），不该占主位。
 - **补丁区按钮降级为描边**：否则「更新」与「一键打补丁」两个实心蓝同屏，主次又糊了。
 - **服务端更新挂上 JobHandle**：原来 `UpdatePipeline` 没有 job，底部取消按钮永远禁用；pipeline 自带「步骤边界检查 token」，挂上去后取消落在步骤之间，不会留半状态。
+
+---
+
+## 2026-12-13 05:35 · v1.40.8 正式发布（Release 已上线）
+
+批 1 / 批 2 / 批 3 与可观测性补强一起发出去，`v1.40.8` 现为 Latest。
+
+**发布内容**（tag `v1.40.8`，非草稿，8 个资产）
+
+| 资产 | 大小 (B) | 用途 |
+| :--- | ---: | :--- |
+| `Laplacehub-v1.40.8-win-x64.zip` | 72,475,023 | 便携版；`manifest.json` 记的就是它，sha256 `3e0770af…` |
+| `manifest.json` | 1,736 | 自更新清单（zip size/sha256 + 两个镜像） |
+| `Laplacehub-win-Setup.exe` | 83,415,918 | 安装版 |
+| `Laplacehub-win-Portable.zip` | 75,505,185 | Velopack 便携包 |
+| `Laplacehub-1.40.8-full.nupkg` | 75,703,662 | 整包 |
+| `Laplacehub-1.40.8-delta.nupkg` | 1,258,261 | **1.40.7 → 1.40.8** 增量（0005 patched / 0264 unchanged） |
+| `releases.win.json` / `assets.win.json` | 745 / 271 | Velopack 元数据 |
+
+**delta 基准这次是对的**：打 vpk 前先往 `20_交付\velopack-1.40.8\` 塞 `Laplacehub-1.40.7-full.nupkg` 当种子（线上 Latest 是 1.40.7），日志确认 `Building delta 1.40.7 -> 1.40.8`。上一版就是这里踩过：种子放成未发布的本地产物，线上用户只能吃 75MB 整包。
+
+**流程**（照 1.40.7 的经验固化）
+
+1. `发布.ps1`（不带 `-Upload`）→ `临时车间\publish` 单文件产物 + `临时车间\release\1.40.8\` 的 zip 与 manifest。
+2. `--selftest` 验 publish 产物：62 项全过（单文件包历史上有「进程活着没窗口」的坑，发之前必须跑）。
+3. 种子 + `打包Velopack.ps1 -OutDir 20_交付\velopack-1.40.8`。
+4. `gh release create v1.40.8 --draft` + `--notes-file`（中文长文案写文件，不进 shell 参数）。
+5. **逐个** `gh release upload --clobber`，先小后大（zip → full → Portable → Setup），每次上传后 `gh release view --json assets` 核对 size。
+6. `gh release edit v1.40.8 --draft=false`，再查 `isDraft`。
+
+**验证**
+
+- `gh release list` 首位 `Laplacehub v1.40.8  Latest`；`isDraft=false / isPrerelease=false`。
+- 远端 `releases/latest/download/manifest.json`：version `1.40.8`、asset size `72475023`、sha256 `3e0770af…`，与本地 zip 一致。
+- 远端 zip HEAD `Content-Length: 72475023`；`releases.win.json` 可下载且三个包条目（1.40.8 full / 1.40.8 delta / 1.40.7 full）齐全。
+- 8 个资产 size 与本地文件逐一匹配。
+- 产物已归档 `20_交付\`：`Laplacehub-v1.40.8-win-x64.zip`、`manifest-1.40.8.json`、`velopack-1.40.8\`（临时车间清了也不丢）。
+
+**未处理（等用户点头，不在本次发布范围）**：`校验工位结构.py` 报 `EpinelPS-Dev / EpinelPS-Patched / EpinelPS-运维 / 临时车间` 未登记——是 `50_客户端运维\` 下 12-11 起就有的子目录，`临时车间` 堆了 107MB 前序会话产物。要么登记进 AGENTS.md §4.1 形态表，要么归档，待用户选。
