@@ -23,7 +23,7 @@ public sealed class CheckReportWindow : Window
     readonly ObservableCollection<Row> _rows = new();
     readonly TextBlock _repairState = new()
     {
-        FontSize = 11.5,
+        FontSize = UiMetrics.F11_5,
         Opacity = 0.75,
         VerticalAlignment = VerticalAlignment.Center,
         TextTrimming = TextTrimming.CharacterEllipsis
@@ -59,11 +59,11 @@ public sealed class CheckReportWindow : Window
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-        var title = new TextBlock { Text = "一键体检", FontSize = 20, FontWeight = FontWeights.SemiBold };
+        var title = new TextBlock { Text = "一键体检", FontSize = UiMetrics.F20, FontWeight = FontWeights.SemiBold };
         _sub = new TextBlock
         {
             Text = $"环境：{cfg.PrivateRoot ?? "未配置"} · 只读检查，不改 hosts/证书/配置",
-            FontSize = 11,
+            FontSize = UiMetrics.F11,
             Opacity = 0.85,
             Margin = new Thickness(0, 4, 0, 12),
             TextWrapping = TextWrapping.Wrap
@@ -84,7 +84,7 @@ public sealed class CheckReportWindow : Window
             AlternatingRowBackground = (Brush)Th("SubtleFillColorSecondaryBrush", new SolidColorBrush(Color.FromRgb(33, 36, 42))),
             Foreground = Th("TextFillColorPrimaryBrush", Brushes.White),
             BorderThickness = new Thickness(0),
-            FontSize = 12,
+            FontSize = UiMetrics.F12,
             ItemsSource = _rows
         };
         grid.Columns.Add(new DataGridTextColumn { Header = "检查项", Binding = new System.Windows.Data.Binding("Item"), Width = 170 });
@@ -98,7 +98,7 @@ public sealed class CheckReportWindow : Window
         {
             Margin = new Thickness(0, 10, 0, 0),
             Padding = new Thickness(12, 8, 12, 8),
-            CornerRadius = new CornerRadius(8),
+            CornerRadius = new CornerRadius(UiMetrics.R8),
             Background = (Brush)Th("CardBackgroundFillColorDefaultBrush", new SolidColorBrush(Color.FromRgb(26, 29, 35))),
             BorderBrush = (Brush)Th("CardStrokeColorDefaultBrush", new SolidColorBrush(Color.FromRgb(52, 56, 64))),
             BorderThickness = new Thickness(1)
@@ -356,7 +356,7 @@ public sealed class CheckReportWindow : Window
         Content = text,
         Height = 28,
         Padding = new Thickness(12, 0, 12, 0),
-        FontSize = 11.5,
+        FontSize = UiMetrics.F11_5,
         Margin = new Thickness(8, 0, 0, 0),
         IsEnabled = enabled,
         Background = Brushes.Transparent,

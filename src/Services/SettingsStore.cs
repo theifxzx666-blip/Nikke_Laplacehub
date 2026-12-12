@@ -46,7 +46,7 @@ public sealed class GmSettings
     public double BackgroundDim { get; set; } = 45;
 
     /// <summary>纯色背景（#RRGGBB）。</summary>
-    public string BackgroundColor { get; set; } = "#1B1B1F";
+    public string BackgroundColor { get; set; } = Laplacehub.Services.ThemeService.DefaultSolidBackground;
 
     /// <summary>缓存有效期（天）。</summary>
     public int CacheDays { get; set; } = 7;

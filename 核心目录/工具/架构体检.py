@@ -40,6 +40,8 @@ UI_NAMESPACES = ("System.Windows", "System.Windows.Controls", "Wpf.Ui")
 
 # 允许出现原始色值/字号的文件（设计 token 的唯一出处）
 TOKEN_FILES = {"App.xaml", "Services/ThemeService.cs"}
+# 非桌面 UI 的颜色常量（新闻页注入的 CSS），不计入 ui_hex 漂移
+EXEMPT_UI_FILES = {"Core/NewsRepair.cs"}
 
 PATTERNS = {
     "empty_catch": re.compile(r"catch\s*(\([^)]*\))?\s*\{\s*\}"),
@@ -122,7 +124,7 @@ def build(root: Path) -> Report:
         total = 0
         for rel, t in texts.items():
             # 色值/字号/圆角的「唯一定义处」：主题字典与 ThemeService 允许出现原始值
-            if key.startswith("ui_") and rel in TOKEN_FILES:
+            if key.startswith("ui_") and (rel in TOKEN_FILES or rel in EXEMPT_UI_FILES):
                 continue
             total += len(rx.findall(t))
         rep.counts[key] = total

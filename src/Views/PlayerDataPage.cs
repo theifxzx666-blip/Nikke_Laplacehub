@@ -22,10 +22,10 @@ public sealed class PlayerDataPage : UserControl
     readonly TextBox _synchro = NumBox(120);
     readonly TextBox _chapter = NumBox(90);
     readonly TextBox _stage = NumBox(90);
-    readonly CheckBox _relogin = new() { Content = "保存后让客户端重登", FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
-    readonly TextBlock _currentStage = new() { FontSize = 12, Opacity = 0.7, VerticalAlignment = VerticalAlignment.Center };
-    readonly TextBlock _savePath = new() { FontSize = 11, Opacity = 0.78, TextTrimming = TextTrimming.CharacterEllipsis };
-    readonly TextBlock _state = new() { FontSize = 12, Opacity = 0.75, VerticalAlignment = VerticalAlignment.Center };
+    readonly CheckBox _relogin = new() { Content = "保存后让客户端重登", FontSize = UiMetrics.F12, VerticalAlignment = VerticalAlignment.Center };
+    readonly TextBlock _currentStage = new() { FontSize = UiMetrics.F12, Opacity = 0.7, VerticalAlignment = VerticalAlignment.Center };
+    readonly TextBlock _savePath = new() { FontSize = UiMetrics.F11, Opacity = 0.78, TextTrimming = TextTrimming.CharacterEllipsis };
+    readonly TextBlock _state = new() { FontSize = UiMetrics.F12, Opacity = 0.75, VerticalAlignment = VerticalAlignment.Center };
     readonly StackPanel _currencyRows = new();
     readonly Dictionary<string, TextBox> _currencyInputs = new();
 
@@ -42,16 +42,16 @@ public sealed class PlayerDataPage : UserControl
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var titles = new StackPanel();
-        titles.Children.Add(new TextBlock { Text = "玩家数据管理", FontSize = 22, FontWeight = FontWeights.SemiBold });
+        titles.Children.Add(new TextBlock { Text = "玩家数据管理", FontSize = UiMetrics.F22, FontWeight = FontWeights.SemiBold });
         titles.Children.Add(new TextBlock
         {
             Text = "改的是本地存档（EpinelPS\\db.json）。每次写入前自动备份到 _gm-backup；写完后客户端重登才会读到新值。",
-            FontSize = 12, Opacity = 0.86, Margin = new Thickness(0, 5, 0, 0), TextWrapping = TextWrapping.Wrap
+            FontSize = UiMetrics.F12, Opacity = 0.86, Margin = new Thickness(0, 5, 0, 0), TextWrapping = TextWrapping.Wrap
         });
         head.Children.Add(titles);
 
         var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        actions.Children.Add(new TextBlock { Text = "目标账号", FontSize = 12, Opacity = 0.86, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) });
+        actions.Children.Add(new TextBlock { Text = "目标账号", FontSize = UiMetrics.F12, Opacity = 0.86, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) });
         _users.DisplayMemberPath = "Display";
         _users.SelectionChanged += (_, _) => { if (!_loading) Load(_selectedId); };
         actions.Children.Add(_users);
@@ -96,12 +96,12 @@ public sealed class PlayerDataPage : UserControl
         var p2 = (StackPanel)card2.Child;
         p2.Children.Add(SectionTitle("主线进度"));
         var row2 = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 10, 0, 0) };
-        row2.Children.Add(new TextBlock { Text = "已通关至", FontSize = 12, Opacity = 0.86, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) });
+        row2.Children.Add(new TextBlock { Text = "已通关至", FontSize = UiMetrics.F12, Opacity = 0.86, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) });
         _currentStage.Text = "—";
         row2.Children.Add(_currentStage);
-        row2.Children.Add(new TextBlock { Text = "目标章节", FontSize = 12, Opacity = 0.86, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(24, 0, 8, 0) });
+        row2.Children.Add(new TextBlock { Text = "目标章节", FontSize = UiMetrics.F12, Opacity = 0.86, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(24, 0, 8, 0) });
         row2.Children.Add(_chapter);
-        row2.Children.Add(new TextBlock { Text = "关卡", FontSize = 12, Opacity = 0.86, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 8, 0) });
+        row2.Children.Add(new TextBlock { Text = "关卡", FontSize = UiMetrics.F12, Opacity = 0.86, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 8, 0) });
         row2.Children.Add(_stage);
         var push = SmallButton("推进进度", true);
         push.Margin = new Thickness(12, 0, 0, 0);
@@ -111,7 +111,7 @@ public sealed class PlayerDataPage : UserControl
         p2.Children.Add(new TextBlock
         {
             Text = "只能往前推：目标必须大于当前进度，改小了不写盘（避免误操作把主线退回去）。",
-            FontSize = 11, Opacity = 0.78, Margin = new Thickness(0, 8, 0, 0), TextWrapping = TextWrapping.Wrap
+            FontSize = UiMetrics.F11, Opacity = 0.78, Margin = new Thickness(0, 8, 0, 0), TextWrapping = TextWrapping.Wrap
         });
         stack.Children.Add(card2);
 
@@ -133,7 +133,7 @@ public sealed class PlayerDataPage : UserControl
             table.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(i switch { 0 => 180, 1 => 200, _ => 160 }) });
         foreach (var (text, col) in new[] { ("资源", 0), ("服务端字段", 1), ("当前数量", 2), ("目标数量（可编辑）", 3) })
         {
-            var tb = new TextBlock { Text = text, FontSize = 11.5, Opacity = 0.78, FontWeight = FontWeights.SemiBold };
+            var tb = new TextBlock { Text = text, FontSize = UiMetrics.F11_5, Opacity = 0.78, FontWeight = FontWeights.SemiBold };
             Grid.SetColumn(tb, col);
             table.Children.Add(tb);
         }
@@ -164,7 +164,7 @@ public sealed class PlayerDataPage : UserControl
         p4.Children.Add(new TextBlock
         {
             Text = "只动音乐列表（WallpaperJukeboxList），不动地图遗失物；写完需要客户端重登才生效。",
-            FontSize = 11,
+            FontSize = UiMetrics.F11,
             Opacity = 0.78,
             Margin = new Thickness(0, 8, 0, 0),
             TextWrapping = TextWrapping.Wrap
@@ -174,7 +174,7 @@ public sealed class PlayerDataPage : UserControl
         var foot = new Border
         {
             Margin = new Thickness(0, 12, 0, 0), Padding = new Thickness(14, 10, 14, 10),
-            CornerRadius = new CornerRadius(8),
+            CornerRadius = new CornerRadius(UiMetrics.R8),
             Background = TryFindResource("GlassStrong") as Brush,
             BorderBrush = TryFindResource("GlassBorder") as Brush,
             BorderThickness = new Thickness(1)
@@ -281,9 +281,9 @@ public sealed class PlayerDataPage : UserControl
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             var current = snap.Currency.TryGetValue(key, out var v) ? v : 0;
 
-            var name = new TextBlock { Text = CurrencyLabel(key), FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 3, 0, 3) };
-            var field = new TextBlock { Text = key, FontFamily = new FontFamily("Consolas"), FontSize = 11.5, Opacity = 0.7, VerticalAlignment = VerticalAlignment.Center };
-            var cur = new TextBlock { Text = current.ToString(), FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center, Opacity = 0.9 };
+            var name = new TextBlock { Text = CurrencyLabel(key), FontSize = UiMetrics.F12_5, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 3, 0, 3) };
+            var field = new TextBlock { Text = key, FontFamily = new FontFamily("Consolas"), FontSize = UiMetrics.F11_5, Opacity = 0.7, VerticalAlignment = VerticalAlignment.Center };
+            var cur = new TextBlock { Text = current.ToString(), FontSize = UiMetrics.F12_5, VerticalAlignment = VerticalAlignment.Center, Opacity = 0.9 };
             var box = NumBox(140);
             box.Text = current.ToString();
             box.Margin = new Thickness(0, 2, 0, 2);
@@ -467,14 +467,14 @@ public sealed class PlayerDataPage : UserControl
     {
         Width = width,
         Height = 30,
-        FontSize = 12.5,
+        FontSize = UiMetrics.F12_5,
         VerticalContentAlignment = VerticalAlignment.Center
     };
 
     static void Field(Grid grid, int column, string label, TextBox box)
     {
         var panel = new StackPanel { Margin = new Thickness(0, 0, 12, 0) };
-        panel.Children.Add(new TextBlock { Text = label, FontSize = 11, Opacity = 0.8, Margin = new Thickness(0, 0, 0, 4) });
+        panel.Children.Add(new TextBlock { Text = label, FontSize = UiMetrics.F11, Opacity = 0.8, Margin = new Thickness(0, 0, 0, 4) });
         box.HorizontalAlignment = HorizontalAlignment.Stretch;
         box.Width = double.NaN;
         panel.Children.Add(box);
@@ -486,7 +486,7 @@ public sealed class PlayerDataPage : UserControl
     {
         var border = new Border
         {
-            CornerRadius = new CornerRadius(10),
+            CornerRadius = new CornerRadius(UiMetrics.R10),
             Background = TryFindResource("GlassPanel") as Brush,
             BorderBrush = TryFindResource("GlassBorder") as Brush,
             BorderThickness = new Thickness(1),
@@ -500,7 +500,7 @@ public sealed class PlayerDataPage : UserControl
     static TextBlock SectionTitle(string text) => new()
     {
         Text = text,
-        FontSize = 13.5,
+        FontSize = UiMetrics.F13_5,
         FontWeight = FontWeights.SemiBold,
         Opacity = 0.92
     };
@@ -512,7 +512,7 @@ public sealed class PlayerDataPage : UserControl
             Content = text,
             Height = 30,
             Padding = new Thickness(14, 0, 14, 0),
-            FontSize = 12,
+            FontSize = UiMetrics.F12,
             FontWeight = primary ? FontWeights.SemiBold : FontWeights.Normal,
             Foreground = primary ? Brushes.White : (Brush)FindResource("TextFillColorPrimaryBrush"),
             Background = Brushes.Transparent,

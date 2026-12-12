@@ -47,7 +47,7 @@ WinForms 那版仍留在 `02_工位\50_客户端运维\双服切换\`，作为�
 
 **P1 · 体验与工程化**
 - [ ] B5 冷启动 ≤3s（现 4.1–4.45s，单文件自解压占大头）
-- [ ] B6 UI 漂移清理（hex 27 / 圆角 29 / 字号 249）
+- [x] B6 UI 漂移清理（hex 27→0 / 圆角 29→0 / 字号 249→0；全部 Token 化 + InfoBar）
 - [x] B7 空 catch 32 → 0（全部改为带日志的 catch；门禁新增 `empty_catch` 指标）
 - [ ] B8 任务模型覆盖体检 / 更新检查 / 扫描路径
 - [ ] B9 服务端日志改增量读（现 2s 全量读 200MB）
@@ -510,6 +510,7 @@ WinForms 那版仍留在 `02_工位\50_客户端运维\双服切换\`，作为�
 | CHG-20261212-18 | B3 I5.1 弹窗与提示统一 | UI/弹窗 | P0 | **已完成（11:50）** | ContentDialog 接管确认/信息/错误；MessageBox 43→0；Snackbar 接入 4 处 | 回退 `IDialogService` 到 AppDialog |
 | CHG-20261212-19 | B7 空 catch 归零 + 门禁指标 | 日志/门禁 | P1 | **已完成（12:20）** | 32→0（全部带日志），门禁新增 `empty_catch` 基线 0 | 恢复静默 catch（不推荐） |
 | CHG-20261212-20 | B4 配置双源合并（v5） | 配置 | P0 | **已完成（12:26）** | settings.json 并入 config v5（18 项）、备份导入、主题/背景生效 | 用 `settings.json.imported-*` 回灌 |
+| CHG-20261212-21 | B6 UI 漂移归零 + InfoBar | UI/门禁 | P1 | **已完成（12:40）** | ui_hex/font_size/corner_radius 全 0；基线锁定 0；启动页 InfoBar | 回退 UiMetrics/Tokens 数值 key |
 
 ### 普查方法备忘（下次直接复用）
 
@@ -731,3 +732,17 @@ UI 基座与模糊卡片：Tokens 抽取、WPF-UI 原生 Card/ContentDialog/Snac
 | 日志 | 导入发生在 LogService 初始化前，改为 `LastImportNote` 暂存，`Init` 后补记 `settings.json 已并入配置（18 项）…` |
 | 证据 | 部署机：`SchemaVersion 5`、`Theme=light / BackgroundMode=image / blur=18 / dim=45 / cache=7 / user=123@qq.com / lastUid=966409623` 全部迁移；`Laplacehub.v4.json` + `settings.json.imported-20261212122517` 备份；浅色主题截图 `临时车间\i5-shots\b4-light-theme.png` |
 | 兼容 | 旧 `settings.json` 只读导入一次；`SettingsStore.Clear()` 只清 GM 凭据；`DbPath` 保留计算属性，用户覆盖走 `DbPathOverride` |
+
+---
+
+## 2026-12-12 中午 · B6 UI 漂移归零 + InfoBar（CHG-20261212-21，已完成）
+
+| 项 | 内容 |
+| :--- | :--- |
+| 字号 | 新增 `UiMetrics`（F10–F24）与 `Tokens.xaml` 数值 key；C# 112 处、XAML 137 处 `FontSize="N"` 全部改引用（`UiMetrics.F12` / `{StaticResource F12}`） |
+| 圆角 | C# `new CornerRadius(N)` 与 XAML `CornerRadius="N"` 全部改 `UiMetrics.R*` / `{StaticResource R*}`；补齐 R0/R5/R11 |
+| 色值 | 日志/状态/单人突袭固定色移入 `ThemeService` 常量；`shell` 连接点改 `StatusBadBrush`；`settings` 默认色改用 `ThemeService.DefaultSolidBackground`；新闻页注入 CSS 的色值列 `EXEMPT_UI_FILES` 不计入 |
+| InfoBar | 启动页新增 `ui:InfoBar`：环境检查未通过时显示「待处理：路径/服务端/客户端…」，通过时隐藏 |
+| 门禁 | 基线重写为全 0：`ui_hex 0 / ui_font_size 0 / ui_corner_radius 0 / messagebox 0 / empty_catch 0`；后续任何新增 fail |
+| 证据 | 真机浅色主题截图 `临时车间\i5-shots\b6-launch.png`（布局、字号、圆角正常，InfoBar 隐藏）；build 0 警告；72/72；gate exit 0 |
+| 遗留 | 10 张 I5 基线图未按新主题重拍（结构未变，字号数值未变）；InfoBar 目前只覆盖启动页，其它页随页面迁移再加 |

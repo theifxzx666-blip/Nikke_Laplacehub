@@ -3,9 +3,9 @@
   "duplicates": 0,
   "drive_hits": 0,
   "layer_hits": 0,
-  "ui_hex": 27,
-  "ui_font_size": 250,
-  "ui_corner_radius": 29,
+  "ui_hex": 0,
+  "ui_font_size": 0,
+  "ui_corner_radius": 0,
   "messagebox": 0,
   "empty_catch": 0
 }

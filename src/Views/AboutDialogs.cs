@@ -50,7 +50,7 @@ public static class AboutDialogs
         {
             CaptionHeight = 44,
             ResizeBorderThickness = new Thickness(0),
-            CornerRadius = new CornerRadius(0),
+            CornerRadius = new CornerRadius(UiMetrics.R0),
             GlassFrameThickness = new Thickness(0),
             UseAeroCaptionButtons = false,
         });
@@ -65,7 +65,7 @@ public static class AboutDialogs
         var titleText = new TextBlock
         {
             Text = "关于 Laplacehub",
-            FontSize = 12.5,
+            FontSize = UiMetrics.F12_5,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(18, 0, 0, 0),
             Foreground = Res("TextFillColorSecondaryBrush")
@@ -84,14 +84,14 @@ public static class AboutDialogs
         titles.Children.Add(new TextBlock
         {
             Text = "Laplacehub",
-            FontSize = 22,
+            FontSize = UiMetrics.F22,
             FontWeight = FontWeights.SemiBold,
             Foreground = Res("TextFillColorPrimaryBrush")
         });
         titles.Children.Add(new TextBlock
         {
             Text = $"v{Core.SelfUpdateChecker.CurrentVersion} · NIKKE 双端启动器 · GM 控制台",
-            FontSize = 11.5,
+            FontSize = UiMetrics.F11_5,
             Margin = new Thickness(0, 4, 0, 0),
             Foreground = Res("TextFillColorSecondaryBrush")
         });
@@ -108,21 +108,21 @@ public static class AboutDialogs
         body.Children.Add(new TextBlock
         {
             Text = "赞助开发者",
-            FontSize = 11,
+            FontSize = UiMetrics.F11,
             Margin = new Thickness(0, 0, 0, 8),
             Foreground = Res("TextFillColorSecondaryBrush")
         });
         body.Children.Add(new TextBlock
         {
             Text = "开发不易，赞助开发者吃个烧鹅腿～",
-            FontSize = 15,
+            FontSize = UiMetrics.F15,
             FontWeight = FontWeights.SemiBold,
             Foreground = Res("TextFillColorPrimaryBrush")
         });
         body.Children.Add(new TextBlock
         {
             Text = "纯自愿，不影响任何功能 · 扫码后请以实际收款页为准",
-            FontSize = 11,
+            FontSize = UiMetrics.F11,
             Margin = new Thickness(0, 4, 0, 14),
             Foreground = Res("TextFillColorSecondaryBrush")
         });
@@ -141,7 +141,7 @@ public static class AboutDialogs
         var note = new TextBlock
         {
             Text = "个人非商业作品 · 仅本机私服环境使用",
-            FontSize = 11,
+            FontSize = UiMetrics.F11,
             VerticalAlignment = VerticalAlignment.Center,
             Foreground = Res("TextFillColorSecondaryBrush")
         };
@@ -194,7 +194,7 @@ public static class AboutDialogs
         var tpl = new ControlTemplate(typeof(Button));
         var bd = new FrameworkElementFactory(typeof(Border));
         bd.Name = "Bd";
-        bd.SetValue(Border.CornerRadiusProperty, new CornerRadius(8));
+        bd.SetValue(Border.CornerRadiusProperty, new CornerRadius(UiMetrics.R8));
         bd.SetValue(Border.BackgroundProperty, Application.Current.FindResource("AccentFillColorDefaultBrush"));
         bd.SetValue(Border.PaddingProperty, new TemplateBindingExtension(Button.PaddingProperty));
         var cp = new FrameworkElementFactory(typeof(ContentPresenter));
@@ -219,7 +219,7 @@ public static class AboutDialogs
         var card = new StackPanel { Margin = margin };
         card.Children.Add(new Border
         {
-            CornerRadius = new CornerRadius(12),
+            CornerRadius = new CornerRadius(UiMetrics.R12),
             ClipToBounds = true,
             Background = Brushes.White,
             BorderThickness = new Thickness(1),
@@ -236,7 +236,7 @@ public static class AboutDialogs
         card.Children.Add(new TextBlock
         {
             Text = caption,
-            FontSize = 12,
+            FontSize = UiMetrics.F12,
             FontWeight = FontWeights.SemiBold,
             HorizontalAlignment = HorizontalAlignment.Center,
             Margin = new Thickness(0, 9, 0, 0),
@@ -269,7 +269,7 @@ public static class AboutDialogs
 
     static UIElement Chip(string rel, string text, Thickness margin) => new Border
     {
-        CornerRadius = new CornerRadius(11),
+        CornerRadius = new CornerRadius(UiMetrics.R11),
         Padding = new Thickness(7, 4, 10, 4),
         Margin = margin,
         Background = Res("SubtleFillColorSecondaryBrush"),
@@ -282,7 +282,7 @@ public static class AboutDialogs
                 {
                     Width = 18,
                     Height = 18,
-                    CornerRadius = new CornerRadius(5),
+                    CornerRadius = new CornerRadius(UiMetrics.R5),
                     ClipToBounds = true,
                     Margin = new Thickness(0, 0, 6, 0),
                     VerticalAlignment = VerticalAlignment.Center,
@@ -291,7 +291,7 @@ public static class AboutDialogs
                 new TextBlock
                 {
                     Text = text,
-                    FontSize = 11,
+                    FontSize = UiMetrics.F11,
                     VerticalAlignment = VerticalAlignment.Center,
                     Foreground = Res("TextFillColorPrimaryBrush")
                 }

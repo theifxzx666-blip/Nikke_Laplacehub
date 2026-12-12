@@ -21,11 +21,11 @@
         <ui:TitleBar Grid.Row="0" Title="批量设置等级" Height="44" ShowMinimize="False" ShowMaximize="False" />
 
         <StackPanel Grid.Row="1" Margin="24,6,24,0">
-            <TextBlock x:Name="ScopeText" FontSize="12.5" Opacity="0.65" TextWrapping="Wrap" LineHeight="19" LineStackingStrategy="MaxHeight" />
-            <TextBlock Text="统一等级" FontSize="12" Opacity="0.7" Margin="0,16,0,5" LineHeight="19" LineStackingStrategy="MaxHeight" />
+            <TextBlock x:Name="ScopeText" FontSize="{StaticResource F12_5}" Opacity="0.65" TextWrapping="Wrap" LineHeight="19" LineStackingStrategy="MaxHeight" />
+            <TextBlock Text="统一等级" FontSize="{StaticResource F12}" Opacity="0.7" Margin="0,16,0,5" LineHeight="19" LineStackingStrategy="MaxHeight" />
             <ui:NumberBox x:Name="LvBox" Height="34" Minimum="0" Maximum="999" ClearButtonEnabled="False"
                           SpinButtonPlacementMode="Compact" />
-            <TextBlock Text="只改等级，三个词条保持原样" FontSize="11.5" Opacity="0.62" Margin="0,10,0,0" LineHeight="18" LineStackingStrategy="MaxHeight" />
+            <TextBlock Text="只改等级，三个词条保持原样" FontSize="{StaticResource F11_5}" Opacity="0.62" Margin="0,10,0,0" LineHeight="18" LineStackingStrategy="MaxHeight" />
         </StackPanel>
 
         <Border Grid.Row="2" Padding="24,10,24,18">

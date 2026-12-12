@@ -39,20 +39,20 @@ public sealed class GachaPage : UserControl
 
     readonly List<Row> _all = [];
     readonly StackPanel _table = new();
-    readonly TextBlock _hint = new() { FontSize = 11.5, Opacity = 0.8, VerticalAlignment = VerticalAlignment.Center };
+    readonly TextBlock _hint = new() { FontSize = UiMetrics.F11_5, Opacity = 0.8, VerticalAlignment = VerticalAlignment.Center };
     readonly TextBox _search = new()
     {
         Width = 220,
         Height = 30,
-        FontSize = 12,
+        FontSize = UiMetrics.F12,
         VerticalContentAlignment = VerticalAlignment.Center
     };
-    readonly CheckBox _onlyOpen = new() { Content = "仅看开启", FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+    readonly CheckBox _onlyOpen = new() { Content = "仅看开启", FontSize = UiMetrics.F12, VerticalAlignment = VerticalAlignment.Center };
     readonly Button _sickBtn = new()
     {
         Height = 30,
         Padding = new Thickness(12, 0, 12, 0),
-        FontSize = 12,
+        FontSize = UiMetrics.F12,
         Margin = new Thickness(8, 0, 0, 0)
     };
     Wpf.Ui.Controls.Button _btnRefresh = null!, _btnSave = null!;
@@ -74,11 +74,11 @@ public sealed class GachaPage : UserControl
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var titles = new StackPanel();
-        titles.Children.Add(new TextBlock { Text = "卡池配置", FontSize = 22, FontWeight = FontWeights.SemiBold });
+        titles.Children.Add(new TextBlock { Text = "卡池配置", FontSize = UiMetrics.F22, FontWeight = FontWeights.SemiBold });
         titles.Children.Add(new TextBlock
         {
             Text = "勾选＝强制开放；保存后需重启客户端生效。UP 角色名取自客户端静态表，检索可按卡池名 / 角色名。",
-            FontSize = 12,
+            FontSize = UiMetrics.F12,
             Opacity = 0.82,
             Margin = new Thickness(0, 4, 0, 0)
         });
@@ -136,7 +136,7 @@ public sealed class GachaPage : UserControl
         // ── 表 ──
         var border = new Border
         {
-            CornerRadius = new CornerRadius(10),
+            CornerRadius = new CornerRadius(UiMetrics.R10),
             Padding = new Thickness(14, 10, 14, 10),
             Background = TryFindResource("GlassStrong") as Brush,
             BorderBrush = TryFindResource("GlassBorder") as Brush,
@@ -303,7 +303,7 @@ public sealed class GachaPage : UserControl
             _table.Children.Add(new TextBlock
             {
                 Text = "没有匹配的卡池",
-                FontSize = 12,
+                FontSize = UiMetrics.F12,
                 Opacity = 0.78,
                 Margin = new Thickness(4, 12, 0, 0)
             });
@@ -323,7 +323,7 @@ public sealed class GachaPage : UserControl
             var text = labels[i] + (_sortKey == key ? (_sortDesc ? " ▼" : " ▲") : "");
             var btn = new Button
             {
-                Content = new TextBlock { Text = text, FontSize = 11, Opacity = 0.8 },
+                Content = new TextBlock { Text = text, FontSize = UiMetrics.F11, Opacity = 0.8 },
                 Background = Brushes.Transparent,
                 BorderThickness = new Thickness(0),
                 Padding = new Thickness(0),

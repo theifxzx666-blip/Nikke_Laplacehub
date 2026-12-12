@@ -58,7 +58,7 @@ public partial class CommandsView : UserControl
             ParamPanel.Children.Add(new System.Windows.Controls.TextBlock
             {
                 Text = p.Display,
-                FontSize = 12,
+                FontSize = UiMetrics.F12,
                 Opacity = 0.7,
                 Margin = new Thickness(0, 12, 0, 5)
             });
@@ -81,7 +81,7 @@ public partial class CommandsView : UserControl
             ParamPanel.Children.Add(new System.Windows.Controls.TextBlock
             {
                 Text = "这条命令不需要参数",
-                FontSize = 12,
+                FontSize = UiMetrics.F12,
                 Opacity = 0.75
             });
         }

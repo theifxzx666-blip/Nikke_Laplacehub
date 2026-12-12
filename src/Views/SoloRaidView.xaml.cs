@@ -21,9 +21,9 @@ namespace Laplacehub.Views;
 /// </summary>
 public partial class SoloRaidView : UserControl
 {
-    private static readonly Brush ClearBrush = MakeBrush("#4CC38A");
-    private static readonly Brush OpenBrush = MakeBrush("#E0A458");
-    private static readonly Brush ClosedBrush = MakeBrush("#8A8A8A");
+    private static readonly Brush ClearBrush = MakeBrush(Laplacehub.Services.ThemeService.SoloClear);
+    private static readonly Brush OpenBrush = MakeBrush(Laplacehub.Services.ThemeService.SoloOpen);
+    private static readonly Brush ClosedBrush = MakeBrush(Laplacehub.Services.ThemeService.SoloClosed);
 
     private readonly ObservableCollection<SoloRaidLevelRow> _rows = [];
     private readonly ObservableCollection<SoloRaidSeasonDto> _seasons = [];

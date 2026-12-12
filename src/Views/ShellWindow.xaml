@@ -44,20 +44,20 @@
                      改用 Header 自己排：圆角 Border + ImageBrush(UniformToFill) + 文字，尺寸完全受控。 -->
                 <ui:TitleBar.Header>
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,0,0">
-                        <Border Width="24" Height="24" CornerRadius="6" ClipToBounds="True">
+                        <Border Width="24" Height="24" CornerRadius="{StaticResource R6}" ClipToBounds="True">
                             <Border.Background>
                                 <ImageBrush ImageSource="pack://application:,,,/Laplacehub;component/Resources/laplacehub_mark.png"
                                             Stretch="UniformToFill" />
                             </Border.Background>
                         </Border>
-                        <TextBlock Text="Laplacehub" Margin="9,0,0,0" FontSize="13"
+                        <TextBlock Text="Laplacehub" Margin="9,0,0,0" FontSize="{StaticResource F13}"
                                    VerticalAlignment="Center" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
                     </StackPanel>
                 </ui:TitleBar.Header>
                 <ui:TitleBar.TrailingContent>
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,8,0">
                         <TextBlock x:Name="CacheStatus" VerticalAlignment="Center"
-                                   FontSize="12" Margin="0,0,14,0"
+                                   FontSize="{StaticResource F12}" Margin="0,0,14,0"
                                    Foreground="{DynamicResource TextSecondaryBrush}"
                                    MaxWidth="220" TextTrimming="CharacterEllipsis"
                                    ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"
@@ -75,7 +75,7 @@
                                 Margin="10,0,0,0" Click="BtnReconnect_Click" Visibility="Collapsed"
                                 ToolTip="让目标账号的客户端退回标题界面并重新登录，从而重新拉取你刚改过的数据（等级 / 道具 / 装备词条 / 活动 / 突袭期次）。不用关客户端进程；客户端在战斗中时建议打完这局再点。" />
 
-                        <CheckBox x:Name="ChkOffline" Content="离线" Height="32" FontSize="12.5"
+                        <CheckBox x:Name="ChkOffline" Content="离线" Height="32" FontSize="{StaticResource F12_5}"
                                   VerticalAlignment="Center" Margin="10,0,0,0" Click="ChkOffline_Click"
                                   ToolTip="开启后跳过所有联网检查，更新按钮置灰" />
 
@@ -96,27 +96,27 @@
                 </Grid.ColumnDefinitions>
 
                 <!-- 侧边导航 -->
-                <Border Grid.Column="0" Width="172" CornerRadius="12"
+                <Border Grid.Column="0" Width="172" CornerRadius="{StaticResource R12}"
                         Background="{DynamicResource GlassPanel}"
                         BorderBrush="{DynamicResource GlassBorder}"
                         BorderThickness="1"
                         Padding="8,10">
                     <DockPanel>
                         <!-- 品牌 / 状态：这里只显示状态，登录入口统一放右上角 -->
-                        <Border DockPanel.Dock="Top" CornerRadius="6" Padding="10,9" Margin="0,0,0,10"
+                        <Border DockPanel.Dock="Top" CornerRadius="{StaticResource R6}" Padding="10,9" Margin="0,0,0,10"
                                 Background="{DynamicResource GlassStrong}">
                             <StackPanel>
                                 <StackPanel Orientation="Horizontal">
-                                    <Border Width="32" Height="32" CornerRadius="10" BorderThickness="1"
+                                    <Border Width="32" Height="32" CornerRadius="{StaticResource R10}" BorderThickness="1"
                                             BorderBrush="{DynamicResource GlassBorder}" ClipToBounds="True">
                                         <Image Source="pack://application:,,,/Laplacehub;component/Resources/laplacehub_mark.png"
                                                Width="32" Height="32"
                                                RenderOptions.BitmapScalingMode="HighQuality" />
                                     </Border>
                                     <StackPanel Margin="9,0,0,0" VerticalAlignment="Center">
-                                        <TextBlock Text="LAPLACEHUB" FontSize="13" FontWeight="Bold"
+                                        <TextBlock Text="LAPLACEHUB" FontSize="{StaticResource F13}" FontWeight="Bold"
                                                    LineHeight="18" LineStackingStrategy="MaxHeight" />
-                                        <TextBlock Text="双端启动器 · GM 控制台" FontSize="10"
+                                        <TextBlock Text="双端启动器 · GM 控制台" FontSize="{StaticResource F10}"
                                                    Foreground="{DynamicResource TextTertiaryBrush}"
                                                    Margin="0,1,0,0" LineHeight="15" LineStackingStrategy="MaxHeight" />
                                     </StackPanel>
@@ -124,17 +124,17 @@
 
                                 <Border Height="1" Margin="0,9,0,8" Background="{DynamicResource GlassBorder}" />
 
-                                <TextBlock Text="连接状态" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}" LineHeight="17" LineStackingStrategy="MaxHeight" />
+                                <TextBlock Text="连接状态" FontSize="{StaticResource F10_5}" Foreground="{DynamicResource TextSecondaryBrush}" LineHeight="17" LineStackingStrategy="MaxHeight" />
                                 <StackPanel Orientation="Horizontal" Margin="0,3,0,0">
-                                    <Ellipse x:Name="ConnDot" Width="8" Height="8" Fill="#D65454"
+                                    <Ellipse x:Name="ConnDot" Width="8" Height="8" Fill="{DynamicResource StatusBadBrush}"
                                              VerticalAlignment="Center" />
-                                    <TextBlock x:Name="ConnState" Text="未连接" FontSize="12.5"
+                                    <TextBlock x:Name="ConnState" Text="未连接" FontSize="{StaticResource F12_5}"
                                                FontWeight="SemiBold" Margin="7,0,0,0" LineHeight="19" LineStackingStrategy="MaxHeight" />
                                 </StackPanel>
                                 <TextBlock x:Name="ConnHint" Text="先启动服务端，再登录 GM"
-                                           FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap"
+                                           FontSize="{StaticResource F10_5}" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap"
                                            Margin="0,3,0,0" LineHeight="16" LineStackingStrategy="MaxHeight"  />
-                                <TextBlock x:Name="EnvState" Text="环境检查中…" FontSize="11"
+                                <TextBlock x:Name="EnvState" Text="环境检查中…" FontSize="{StaticResource F11}"
                                            Margin="0,7,0,0" Cursor="Hand" TextWrapping="Wrap"
                                            MouseLeftButtonUp="EnvState_Click" />
                             </StackPanel>
@@ -182,7 +182,7 @@
                                                             <Thumb>
                                                                 <Thumb.Template>
                                                                     <ControlTemplate TargetType="Thumb">
-                                                                        <Border x:Name="ThumbBd" CornerRadius="4" Margin="1,2"
+                                                                        <Border x:Name="ThumbBd" CornerRadius="{StaticResource R4}" Margin="1,2"
                                                                                 Background="{DynamicResource TextFillColorSecondaryBrush}"
                                                                                 Opacity="0.45" />
                                                                         <ControlTemplate.Triggers>
@@ -221,7 +221,7 @@
                 </Border>
 
                 <!-- 内容区 -->
-                <Border Grid.Column="1" Margin="10,0,0,0" CornerRadius="12"
+                <Border Grid.Column="1" Margin="10,0,0,0" CornerRadius="{StaticResource R12}"
                         Background="{DynamicResource GlassPanel}"
                         BorderBrush="{DynamicResource GlassBorder}"
                         BorderThickness="1"
@@ -231,7 +231,7 @@
             </Grid>
 
             <!-- 日志抽屉 -->
-            <Border x:Name="LogBar" Grid.Row="2" Margin="10,0,10,10" CornerRadius="12"
+            <Border x:Name="LogBar" Grid.Row="2" Margin="10,0,10,10" CornerRadius="{StaticResource R12}"
                     Background="{DynamicResource GlassPanel}"
                     BorderBrush="{DynamicResource GlassBorder}"
                     BorderThickness="1"
@@ -244,10 +244,10 @@
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
 
-                        <TextBlock Grid.Column="0" Text="日志" FontSize="12" FontWeight="SemiBold"
+                        <TextBlock Grid.Column="0" Text="日志" FontSize="{StaticResource F12}" FontWeight="SemiBold"
                                    VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,10,0" LineHeight="19" LineStackingStrategy="MaxHeight" />
 
-                        <TextBlock Grid.Column="1" x:Name="LastLog" FontSize="12"
+                        <TextBlock Grid.Column="1" x:Name="LastLog" FontSize="{StaticResource F12}"
                                    VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
                                    Foreground="{DynamicResource TextSecondaryBrush}" Text="就绪" LineHeight="19" LineStackingStrategy="MaxHeight" />
 

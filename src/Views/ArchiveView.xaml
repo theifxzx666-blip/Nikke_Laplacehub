@@ -12,8 +12,8 @@
         </Grid.RowDefinitions>
 
         <StackPanel Grid.Row="0">
-            <TextBlock Text="存档备份" FontSize="19" FontWeight="SemiBold" />
-            <TextBlock x:Name="PathText" FontSize="12" Opacity="0.66" Margin="0,4,0,0"
+            <TextBlock Text="存档备份" FontSize="{StaticResource F19}" FontWeight="SemiBold" />
+            <TextBlock x:Name="PathText" FontSize="{StaticResource F12}" Opacity="0.66" Margin="0,4,0,0"
                        TextWrapping="Wrap" Text="正在定位存档…" LineHeight="19" LineStackingStrategy="MaxHeight" />
         </StackPanel>
 
@@ -42,7 +42,7 @@
                        Margin="8,0,0,0" Click="BtnOpenArchiveDir_Click" />
         </Grid>
 
-        <Border Grid.Row="2" CornerRadius="8" BorderThickness="1"
+        <Border Grid.Row="2" CornerRadius="{StaticResource R8}" BorderThickness="1"
                 BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
                 ClipToBounds="True">
             <DataGrid x:Name="Grid" AutoGenerateColumns="False" IsReadOnly="True"
@@ -69,7 +69,7 @@
             </Grid.ColumnDefinitions>
 
             <TextBlock x:Name="HintText" Grid.Column="0" VerticalAlignment="Center"
-                       FontSize="12" Opacity="0.66"
+                       FontSize="{StaticResource F12}" Opacity="0.66"
                        Text="最多保留 20 份，超出后最旧的自动移入回收站" TextWrapping="Wrap" LineHeight="19" LineStackingStrategy="MaxHeight" />
 
             <ui:Button Grid.Column="1" Content="打开" Height="36" Padding="18,0"

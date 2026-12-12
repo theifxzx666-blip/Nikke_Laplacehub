@@ -55,7 +55,7 @@ public sealed class FirstRunWindow : Window
             CaptionHeight = 44,
             ResizeBorderThickness = new Thickness(0),
             GlassFrameThickness = new Thickness(0),
-            CornerRadius = new CornerRadius(8)
+            CornerRadius = new CornerRadius(UiMetrics.R8)
         });
         Background = new SolidColorBrush(Color.FromRgb(32, 34, 39));
         if (Application.Current.TryFindResource("TextFillColorPrimaryBrush") is Brush fg) Foreground = fg;
@@ -63,7 +63,7 @@ public sealed class FirstRunWindow : Window
 
         var surface = new Border
         {
-            CornerRadius = new CornerRadius(8),
+            CornerRadius = new CornerRadius(UiMetrics.R8),
             BorderThickness = new Thickness(1),
             BorderBrush = new SolidColorBrush(Color.FromArgb(40, 255, 255, 255)),
             ClipToBounds = true
@@ -82,9 +82,9 @@ public sealed class FirstRunWindow : Window
         titleBar.Children.Add(new TextBlock
         {
             Text = "首次启动 · 设置路径",
-            FontSize = 12, Opacity = 0.8, VerticalAlignment = VerticalAlignment.Center
+            FontSize = UiMetrics.F12, Opacity = 0.8, VerticalAlignment = VerticalAlignment.Center
         });
-        var close = new Button { Content = "×", Width = 28, Height = 28, Background = Brushes.Transparent, BorderThickness = new Thickness(0), FontSize = 16 };
+        var close = new Button { Content = "×", Width = 28, Height = 28, Background = Brushes.Transparent, BorderThickness = new Thickness(0), FontSize = UiMetrics.F16 };
         close.Click += (_, _) => DialogResult = false;
         Grid.SetColumn(close, 1);
         titleBar.Children.Add(close);
@@ -92,20 +92,20 @@ public sealed class FirstRunWindow : Window
         outer.Children.Add(titleBar);
 
         var panel = new StackPanel { Margin = new Thickness(24, 52, 24, 18) };
-        panel.Children.Add(new TextBlock { Text = "先认一下路径", FontSize = 22, FontWeight = FontWeights.SemiBold });
+        panel.Children.Add(new TextBlock { Text = "先认一下路径", FontSize = UiMetrics.F22, FontWeight = FontWeights.SemiBold });
         panel.Children.Add(new TextBlock
         {
             Text = "工作台按标志文件自动找客户端与服务端；找不到就点「浏览」自己选。工作目录只放配置和日志，可以整体搬走。",
-            FontSize = 12, Opacity = 0.7, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 10)
+            FontSize = UiMetrics.F12, Opacity = 0.7, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 10)
         });
 
         // ── 自动检测 ──
         panel.Children.Add(Label("自动检测"));
-        _scanState = new TextBlock { Text = "正在扫描各磁盘…", FontSize = 11, Opacity = 0.6, Margin = new Thickness(0, 2, 0, 4) };
+        _scanState = new TextBlock { Text = "正在扫描各磁盘…", FontSize = UiMetrics.F11, Opacity = 0.6, Margin = new Thickness(0, 2, 0, 4) };
         panel.Children.Add(_scanState);
         var scanBox = new Border
         {
-            CornerRadius = new CornerRadius(6),
+            CornerRadius = new CornerRadius(UiMetrics.R6),
             BorderThickness = new Thickness(1),
             BorderBrush = new SolidColorBrush(Color.FromArgb(30, 255, 255, 255)),
             Padding = new Thickness(8, 6, 8, 6),
@@ -176,7 +176,7 @@ public sealed class FirstRunWindow : Window
     static TextBlock Label(string text) => new()
     {
         Text = text,
-        FontSize = 11.5,
+        FontSize = UiMetrics.F11_5,
         Opacity = 0.85,
         Margin = new Thickness(0, 10, 0, 2)
     };
@@ -190,7 +190,7 @@ public sealed class FirstRunWindow : Window
         grid.Children.Add(new TextBlock
         {
             Text = caption,
-            FontSize = 12,
+            FontSize = UiMetrics.F12,
             VerticalAlignment = VerticalAlignment.Center
         });
         var box = new TextBox { Height = 30, VerticalContentAlignment = VerticalAlignment.Center };
@@ -277,7 +277,7 @@ public sealed class FirstRunWindow : Window
             Background = Brushes.Transparent,
             BorderThickness = new Thickness(1),
             BorderBrush = new SolidColorBrush(Color.FromArgb(26, 255, 255, 255)),
-            FontSize = 11.5,
+            FontSize = UiMetrics.F11_5,
             ToolTip = hit.Dir
         };
         b.Click += (_, _) =>

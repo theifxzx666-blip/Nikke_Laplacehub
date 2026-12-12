@@ -18,8 +18,8 @@ namespace Laplacehub.Views;
 public sealed class HostsWindow : Window
 {
     readonly TextBox _editor = new();
-    readonly TextBlock _state = new() { FontSize = 11.5, Opacity = 0.7, VerticalAlignment = VerticalAlignment.Center };
-    readonly TextBlock _path = new() { FontSize = 11, Opacity = 0.78, TextTrimming = TextTrimming.CharacterEllipsis };
+    readonly TextBlock _state = new() { FontSize = UiMetrics.F11_5, Opacity = 0.7, VerticalAlignment = VerticalAlignment.Center };
+    readonly TextBlock _path = new() { FontSize = UiMetrics.F11, Opacity = 0.78, TextTrimming = TextTrimming.CharacterEllipsis };
 
     public HostsWindow()
     {
@@ -35,7 +35,7 @@ public sealed class HostsWindow : Window
 
         var card = new Border
         {
-            CornerRadius = new CornerRadius(12),
+            CornerRadius = new CornerRadius(UiMetrics.R12),
             BorderThickness = new Thickness(1)
         };
         card.SetResourceReference(Border.BackgroundProperty, "DialogBg");
@@ -56,14 +56,14 @@ public sealed class HostsWindow : Window
         titles.Children.Add(new TextBlock
         {
             Text = "Hosts 文件管理",
-            FontSize = 16,
+            FontSize = UiMetrics.F16,
             FontWeight = FontWeights.SemiBold
         });
         ((TextBlock)titles.Children[0]).SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
         titles.Children.Add(new TextBlock
         {
             Text = "只改本机 hosts；保存前自动备份，保存后自动刷新 DNS。",
-            FontSize = 11.5,
+            FontSize = UiMetrics.F11_5,
             Margin = new Thickness(0, 3, 0, 0)
         });
         ((TextBlock)titles.Children[1]).SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
@@ -83,7 +83,7 @@ public sealed class HostsWindow : Window
         // ── 状态行 ──
         var status = new Border
         {
-            CornerRadius = new CornerRadius(8),
+            CornerRadius = new CornerRadius(UiMetrics.R8),
             BorderThickness = new Thickness(1),
             Padding = new Thickness(12, 8, 12, 8),
             Margin = new Thickness(0, 0, 0, 10)
@@ -103,7 +103,7 @@ public sealed class HostsWindow : Window
 
         // ── 编辑器 ──
         _editor.FontFamily = new FontFamily("Consolas");
-        _editor.FontSize = 12.5;
+        _editor.FontSize = UiMetrics.F12_5;
         _editor.AcceptsReturn = true;
         _editor.AcceptsTab = true;
         _editor.TextWrapping = TextWrapping.NoWrap;
@@ -117,7 +117,7 @@ public sealed class HostsWindow : Window
         _editor.SetResourceReference(Control.BorderBrushProperty, "CardBorder");
         _editor.BorderThickness = new Thickness(1);
         _editor.Padding = new Thickness(10, 8, 10, 8);
-        var editorBox = new Border { CornerRadius = new CornerRadius(8), Child = _editor, ClipToBounds = true };
+        var editorBox = new Border { CornerRadius = new CornerRadius(UiMetrics.R8), Child = _editor, ClipToBounds = true };
         Grid.SetRow(editorBox, 2);
         root.Children.Add(editorBox);
 
@@ -125,7 +125,7 @@ public sealed class HostsWindow : Window
         var hint = new TextBlock
         {
             Text = "提示：私服/官服区块由启动器维护（# >>> NIKKE-PRIVATE-BEGIN 之类）。手改这两段会让一键切换认不出来，改区块建议用「玩私服 / 玩官服」。",
-            FontSize = 11,
+            FontSize = UiMetrics.F11,
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 8, 0, 0)
         };
@@ -174,7 +174,7 @@ public sealed class HostsWindow : Window
             MinWidth = 76,
             Height = 30,
             Padding = new Thickness(12, 0, 12, 0),
-            FontSize = 12,
+            FontSize = UiMetrics.F12,
             Margin = new Thickness(6, 0, 0, 0),
             Background = Brushes.Transparent,
             BorderThickness = new Thickness(1),

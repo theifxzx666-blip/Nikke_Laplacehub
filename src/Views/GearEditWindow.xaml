@@ -23,10 +23,10 @@
         <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
             <StackPanel Margin="24,4,24,16">
 
-                <TextBlock x:Name="TargetText" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" LineHeight="22" LineStackingStrategy="MaxHeight" />
-                <TextBlock x:Name="ScopeText" FontSize="12" Opacity="0.66" Margin="0,4,0,10" LineHeight="19" LineStackingStrategy="MaxHeight" />
+                <TextBlock x:Name="TargetText" FontSize="{StaticResource F14}" FontWeight="SemiBold" TextWrapping="Wrap" LineHeight="22" LineStackingStrategy="MaxHeight" />
+                <TextBlock x:Name="ScopeText" FontSize="{StaticResource F12}" Opacity="0.66" Margin="0,4,0,10" LineHeight="19" LineStackingStrategy="MaxHeight" />
 
-                <TextBlock FontSize="12" Opacity="0.66" TextWrapping="Wrap" Margin="0,0,0,16"
+                <TextBlock FontSize="{StaticResource F12}" Opacity="0.66" TextWrapping="Wrap" Margin="0,0,0,16"
                            Text="只写入勾选的项目，未勾选的保持各自原值。" LineHeight="19" LineStackingStrategy="MaxHeight" />
 
                 <CheckBox x:Name="ChkLv" Style="{StaticResource ChkText}" Content="装备等级" Checked="Chk_Changed" Unchecked="Chk_Changed"
@@ -47,7 +47,7 @@
                     <ui:NumberBox x:Name="Lv1" Grid.Column="1" Width="90" Height="34" Margin="8,0,0,0" SpinButtonPlacementMode="Compact"
                                   Minimum="1" Maximum="15" ClearButtonEnabled="False" ValueChanged="Lv_Changed" />
                 </Grid>
-                <TextBlock x:Name="Prev1" FontSize="11.5" Opacity="0.64" Margin="0,0,0,12" TextWrapping="Wrap" LineHeight="18" LineStackingStrategy="MaxHeight" />
+                <TextBlock x:Name="Prev1" FontSize="{StaticResource F11_5}" Opacity="0.64" Margin="0,0,0,12" TextWrapping="Wrap" LineHeight="18" LineStackingStrategy="MaxHeight" />
 
                 <CheckBox x:Name="ChkO2" Style="{StaticResource ChkText}" Content="词条 2" Checked="Chk_Changed" Unchecked="Chk_Changed"
                           Margin="0,0,0,6" />
@@ -60,7 +60,7 @@
                     <ui:NumberBox x:Name="Lv2" Grid.Column="1" Width="90" Height="34" Margin="8,0,0,0" SpinButtonPlacementMode="Compact"
                                   Minimum="1" Maximum="15" ClearButtonEnabled="False" ValueChanged="Lv_Changed" />
                 </Grid>
-                <TextBlock x:Name="Prev2" FontSize="11.5" Opacity="0.64" Margin="0,0,0,12" TextWrapping="Wrap" LineHeight="18" LineStackingStrategy="MaxHeight" />
+                <TextBlock x:Name="Prev2" FontSize="{StaticResource F11_5}" Opacity="0.64" Margin="0,0,0,12" TextWrapping="Wrap" LineHeight="18" LineStackingStrategy="MaxHeight" />
 
                 <CheckBox x:Name="ChkO3" Style="{StaticResource ChkText}" Content="词条 3" Checked="Chk_Changed" Unchecked="Chk_Changed"
                           Margin="0,0,0,6" />
@@ -73,14 +73,14 @@
                     <ui:NumberBox x:Name="Lv3" Grid.Column="1" Width="90" Height="34" Margin="8,0,0,0" SpinButtonPlacementMode="Compact"
                                   Minimum="1" Maximum="15" ClearButtonEnabled="False" ValueChanged="Lv_Changed" />
                 </Grid>
-                <TextBlock x:Name="Prev3" FontSize="11.5" Opacity="0.64" TextWrapping="Wrap" LineHeight="18" LineStackingStrategy="MaxHeight" />
+                <TextBlock x:Name="Prev3" FontSize="{StaticResource F11_5}" Opacity="0.64" TextWrapping="Wrap" LineHeight="18" LineStackingStrategy="MaxHeight" />
             </StackPanel>
         </ScrollViewer>
 
         <Border Grid.Row="2" Padding="24,6,24,16">
             <StackPanel>
                 <!-- 状态放固定区：表单内容会滚动，写在表单里会被滚出可视范围 -->
-                <TextBlock x:Name="Status" FontSize="12" Opacity="0.75" Margin="0,0,0,10"
+                <TextBlock x:Name="Status" FontSize="{StaticResource F12}" Opacity="0.75" Margin="0,0,0,10"
                            TextWrapping="Wrap" LineHeight="19" LineStackingStrategy="MaxHeight" />
 
                 <Grid>

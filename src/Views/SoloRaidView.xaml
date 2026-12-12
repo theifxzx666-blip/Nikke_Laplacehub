@@ -32,23 +32,23 @@
         </Grid.RowDefinitions>
 
         <StackPanel Grid.Row="0">
-            <TextBlock Text="单人突袭配置" FontSize="19" FontWeight="SemiBold" />
-            <TextBlock FontSize="12" Opacity="0.66" Margin="0,4,0,10" TextWrapping="Wrap"
+            <TextBlock Text="单人突袭配置" FontSize="{StaticResource F19}" FontWeight="SemiBold" />
+            <TextBlock FontSize="{StaticResource F12}" Opacity="0.66" Margin="0,4,0,10" TextWrapping="Wrap"
                        Text="单人突袭一共 8 档：第 1~7 档是常规难度，第 8 档是挑战模式；下一档要通关上一档才解锁。客户端读的是服务端下发的「已通关最高难度」，把前面几档标记成已通关，挑战进度就全部开放。"
                        LineHeight="19" LineStackingStrategy="MaxHeight" />
         </StackPanel>
 
         <!-- 状态卡 -->
-        <Border Grid.Row="1" CornerRadius="8" BorderThickness="1" Padding="16,12" Margin="0,0,0,12"
+        <Border Grid.Row="1" CornerRadius="{StaticResource R8}" BorderThickness="1" Padding="16,12" Margin="0,0,0,12"
                 BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}">
             <StackPanel>
-                <TextBlock Text="当前状态" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,10"
+                <TextBlock Text="当前状态" FontSize="{StaticResource F13}" FontWeight="SemiBold" Margin="0,0,0,10"
                            LineHeight="20" LineStackingStrategy="MaxHeight" />
 
                 <!-- 期次切换。下拉宽度要能容下「第 44 期 · 胜利女神 · 风压 · 8 档（当前）」，
                      文本变化时靠 ToolTip 兜底显示全文，不能只靠固定宽度。 -->
                 <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                    <TextBlock Text="期次" VerticalAlignment="Center" FontSize="12.5" Opacity="0.7" Margin="0,0,8,0" />
+                    <TextBlock Text="期次" VerticalAlignment="Center" FontSize="{StaticResource F12_5}" Opacity="0.7" Margin="0,0,8,0" />
                     <ComboBox x:Name="SeasonBox" Width="360" Height="34" VerticalContentAlignment="Center"
                               DisplayMemberPath="Display"
                               SelectionChanged="SeasonBox_SelectionChanged"
@@ -73,39 +73,39 @@
                         <RowDefinition Height="24" />
                     </Grid.RowDefinitions>
 
-                    <TextBlock Grid.Row="0" Grid.Column="0" Text="目标用户" Opacity="0.7" FontSize="12.5" VerticalAlignment="Center" />
-                    <TextBlock Grid.Row="0" Grid.Column="1" x:Name="TxtUser" FontSize="12.5" VerticalAlignment="Center"
+                    <TextBlock Grid.Row="0" Grid.Column="0" Text="目标用户" Opacity="0.7" FontSize="{StaticResource F12_5}" VerticalAlignment="Center" />
+                    <TextBlock Grid.Row="0" Grid.Column="1" x:Name="TxtUser" FontSize="{StaticResource F12_5}" VerticalAlignment="Center"
                                TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
 
-                    <TextBlock Grid.Row="1" Grid.Column="0" Text="当前期次" Opacity="0.7" FontSize="12.5" VerticalAlignment="Center" />
-                    <TextBlock Grid.Row="1" Grid.Column="1" x:Name="TxtRaid" FontSize="12.5" VerticalAlignment="Center"
+                    <TextBlock Grid.Row="1" Grid.Column="0" Text="当前期次" Opacity="0.7" FontSize="{StaticResource F12_5}" VerticalAlignment="Center" />
+                    <TextBlock Grid.Row="1" Grid.Column="1" x:Name="TxtRaid" FontSize="{StaticResource F12_5}" VerticalAlignment="Center"
                                TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
 
-                    <TextBlock Grid.Row="2" Grid.Column="0" Text="已通关到" Opacity="0.7" FontSize="12.5" VerticalAlignment="Center" />
-                    <TextBlock Grid.Row="2" Grid.Column="1" x:Name="TxtProgress" FontSize="12.5" VerticalAlignment="Center"
+                    <TextBlock Grid.Row="2" Grid.Column="0" Text="已通关到" Opacity="0.7" FontSize="{StaticResource F12_5}" VerticalAlignment="Center" />
+                    <TextBlock Grid.Row="2" Grid.Column="1" x:Name="TxtProgress" FontSize="{StaticResource F12_5}" VerticalAlignment="Center"
                                TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
                 </Grid>
 
                 <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
-                    <TextBlock Text="开放到第" VerticalAlignment="Center" FontSize="12.5" Opacity="0.75" Margin="0,0,8,0" />
+                    <TextBlock Text="开放到第" VerticalAlignment="Center" FontSize="{StaticResource F12_5}" Opacity="0.75" Margin="0,0,8,0" />
                     <TextBox x:Name="TxtThrough" Width="64" Height="34" VerticalContentAlignment="Center"
-                             FontSize="12.5"
+                             FontSize="{StaticResource F12_5}"
                              ToolTip="填 1 ~ 8：1~7 是常规难度，8 是挑战模式。填 0 或不填 = 全部解锁。" />
-                    <TextBlock Text="档" VerticalAlignment="Center" FontSize="12.5" Opacity="0.75" Margin="8,0,14,0" />
+                    <TextBlock Text="档" VerticalAlignment="Center" FontSize="{StaticResource F12_5}" Opacity="0.75" Margin="8,0,14,0" />
                     <ui:Button x:Name="BtnApply" Content="应用" Height="34" Padding="18,0" Margin="0,0,8,0"
                                Click="Apply_Click" />
                     <ui:Button x:Name="BtnUnlockAll" Content="全部解锁" Height="34" Padding="18,0" Margin="0,0,8,0"
                                Click="UnlockAll_Click" />
                     <ui:Button x:Name="BtnRefresh" Content="刷新" Height="34" Padding="18,0"
                                Click="Refresh_Click" />
-                    <TextBlock VerticalAlignment="Center" FontSize="11.5" Opacity="0.55" Margin="14,0,0,0"
+                    <TextBlock VerticalAlignment="Center" FontSize="{StaticResource F11_5}" Opacity="0.55" Margin="14,0,0,0"
                                Text="（1-7 常规难度，8 挑战模式）" />
                 </StackPanel>
             </StackPanel>
         </Border>
 
         <!-- 难度表：与「发放道具」页同一套 DataGrid 风格 -->
-        <Border Grid.Row="2" CornerRadius="8" BorderThickness="1" Padding="12,10"
+        <Border Grid.Row="2" CornerRadius="{StaticResource R8}" BorderThickness="1" Padding="12,10"
                 BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}">
             <Grid>
                 <Grid.RowDefinitions>
@@ -113,10 +113,10 @@
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
 
-                <TextBlock Grid.Row="0" Text="难度进度" FontSize="13" FontWeight="SemiBold" Margin="4,0,0,6"
+                <TextBlock Grid.Row="0" Text="难度进度" FontSize="{StaticResource F13}" FontWeight="SemiBold" Margin="4,0,0,6"
                            LineHeight="20" LineStackingStrategy="MaxHeight" />
 
-                <Border Grid.Row="1" CornerRadius="8" BorderThickness="1" ClipToBounds="True"
+                <Border Grid.Row="1" CornerRadius="{StaticResource R8}" BorderThickness="1" ClipToBounds="True"
                         BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}">
                     <!-- 行高压到 30：8 档必须一屏看全，不能靠滚动条（滚动条一出现，最后两档就被藏住） -->
                     <DataGrid x:Name="LevelGrid" AutoGenerateColumns="False" IsReadOnly="True"
@@ -147,7 +147,7 @@
                             <DataGridTemplateColumn Header="状态" Width="110" CanUserResize="False">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
-                                        <TextBlock Text="{Binding StateText}" FontSize="12.5"
+                                        <TextBlock Text="{Binding StateText}" FontSize="{StaticResource F12_5}"
                                                    VerticalAlignment="Center" Margin="8,0"
                                                    TextTrimming="CharacterEllipsis"
                                                    Foreground="{Binding StateColor}" />
@@ -169,10 +169,10 @@
         </Border>
 
         <!-- 日志 -->
-        <Border Grid.Row="3" CornerRadius="8" BorderThickness="1" Padding="12,8" Margin="0,10,0,0"
+        <Border Grid.Row="3" CornerRadius="{StaticResource R8}" BorderThickness="1" Padding="12,8" Margin="0,10,0,0"
                 BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}">
             <TextBox x:Name="TxtLog" Height="56" IsReadOnly="True" AcceptsReturn="True"
-                     TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" FontSize="11.5"
+                     TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" FontSize="{StaticResource F11_5}"
                      BorderThickness="0" Background="Transparent" />
         </Border>
     </Grid>

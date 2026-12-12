@@ -211,7 +211,7 @@ public partial class SettingsView : UserControl
         s.BackgroundMode = "system";
         s.BackgroundBlur = 18;
         s.BackgroundDim = 45;
-        s.BackgroundColor = "#1B1B1F";
+        s.BackgroundColor = Laplacehub.Services.ThemeService.DefaultSolidBackground;
 
         LoadFromSettings();
         ApplyAndSave();
@@ -251,7 +251,7 @@ public partial class SettingsView : UserControl
         var cfg = ConfigStore.Load() ?? new AppConfig();
         var card = new Border
         {
-            CornerRadius = new CornerRadius(8),
+            CornerRadius = new CornerRadius(UiMetrics.R8),
             BorderThickness = new Thickness(1),
             Padding = new Thickness(16, 14, 16, 14),
             BorderBrush = (Brush)Application.Current.Resources["ControlStrokeColorDefaultBrush"]
@@ -262,7 +262,7 @@ public partial class SettingsView : UserControl
         var head = new Grid();
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        head.Children.Add(new TextBlock { Text = "文件路径", FontSize = 13, FontWeight = FontWeights.SemiBold });
+        head.Children.Add(new TextBlock { Text = "文件路径", FontSize = UiMetrics.F13, FontWeight = FontWeights.SemiBold });
         var redetect = new Wpf.Ui.Controls.Button { Content = "重新扫描", Height = 28, Padding = new Thickness(12, 0, 12, 0) };
         redetect.Click += (_, _) => RedetectPaths();
         Grid.SetColumn(redetect, 1);
@@ -271,7 +271,7 @@ public partial class SettingsView : UserControl
         panel.Children.Add(new TextBlock
         {
             Text = "客户端、服务端可以各选各的目录（不在工作目录下也行）；改了立即生效，行尾 ⚠ 表示没对上。",
-            FontSize = 11, Opacity = 0.55, Margin = new Thickness(0, 4, 0, 8), TextWrapping = TextWrapping.Wrap
+            FontSize = UiMetrics.F11, Opacity = 0.55, Margin = new Thickness(0, 4, 0, 8), TextWrapping = TextWrapping.Wrap
         });
 
         AddPathRow(panel, "工作目录", cfg.Root, "浏览", () => BrowseRoot(false), WarnPrivate(cfg));
@@ -289,13 +289,13 @@ public partial class SettingsView : UserControl
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(120) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        row.Children.Add(new TextBlock { Text = name, FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
+        row.Children.Add(new TextBlock { Text = name, FontSize = UiMetrics.F12, VerticalAlignment = VerticalAlignment.Center });
 
         var tb = new TextBlock
         {
             Text = (string.IsNullOrWhiteSpace(path) ? "未设置" : path) + (warn is null ? "" : "  ⚠"),
             FontFamily = new FontFamily("Consolas"),
-            FontSize = 11.5,
+            FontSize = UiMetrics.F11_5,
             TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center,
             ToolTip = warn ?? path

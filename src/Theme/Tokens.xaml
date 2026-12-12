@@ -8,6 +8,33 @@
       避免页面里再写死字号/圆角/内边距。新控件优先引用这些 key。
     -->
 
+    <!-- 数值级 Token：页面按值引用（F12 / R8），避免在 XAML 写死 -->
+    <sys:Double x:Key="F10">10</sys:Double>
+    <sys:Double x:Key="F10_5">10.5</sys:Double>
+    <sys:Double x:Key="F11">11</sys:Double>
+    <sys:Double x:Key="F11_5">11.5</sys:Double>
+    <sys:Double x:Key="F12">12</sys:Double>
+    <sys:Double x:Key="F12_5">12.5</sys:Double>
+    <sys:Double x:Key="F13">13</sys:Double>
+    <sys:Double x:Key="F13_5">13.5</sys:Double>
+    <sys:Double x:Key="F14">14</sys:Double>
+    <sys:Double x:Key="F15">15</sys:Double>
+    <sys:Double x:Key="F16">16</sys:Double>
+    <sys:Double x:Key="F17">17</sys:Double>
+    <sys:Double x:Key="F18">18</sys:Double>
+    <sys:Double x:Key="F19">19</sys:Double>
+    <sys:Double x:Key="F20">20</sys:Double>
+    <sys:Double x:Key="F22">22</sys:Double>
+    <sys:Double x:Key="F24">24</sys:Double>
+    <CornerRadius x:Key="R0">0</CornerRadius>
+    <CornerRadius x:Key="R2">2</CornerRadius>
+    <CornerRadius x:Key="R4">4</CornerRadius>
+    <CornerRadius x:Key="R6">6</CornerRadius>
+    <CornerRadius x:Key="R5">5</CornerRadius>
+    <CornerRadius x:Key="R8">8</CornerRadius>
+    <CornerRadius x:Key="R10">10</CornerRadius>
+    <CornerRadius x:Key="R11">11</CornerRadius>
+    <CornerRadius x:Key="R12">12</CornerRadius>
     <!-- 字号：7 级 -->
     <sys:Double x:Key="FontDisplay">22</sys:Double>
     <sys:Double x:Key="FontTitle">18</sys:Double>

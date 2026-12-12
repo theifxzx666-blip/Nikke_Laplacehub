@@ -30,7 +30,7 @@ public sealed class AppDialog : Window
 
         var card = new Border
         {
-            CornerRadius = new CornerRadius(12),
+            CornerRadius = new CornerRadius(UiMetrics.R12),
             BorderThickness = new Thickness(1),
             Effect = new DropShadowEffect
             {
@@ -62,7 +62,7 @@ public sealed class AppDialog : Window
         var titleText = new TextBlock
         {
             Text = title,
-            FontSize = 15,
+            FontSize = UiMetrics.F15,
             FontWeight = FontWeights.SemiBold,
             VerticalAlignment = VerticalAlignment.Center
         };
@@ -74,7 +74,7 @@ public sealed class AppDialog : Window
         var body = new TextBlock
         {
             Text = message,
-            FontSize = 12.5,
+            FontSize = UiMetrics.F12_5,
             LineHeight = 20,
             TextWrapping = TextWrapping.Wrap
         };
@@ -146,7 +146,7 @@ public sealed class AppDialog : Window
             MinWidth = 88,
             Height = 32,
             Padding = new Thickness(16, 0, 16, 0),
-            FontSize = 12.5,
+            FontSize = UiMetrics.F12_5,
             Margin = new Thickness(8, 0, 0, 0),
             BorderThickness = new Thickness(1),
             Cursor = Cursors.Hand,

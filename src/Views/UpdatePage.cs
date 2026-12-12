@@ -57,11 +57,11 @@ public sealed class UpdatePage : UserControl
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var title = new StackPanel();
-        title.Children.Add(new TextBlock { Text = "更新", FontSize = 24, FontWeight = FontWeights.SemiBold });
+        title.Children.Add(new TextBlock { Text = "更新", FontSize = UiMetrics.F24, FontWeight = FontWeights.SemiBold });
         title.Children.Add(new TextBlock
         {
             Text = "左边选组件，右边看详情与操作。",
-            FontSize = 12, Opacity = 0.82, Margin = new Thickness(0, 4, 0, 0)
+            FontSize = UiMetrics.F12, Opacity = 0.82, Margin = new Thickness(0, 4, 0, 0)
         });
         head.Children.Add(title);
         var tools = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
@@ -71,7 +71,7 @@ public sealed class UpdatePage : UserControl
         var btnLog = new Wpf.Ui.Controls.Button { Content = "打开更新日志", Height = 32, Padding = new Thickness(14, 0, 14, 0), Margin = new Thickness(8, 0, 0, 0) };
         btnLog.Click += (_, _) => OpenLog();
         tools.Children.Add(btnLog);
-        _offline = new CheckBox { Content = "离线模式", FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
+        _offline = new CheckBox { Content = "离线模式", FontSize = UiMetrics.F12_5, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
         _offline.IsChecked = LauncherState.OfflineMode;
         _offline.Click += (_, _) =>
         {
@@ -93,7 +93,7 @@ public sealed class UpdatePage : UserControl
         {
             Background = (Brush)Application.Current.Resources["GlassStrong"],
             BorderBrush = (Brush)Application.Current.Resources["GlassBorder"],
-            BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10),
+            BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(UiMetrics.R10),
             Padding = new Thickness(6), Margin = new Thickness(0, 0, 12, 0)
         };
         var list = new StackPanel();
@@ -108,7 +108,7 @@ public sealed class UpdatePage : UserControl
         {
             Background = (Brush)Application.Current.Resources["GlassStrong"],
             BorderBrush = (Brush)Application.Current.Resources["GlassBorder"],
-            BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10),
+            BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(UiMetrics.R10),
             Padding = new Thickness(18, 16, 18, 12), Child = _right
         };
         Grid.SetColumn(rightBorder, 1);
@@ -127,9 +127,9 @@ public sealed class UpdatePage : UserControl
     void AddItem(StackPanel list, Comp key, string name, string sub)
     {
         var dot = new System.Windows.Shapes.Ellipse { Width = 8, Height = 8, Fill = new SolidColorBrush(Color.FromRgb(138, 143, 152)), VerticalAlignment = VerticalAlignment.Center };
-        var nameTb = new TextBlock { Text = name, FontSize = 12.5, FontWeight = FontWeights.SemiBold };
-        var subTb = new TextBlock { Text = sub, FontSize = 10.5, Opacity = 0.78, Margin = new Thickness(0, 2, 0, 0) };
-        var right = new TextBlock { Text = "", FontSize = 11, Opacity = 0.8, VerticalAlignment = VerticalAlignment.Center };
+        var nameTb = new TextBlock { Text = name, FontSize = UiMetrics.F12_5, FontWeight = FontWeights.SemiBold };
+        var subTb = new TextBlock { Text = sub, FontSize = UiMetrics.F10_5, Opacity = 0.78, Margin = new Thickness(0, 2, 0, 0) };
+        var right = new TextBlock { Text = "", FontSize = UiMetrics.F11, Opacity = 0.8, VerticalAlignment = VerticalAlignment.Center };
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         text.Children.Add(nameTb);
         text.Children.Add(subTb);
@@ -144,7 +144,7 @@ public sealed class UpdatePage : UserControl
         grid.Children.Add(right);
         var border = new Border
         {
-            Height = 52, CornerRadius = new CornerRadius(6), Padding = new Thickness(6, 0, 6, 0),
+            Height = 52, CornerRadius = new CornerRadius(UiMetrics.R6), Padding = new Thickness(6, 0, 6, 0),
             Background = Brushes.Transparent, Child = grid, Cursor = System.Windows.Input.Cursors.Hand
         };
         border.MouseLeftButtonUp += async (_, _) =>
@@ -229,27 +229,27 @@ public sealed class UpdatePage : UserControl
     void AddTitle(string title, string chip, Color chipColor)
     {
         var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 14) };
-        row.Children.Add(new TextBlock { Text = title, FontSize = 18, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+        row.Children.Add(new TextBlock { Text = title, FontSize = UiMetrics.F18, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
         var chipBorder = new Border
         {
-            Margin = new Thickness(10, 0, 0, 0), Padding = new Thickness(8, 2, 8, 2), CornerRadius = new CornerRadius(10),
+            Margin = new Thickness(10, 0, 0, 0), Padding = new Thickness(8, 2, 8, 2), CornerRadius = new CornerRadius(UiMetrics.R10),
             Background = new SolidColorBrush(Color.FromArgb(0x22, chipColor.R, chipColor.G, chipColor.B)),
-            Child = new TextBlock { Text = chip, FontSize = 11, Foreground = StatusBrush(chipColor) }
+            Child = new TextBlock { Text = chip, FontSize = UiMetrics.F11, Foreground = StatusBrush(chipColor) }
         };
         row.Children.Add(chipBorder);
         _right.Children.Add(row);
     }
 
     void AddLabel(string text)
-        => _right.Children.Add(new TextBlock { Text = text, FontSize = 11, Opacity = 0.78, Margin = new Thickness(0, 8, 0, 4) });
+        => _right.Children.Add(new TextBlock { Text = text, FontSize = UiMetrics.F11, Opacity = 0.78, Margin = new Thickness(0, 8, 0, 4) });
 
     void AddPath(string path)
     {
         var b = new Border
         {
-            Padding = new Thickness(10, 8, 10, 8), CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(10, 8, 10, 8), CornerRadius = new CornerRadius(UiMetrics.R6),
             Background = (Brush)Application.Current.FindResource("CardBackgroundFillColorDefaultBrush"),
-            Child = new TextBlock { Text = path, FontFamily = new FontFamily("Consolas"), FontSize = 11.5, TextWrapping = TextWrapping.Wrap }
+            Child = new TextBlock { Text = path, FontFamily = new FontFamily("Consolas"), FontSize = UiMetrics.F11_5, TextWrapping = TextWrapping.Wrap }
         };
         _right.Children.Add(b);
     }
@@ -260,8 +260,8 @@ public sealed class UpdatePage : UserControl
         foreach (var (k, v) in pairs)
         {
             var item = new StackPanel { Margin = new Thickness(0, 0, 26, 0) };
-            item.Children.Add(new TextBlock { Text = k, FontSize = 10.5, Opacity = 0.78 });
-            item.Children.Add(new TextBlock { Text = v, FontSize = 12, Margin = new Thickness(0, 2, 0, 0) });
+            item.Children.Add(new TextBlock { Text = k, FontSize = UiMetrics.F10_5, Opacity = 0.78 });
+            item.Children.Add(new TextBlock { Text = v, FontSize = UiMetrics.F12, Margin = new Thickness(0, 2, 0, 0) });
             panel.Children.Add(item);
         }
         _right.Children.Add(panel);
@@ -276,7 +276,7 @@ public sealed class UpdatePage : UserControl
         var row = new Grid();
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        _progressText = new TextBlock { Text = "就绪", FontSize = 10.5, Opacity = 0.8, VerticalAlignment = VerticalAlignment.Center };
+        _progressText = new TextBlock { Text = "就绪", FontSize = UiMetrics.F10_5, Opacity = 0.8, VerticalAlignment = VerticalAlignment.Center };
         Grid.SetColumn(_progressText, 0);
         row.Children.Add(_progressText);
 
@@ -302,7 +302,7 @@ public sealed class UpdatePage : UserControl
 
     void AddLogLine(string text)
     {
-        _bottomLog = new TextBlock { Text = text, FontFamily = new FontFamily("Consolas"), FontSize = 11, Opacity = 0.7, Margin = new Thickness(0, 12, 0, 0) };
+        _bottomLog = new TextBlock { Text = text, FontFamily = new FontFamily("Consolas"), FontSize = UiMetrics.F11, Opacity = 0.7, Margin = new Thickness(0, 12, 0, 0) };
         _right.Children.Add(_bottomLog);
     }
 
@@ -426,7 +426,7 @@ public sealed class UpdatePage : UserControl
     {
         AddTitle("GM 模块", "随主程序", Color.FromRgb(138, 143, 152));
         AddLabel("说明");
-        _right.Children.Add(new TextBlock { Text = "GM 模块随 Laplacehub 主程序发布，没有独立版本。", FontSize = 12, Opacity = 0.75 });
+        _right.Children.Add(new TextBlock { Text = "GM 模块随 Laplacehub 主程序发布，没有独立版本。", FontSize = UiMetrics.F12, Opacity = 0.75 });
         AddLogLine("[UPD-0000] GM 模块随主程序，无需单独更新");
     }
 
@@ -512,9 +512,9 @@ public sealed class UpdatePage : UserControl
         var head = new Grid();
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        head.Children.Add(new TextBlock { Text = "客户端补丁", FontSize = 14, FontWeight = FontWeights.SemiBold });
+        head.Children.Add(new TextBlock { Text = "客户端补丁", FontSize = UiMetrics.F14, FontWeight = FontWeights.SemiBold });
         var installed = st is { Status: ClientStatus.InSync or ClientStatus.UpdateAvailable or ClientStatus.NeedsRepair or ClientStatus.ClientNewer };
-        var status = new TextBlock { Text = installed ? (_patch is null ? "待检查" : "可操作") : "客户端未安装，无法打补丁", FontSize = 11, Opacity = 0.55, VerticalAlignment = VerticalAlignment.Center };
+        var status = new TextBlock { Text = installed ? (_patch is null ? "待检查" : "可操作") : "客户端未安装，无法打补丁", FontSize = UiMetrics.F11, Opacity = 0.55, VerticalAlignment = VerticalAlignment.Center };
         Grid.SetColumn(status, 1);
         head.Children.Add(status);
         _right.Children.Add(head);
@@ -829,7 +829,7 @@ public sealed class UpdatePage : UserControl
             : managed ? $"[UPD-0000] 由工作台安装 {pkg?.LocalVersion ?? versioned.Version ?? "?"}"
             : "[UPD-5010] 检测到外部安装，可接管");
         if (pkg?.Manifest is { } m && !string.IsNullOrWhiteSpace(m.DefaultAccount))
-            _right.Children.Add(new TextBlock { Text = $"默认账号 {m.DefaultAccount} / 密码 {m.DefaultPassword}", FontSize = 11, Opacity = 0.6, Margin = new Thickness(0, 8, 0, 0) });
+            _right.Children.Add(new TextBlock { Text = $"默认账号 {m.DefaultAccount} / 密码 {m.DefaultPassword}", FontSize = UiMetrics.F11, Opacity = 0.6, Margin = new Thickness(0, 8, 0, 0) });
 
         var btns = new List<(string, bool, Func<Task>)>();
         if (!installed)
@@ -847,7 +847,7 @@ public sealed class UpdatePage : UserControl
         btns.Add(("开始更新", false, RunServerUpdateAsync));
         AddButtons(btns.ToArray());
         if (installed && !managed)
-            _right.Children.Add(new TextBlock { Text = "只写一个标记文件，不下载、不改动现有服务端文件。", FontSize = 11, Opacity = 0.55, Margin = new Thickness(0, 6, 0, 0) });
+            _right.Children.Add(new TextBlock { Text = "只写一个标记文件，不下载、不改动现有服务端文件。", FontSize = UiMetrics.F11, Opacity = 0.55, Margin = new Thickness(0, 6, 0, 0) });
     }
 
     async Task MarkServerManagedAsync()
@@ -904,14 +904,14 @@ public sealed class UpdatePage : UserControl
         var row = new Grid { Margin = new Thickness(0, 3, 0, 3) };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var left = new TextBlock { Text = label, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+        var left = new TextBlock { Text = label, FontSize = UiMetrics.F12, VerticalAlignment = VerticalAlignment.Center };
         var color = ok == true ? Color.FromRgb(76, 200, 120) : ok == false ? Color.FromRgb(226, 184, 86) : Color.FromRgb(138, 143, 152);
-        var icon = new TextBlock { Text = ok == true ? "✔ " : ok == false ? "○ " : "○ ", Foreground = StatusBrush(color), FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+        var icon = new TextBlock { Text = ok == true ? "✔ " : ok == false ? "○ " : "○ ", Foreground = StatusBrush(color), FontSize = UiMetrics.F12, VerticalAlignment = VerticalAlignment.Center };
         var text = new StackPanel { Orientation = Orientation.Horizontal };
         text.Children.Add(icon);
         text.Children.Add(left);
         row.Children.Add(text);
-        var right = new TextBlock { Text = status, FontSize = 11, Opacity = 0.7, VerticalAlignment = VerticalAlignment.Center };
+        var right = new TextBlock { Text = status, FontSize = UiMetrics.F11, Opacity = 0.7, VerticalAlignment = VerticalAlignment.Center };
         Grid.SetColumn(right, 1);
         row.Children.Add(right);
         _right.Children.Add(row);

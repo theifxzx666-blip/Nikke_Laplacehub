@@ -1,4 +1,4 @@
-﻿using System.Collections.ObjectModel;
+using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
@@ -19,7 +19,7 @@ public sealed class LogTable : ListBox
     {
         Background = Brushes.Transparent;
         BorderThickness = new Thickness(0);
-        FontSize = 11.5;
+        FontSize = UiMetrics.F11_5;
         ScrollViewer.SetHorizontalScrollBarVisibility(this, ScrollBarVisibility.Disabled);
         VirtualizingPanel.SetIsVirtualizing(this, true);
         VirtualizingPanel.SetVirtualizationMode(this, VirtualizationMode.Recycling);
@@ -119,10 +119,10 @@ public sealed class LevelBrushConverter : IValueConverter
 {
     public static readonly LevelBrushConverter Instance = new();
 
-    public static readonly SolidColorBrush Normal = Frozen("#DDE1E6");
-    static readonly SolidColorBrush Success = Frozen("#45B076");
-    static readonly SolidColorBrush Warning = Frozen("#E0A030");
-    static readonly SolidColorBrush Error = Frozen("#D9534F");
+    public static readonly SolidColorBrush Normal = Frozen(Laplacehub.Services.ThemeService.LogNormal);
+    static readonly SolidColorBrush Success = Frozen(Laplacehub.Services.ThemeService.LogOk);
+    static readonly SolidColorBrush Warning = Frozen(Laplacehub.Services.ThemeService.LogWarn);
+    static readonly SolidColorBrush Error = Frozen(Laplacehub.Services.ThemeService.LogBad);
 
     static SolidColorBrush Frozen(string hex)
     {

@@ -15,6 +15,18 @@ public static class ThemeService
     /// <summary>纯色背景的默认值（v5 配置与 GmSettings 共用）。</summary>
     public const string DefaultSolidBackground = "#1B1B1F";
 
+    // 日志/状态/单人突袭的固定色（页面不再各自写 hex）
+    public const string LogNormal = "#DDE1E6";
+    public const string LogOk = "#45B076";
+    public const string LogWarn = "#E0A030";
+    public const string LogBad = "#D9534F";
+    public const string ConvInfo = "#C9C9D1";
+    public const string ConvOk = "#6BE39A";
+    public const string ConvWarn = "#F0C674";
+    public const string ConvBad = "#FF8A8A";
+    public const string SoloClear = "#4CC38A";
+    public const string SoloOpen = "#E0A458";
+    public const string SoloClosed = "#8A8A8A";
     public const string Dark = "Dark";
     public const string Light = "Light";
     public const string System = "System";

@@ -414,15 +414,15 @@ public partial class App : Application
         };
         var card = new Border
         {
-            CornerRadius = new CornerRadius(12),
+            CornerRadius = new CornerRadius(UiMetrics.R12),
             Background = new SolidColorBrush(Color.FromRgb(0x1C, 0x1F, 0x26)),
             Padding = new Thickness(20),
             Child = new StackPanel
             {
                 Children =
                 {
-                    new System.Windows.Controls.TextBlock { Text = "Laplacehub", FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White },
-                    new System.Windows.Controls.TextBlock { Text = "正在初始化，首次启动可能需要十几秒…", FontSize = 11.5, Margin = new Thickness(0, 8, 0, 0), Foreground = new SolidColorBrush(Color.FromRgb(0x9B, 0xA2, 0xAA)) }
+                    new System.Windows.Controls.TextBlock { Text = "Laplacehub", FontSize = UiMetrics.F15, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White },
+                    new System.Windows.Controls.TextBlock { Text = "正在初始化，首次启动可能需要十几秒…", FontSize = UiMetrics.F11_5, Margin = new Thickness(0, 8, 0, 0), Foreground = new SolidColorBrush(Color.FromRgb(0x9B, 0xA2, 0xAA)) }
                 }
             }
         };

@@ -27,6 +27,7 @@ public sealed class LaunchPage : UserControl
     Button _playPrivate = null!, _playOfficial = null!, _check = null!;
     TextBlock _clientGateHint = null!, _patchHint = null!;
     System.Windows.Shapes.Ellipse _envDot = null!;
+    Wpf.Ui.Controls.InfoBar? _envBar;
     bool _clientMismatch, _clientMissing, _clientForce, _patchForce;
     List<string> _patchMissing = new();
     string? _clientLocal, _clientTarget;
@@ -58,7 +59,7 @@ public sealed class LaunchPage : UserControl
         var sub = new TextBlock
         {
             Text = "服务端、客户端与启动器状态放在一起；日志按「运行 / 服务端 / 操作记录」分区，可导出。",
-            FontSize = 12,
+            FontSize = UiMetrics.F12,
             Margin = new Thickness(0, 5, 0, 12)
         };
         sub.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
@@ -67,13 +68,23 @@ public sealed class LaunchPage : UserControl
         head.Children.Add(sub);
         root.Children.Add(head);
 
+        _envBar = new Wpf.Ui.Controls.InfoBar
+        {
+            Severity = Wpf.Ui.Controls.InfoBarSeverity.Warning,
+            Title = "环境检查未通过",
+            IsClosable = true,
+            IsOpen = false,
+            Margin = new Thickness(0, 0, 0, 10)
+        };
+        root.Children.Add(_envBar);
+
         var cards = new Grid();
         for (var i = 0; i < 4; i++)
             cards.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         var server = Card("服务端", out _serverValue, out _serverHint, out _serverDot);
         var port = Card("端口 443", out _portValue, out _portHint, out _portDot);
         var client = Card("客户端版本", out _clientValue, out _clientHint, out _clientDot);
-        _patchHint = new TextBlock { Text = "", FontSize = 11, Margin = new Thickness(0, 1, 0, 0), TextWrapping = TextWrapping.Wrap, Cursor = System.Windows.Input.Cursors.Hand };
+        _patchHint = new TextBlock { Text = "", FontSize = UiMetrics.F11, Margin = new Thickness(0, 1, 0, 0), TextWrapping = TextWrapping.Wrap, Cursor = System.Windows.Input.Cursors.Hand };
         _patchHint.MouseLeftButtonUp += (_, _) => LauncherState.RequestPage("update");
         ((StackPanel)client.Child).Children.Add(_patchHint);
         var launcher = Card("启动器版本", out _launcherValue, out _launcherHint, out _launcherDot);
@@ -108,7 +119,7 @@ public sealed class LaunchPage : UserControl
         {
             Content = "同时启动客户端",
             IsChecked = _cfg.LaunchClientWithServer,
-            FontSize = 12,
+            FontSize = UiMetrics.F12,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(8, 0, 0, 0)
         };
@@ -140,7 +151,7 @@ public sealed class LaunchPage : UserControl
         // ── 启动进度条：切换环境 / 拉起服务端时显示，避免「点了没反应」 ──
         _busyPanel = new Border
         {
-            CornerRadius = new CornerRadius(8),
+            CornerRadius = new CornerRadius(UiMetrics.R8),
             BorderThickness = new Thickness(1),
             Padding = new Thickness(12, 8, 12, 9),
             Margin = new Thickness(0, 0, 0, 10),
@@ -152,7 +163,7 @@ public sealed class LaunchPage : UserControl
         _busyText = new TextBlock
         {
             Text = "正在启动…",
-            FontSize = 12,
+            FontSize = UiMetrics.F12,
             Margin = new Thickness(0, 0, 0, 7)
         };
         _busyBar = new ProgressBar
@@ -170,7 +181,7 @@ public sealed class LaunchPage : UserControl
 
         var logCard = new Border
         {
-            CornerRadius = new CornerRadius(10),
+            CornerRadius = new CornerRadius(UiMetrics.R10),
             BorderThickness = new Thickness(1),
             Padding = new Thickness(14, 10, 14, 10),
             Child = (_logPanel = new LogPanel(compact: true))
@@ -197,11 +208,11 @@ public sealed class LaunchPage : UserControl
         var top = new StackPanel { Orientation = Orientation.Horizontal };
         dot = new Ellipse { Width = 8, Height = 8, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 7, 0) };
         dot.SetResourceReference(Shape.FillProperty, "StatusIdleBrush");
-        var cap = new TextBlock { Text = title, FontSize = 11, VerticalAlignment = VerticalAlignment.Center };
+        var cap = new TextBlock { Text = title, FontSize = UiMetrics.F11, VerticalAlignment = VerticalAlignment.Center };
         cap.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
         top.Children.Add(dot); top.Children.Add(cap);
-        value = new TextBlock { Text = "—", FontSize = 15, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 6, 0, 0) };
-        hint = new TextBlock { Text = "", FontSize = 10.5, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 2, 0, 0) };
+        value = new TextBlock { Text = "—", FontSize = UiMetrics.F15, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 6, 0, 0) };
+        hint = new TextBlock { Text = "", FontSize = UiMetrics.F10_5, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 2, 0, 0) };
         hint.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
         stack.Children.Add(top); stack.Children.Add(value); stack.Children.Add(hint);
         border.Child = stack;
@@ -216,7 +227,7 @@ public sealed class LaunchPage : UserControl
             Height = 38,
             MinWidth = 104,
             Padding = new Thickness(18, 0, 18, 0),
-            FontSize = 13,
+            FontSize = UiMetrics.F13,
             FontWeight = primary ? FontWeights.SemiBold : FontWeights.Normal,
             BorderThickness = new Thickness(1)
         };
@@ -242,7 +253,7 @@ public sealed class LaunchPage : UserControl
             Content = text,
             Height = 32,
             Padding = new Thickness(12, 0, 12, 0),
-            FontSize = 12,
+            FontSize = UiMetrics.F12,
             VerticalAlignment = VerticalAlignment.Center,
             Background = Brushes.Transparent,
             BorderThickness = new Thickness(1)
@@ -340,7 +351,7 @@ public sealed class LaunchPage : UserControl
                     : "";
             if (_clientMissing)
             {
-                var link = new Button { Content = "去安装", FontSize = 11, Padding = new Thickness(0), Background = Brushes.Transparent, Foreground = new SolidColorBrush(Color.FromRgb(96, 165, 250)), BorderThickness = new Thickness(0), Cursor = System.Windows.Input.Cursors.Hand };
+                var link = new Button { Content = "去安装", FontSize = UiMetrics.F11, Padding = new Thickness(0), Background = Brushes.Transparent, Foreground = new SolidColorBrush(Color.FromRgb(96, 165, 250)), BorderThickness = new Thickness(0), Cursor = System.Windows.Input.Cursors.Hand };
                 link.Click += (_, _) => LauncherState.RequestPage("update");
                 // 简单起见，把链接文本直接拼在提示里；点击整行提示也能跳。
                 _clientGateHint.Text += "  [去安装]";
@@ -355,6 +366,13 @@ public sealed class LaunchPage : UserControl
     {
         if (_envDot is null) return;
         _envDot.Visibility = LauncherState.EnvReport is { AllOk: false } ? Visibility.Visible : Visibility.Collapsed;
+
+        if (_envBar is not null)
+        {
+            var bad = LauncherState.EnvReport?.Items.Where(i => !i.Ok).Select(i => i.Label).ToArray();
+            _envBar.IsOpen = bad is { Length: > 0 };
+            if (bad is { Length: > 0 }) _envBar.Message = "待处理：" + string.Join("、", bad);
+        }
     }
 
     /// <summary>状态点着色走主题资源（StatusOk/Warn/Bad/Idle），切深浅色自动跟着换。</summary>
@@ -374,7 +392,7 @@ public sealed class LaunchPage : UserControl
             dp.Children.Add(new TextBlock
             {
                 Text = $"客户端补丁未应用（{string.Join("、", _patchMissing)}），进游戏可能连接失败。\n\n仍要启动，还是先去打补丁？",
-                FontSize = 13, TextWrapping = TextWrapping.Wrap
+                FontSize = UiMetrics.F13, TextWrapping = TextWrapping.Wrap
             });
             var bp = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 20, 0, 0) };
             var go = new Button { Content = "去打补丁", Width = 100, Height = 32, Margin = new Thickness(0, 0, 8, 0) };

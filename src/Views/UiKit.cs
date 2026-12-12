@@ -16,7 +16,7 @@ public static class UiKit
 
         var bd = new FrameworkElementFactory(typeof(Border));
         bd.Name = "Bd";
-        bd.SetValue(Border.CornerRadiusProperty, new CornerRadius(8));
+        bd.SetValue(Border.CornerRadiusProperty, new CornerRadius(UiMetrics.R8));
         bd.SetValue(Border.BackgroundProperty,
             Application.Current.TryFindResource("AccentFillColorDefaultBrush") ?? Brushes.DodgerBlue);
         bd.SetValue(Border.PaddingProperty, new TemplateBindingExtension(Control.PaddingProperty));

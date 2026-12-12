@@ -30,7 +30,7 @@ public static class LegacySettingsImport
         public string BackgroundImage { get; set; } = "";
         public double BackgroundBlur { get; set; } = 18;
         public double BackgroundDim { get; set; } = 45;
-        public string BackgroundColor { get; set; } = "#1B1B1F";
+        public string BackgroundColor { get; set; } = Laplacehub.Services.ThemeService.DefaultSolidBackground;
         public int CacheDays { get; set; } = 7;
         public bool AutoPreload { get; set; } = true;
     }

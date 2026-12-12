@@ -32,8 +32,8 @@
 
         <!-- 标题 -->
         <StackPanel Grid.Row="0">
-            <TextBlock x:Name="TitleText" FontSize="19" FontWeight="SemiBold" />
-            <TextBlock x:Name="SubText" FontSize="12" Opacity="0.66" Margin="0,4,0,0" LineHeight="19" LineStackingStrategy="MaxHeight" />
+            <TextBlock x:Name="TitleText" FontSize="{StaticResource F19}" FontWeight="SemiBold" />
+            <TextBlock x:Name="SubText" FontSize="{StaticResource F12}" Opacity="0.66" Margin="0,4,0,0" LineHeight="19" LineStackingStrategy="MaxHeight" />
         </StackPanel>
 
         <!-- 工具条 -->
@@ -56,7 +56,7 @@
 
             <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="10,0,0,0"
                         x:Name="QtyPanel" VerticalAlignment="Center">
-                <TextBlock Text="数量" FontSize="12.5" VerticalAlignment="Center" Margin="0,0,6,0" Opacity="0.7" LineHeight="19" LineStackingStrategy="MaxHeight" />
+                <TextBlock Text="数量" FontSize="{StaticResource F12_5}" VerticalAlignment="Center" Margin="0,0,6,0" Opacity="0.7" LineHeight="19" LineStackingStrategy="MaxHeight" />
                 <ui:NumberBox x:Name="QtyBox" Width="110" Height="34" Value="1"
                               Minimum="1" Maximum="999999" ClearButtonEnabled="False"
                               SpinButtonPlacementMode="Compact" />
@@ -78,11 +78,11 @@
                        Padding="12,0" Margin="10,0,0,0" Click="BtnRefresh_Click" />
 
             <TextBlock Grid.Column="6" x:Name="CountText" VerticalAlignment="Center"
-                       FontSize="12" Opacity="0.7" Margin="12,0,0,0" LineHeight="19" LineStackingStrategy="MaxHeight" />
+                       FontSize="{StaticResource F12}" Opacity="0.7" Margin="12,0,0,0" LineHeight="19" LineStackingStrategy="MaxHeight" />
         </Grid>
 
         <!-- 邮件发放 -->
-        <Border Grid.Row="2" CornerRadius="8" BorderThickness="1" Padding="14,12" Margin="0,0,0,10"
+        <Border Grid.Row="2" CornerRadius="{StaticResource R8}" BorderThickness="1" Padding="14,12" Margin="0,0,0,10"
                 BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}">
             <StackPanel>
                 <CheckBox x:Name="ChkMail" Style="{StaticResource ChkText}"
@@ -103,27 +103,27 @@
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
-                    <TextBlock Grid.Row="0" Grid.Column="0" Text="标题" FontSize="12.5"
+                    <TextBlock Grid.Row="0" Grid.Column="0" Text="标题" FontSize="{StaticResource F12_5}"
                                VerticalAlignment="Center" Opacity="0.7" LineHeight="19" LineStackingStrategy="MaxHeight" />
                     <ui:TextBox Grid.Row="0" Grid.Column="1" x:Name="TxtMailTitle" Height="34"
                                 Margin="8,0,18,0" VerticalContentAlignment="Center"
                                 PlaceholderText="邮件标题" />
 
-                    <TextBlock Grid.Row="0" Grid.Column="2" Text="有效天数" FontSize="12.5"
+                    <TextBlock Grid.Row="0" Grid.Column="2" Text="有效天数" FontSize="{StaticResource F12_5}"
                                VerticalAlignment="Center" Opacity="0.7" LineHeight="19" LineStackingStrategy="MaxHeight" />
                     <ui:NumberBox Grid.Row="0" Grid.Column="3" x:Name="NumMailDays" Width="96" Height="34"
                                   Minimum="1" Maximum="365" ClearButtonEnabled="False"
                                   SpinButtonPlacementMode="Compact"
                                   Margin="8,0,18,0" />
 
-                    <TextBlock Grid.Row="0" Grid.Column="4" Text="发件人" FontSize="12.5"
+                    <TextBlock Grid.Row="0" Grid.Column="4" Text="发件人" FontSize="{StaticResource F12_5}"
                                VerticalAlignment="Center" Opacity="0.7" LineHeight="19" LineStackingStrategy="MaxHeight" />
                     <ui:NumberBox Grid.Row="0" Grid.Column="5" x:Name="NumMailSender" Width="96" Height="34"
                                   Minimum="1" Maximum="99999" ClearButtonEnabled="False"
                                   SpinButtonPlacementMode="Compact"
                                   Margin="8,0,0,0" ToolTip="系统邮件用 99" />
 
-                    <TextBlock Grid.Row="1" Grid.Column="0" Text="正文" FontSize="12.5"
+                    <TextBlock Grid.Row="1" Grid.Column="0" Text="正文" FontSize="{StaticResource F12_5}"
                                VerticalAlignment="Center" Opacity="0.7" Margin="0,10,0,0" LineHeight="19" LineStackingStrategy="MaxHeight" />
                     <ui:TextBox Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="5" x:Name="TxtMailBody"
                                 Height="34" Margin="8,10,0,0" VerticalContentAlignment="Center"
@@ -131,13 +131,13 @@
                 </Grid>
 
                 <TextBlock x:Name="MailHint" Visibility="Collapsed" Margin="0,10,0,0"
-                           FontSize="11.5" Opacity="0.62" TextWrapping="Wrap"
+                           FontSize="{StaticResource F11_5}" Opacity="0.62" TextWrapping="Wrap"
                            Text="一次发送会合并成邮件；附件超过 20 个时自动拆成多封，标题带序号。标题/正文里的竖线会自动替换为全角，避免破坏服务端的分隔格式。" LineHeight="18" LineStackingStrategy="MaxHeight" />
             </StackPanel>
         </Border>
 
         <!-- 列表 -->
-        <Border Grid.Row="3" CornerRadius="8" BorderThickness="1"
+        <Border Grid.Row="3" CornerRadius="{StaticResource R8}" BorderThickness="1"
                 BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
                 ClipToBounds="True">
             <DataGrid x:Name="Grid" AutoGenerateColumns="False" IsReadOnly="True"
@@ -189,7 +189,7 @@
                                 <TextBox Text="{Binding Qty, UpdateSourceTrigger=PropertyChanged}"
                                          Background="Transparent" BorderThickness="0"
                                          TextAlignment="Center" VerticalContentAlignment="Center"
-                                         Padding="0" FontSize="12.5"
+                                         Padding="0" FontSize="{StaticResource F12_5}"
                                          ToolTip="该行发放数量" />
                             </DataTemplate>
                         </DataGridTemplateColumn.CellTemplate>
@@ -206,7 +206,7 @@
             </Grid.ColumnDefinitions>
 
             <TextBlock x:Name="HintText" Grid.Column="0" VerticalAlignment="Center"
-                       FontSize="12" Opacity="0.66" LineHeight="19" LineStackingStrategy="MaxHeight" />
+                       FontSize="{StaticResource F12}" Opacity="0.66" LineHeight="19" LineStackingStrategy="MaxHeight" />
 
             <ui:Button Grid.Column="1" x:Name="BtnSend" Height="38" Padding="24,0"
                        Appearance="Primary" Click="BtnSend_Click" />

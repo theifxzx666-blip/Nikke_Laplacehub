@@ -56,13 +56,13 @@ internal sealed class PlaceholderView : UserControl
         panel.Children.Add(new System.Windows.Controls.TextBlock
         {
             Text = title,
-            FontSize = 22,
+            FontSize = UiMetrics.F22,
             FontWeight = FontWeights.SemiBold
         });
         panel.Children.Add(new System.Windows.Controls.TextBlock
         {
             Text = desc,
-            FontSize = 13,
+            FontSize = UiMetrics.F13,
             Opacity = 0.72,
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 8, 0, 18)
@@ -72,12 +72,12 @@ internal sealed class PlaceholderView : UserControl
             Background = (Brush)Application.Current.Resources["GlassStrong"],
             BorderBrush = (Brush)Application.Current.Resources["GlassBorder"],
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(10),
+            CornerRadius = new CornerRadius(UiMetrics.R10),
             Padding = new Thickness(16, 14, 16, 14),
             Child = new System.Windows.Controls.TextBlock
             {
                 Text = "占位页 · P1 只做外壳与左栏分组，内容在 P2/P3 填充。",
-                FontSize = 12,
+                FontSize = UiMetrics.F12,
                 Opacity = 0.72
             }
         });

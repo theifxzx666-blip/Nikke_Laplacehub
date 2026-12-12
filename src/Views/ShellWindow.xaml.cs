@@ -523,7 +523,7 @@ public partial class ShellWindow : FluentWindow
         var titleText = new System.Windows.Controls.TextBlock
         {
             Text = title,
-            FontSize = 10.5,
+            FontSize = UiMetrics.F10_5,
             Opacity = 0.84,
             VerticalAlignment = VerticalAlignment.Center
         };
@@ -582,13 +582,13 @@ public partial class ShellWindow : FluentWindow
             content.Children.Add(new SymbolIcon
             {
                 Symbol = item.Icon,
-                FontSize = 16,
+                FontSize = UiMetrics.F16,
                 VerticalAlignment = VerticalAlignment.Center
             });
             content.Children.Add(new System.Windows.Controls.TextBlock
             {
                 Text = item.Title,
-                FontSize = 13,
+                FontSize = UiMetrics.F13,
                 Margin = new Thickness(10, 0, 0, 0),
                 VerticalAlignment = VerticalAlignment.Center
             });

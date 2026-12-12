@@ -8,10 +8,10 @@ namespace Laplacehub.Views;
 /// <summary>日志级别 → 文本颜色。深色主题下的可读配色。</summary>
 public sealed class LogLevelToBrushConverter : IValueConverter
 {
-    private static readonly SolidColorBrush Info = Freeze("#C9C9D1");
-    private static readonly SolidColorBrush Success = Freeze("#6BE39A");
-    private static readonly SolidColorBrush Warning = Freeze("#F0C674");
-    private static readonly SolidColorBrush Error = Freeze("#FF8A8A");
+    private static readonly SolidColorBrush Info = Freeze(Laplacehub.Services.ThemeService.ConvInfo);
+    private static readonly SolidColorBrush Success = Freeze(Laplacehub.Services.ThemeService.ConvOk);
+    private static readonly SolidColorBrush Warning = Freeze(Laplacehub.Services.ThemeService.ConvWarn);
+    private static readonly SolidColorBrush Error = Freeze(Laplacehub.Services.ThemeService.ConvBad);
 
     private static SolidColorBrush Freeze(string hex)
     {

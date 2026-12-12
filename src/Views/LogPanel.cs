@@ -97,7 +97,7 @@ public sealed class LogPanel : UserControl
         Header = header,
         Content = content,
         Padding = new Thickness(12, 2, 12, 2),
-        FontSize = 12
+        FontSize = UiMetrics.F12
     };
 
     Button MiniButton(string text, Action click)
@@ -109,7 +109,7 @@ public sealed class LogPanel : UserControl
             MinWidth = 64,
             Padding = new Thickness(12, 0, 12, 0),
             Margin = new Thickness(6, 0, 0, 0),
-            FontSize = 11.5,
+            FontSize = UiMetrics.F11_5,
             Background = Brushes.Transparent,
             BorderThickness = new Thickness(1),
             HorizontalContentAlignment = HorizontalAlignment.Center,
