@@ -347,7 +347,7 @@ public sealed class UpdatePage : UserControl
     async Task VerifyServerPackageAsync()
     {
         var (ver, account, err) = await ServerPackageManager.VerifyAsync(_cfg, CancellationToken.None);
-        MessageBox.Show(err is null ? $"文件完整，版本 {ver}。\r\n默认账号 {account}" : "校验失败：" + err, "服务端程序", MessageBoxButton.OK, err is null ? MessageBoxImage.Information : MessageBoxImage.Warning);
+        AppServices.Dialog.Info(Window.GetWindow(this), "服务端程序", err is null ? $"文件完整，版本 {ver}。\r\n默认账号 {account}" : "校验失败：" + err);
     }
 
     async Task RunServerPackageAsync(string action)
@@ -561,7 +561,7 @@ public sealed class UpdatePage : UserControl
             _client = st;
             if (st.Status == ClientStatus.NeedsRepair && st.IssueCount > 0)
             {
-                if (MessageBox.Show($"发现 {st.IssueCount} 个缺/坏文件，修复？", "校验", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+                if (!AppServices.Dialog.Confirm(Window.GetWindow(this), "校验", $"发现 {st.IssueCount} 个缺/坏文件，修复？")) return;
                 await RunClientCoreAsync("repair");
             }
             else AppServices.Dialog.Info(Window.GetWindow(this), "校验", "校验通过，没有缺/坏文件。");
@@ -569,12 +569,13 @@ public sealed class UpdatePage : UserControl
         }
         if (action == "install" || action == "update" || action == "repair")
         {
-            if (MessageBox.Show(action switch
+            var msg = action switch
             {
                 "install" => "安装私服客户端到 " + ClientManager.Root(_cfg) + "？",
                 "update" => "更新客户端到 " + st.TargetVersion + "？",
                 _ => $"修复 {st.IssueCount} 个文件？"
-            }, "私服客户端", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+            };
+            if (!AppServices.Dialog.Confirm(Window.GetWindow(this), "私服客户端", msg)) return;
             await RunClientCoreAsync(action);
         }
     }
@@ -690,7 +691,7 @@ public sealed class UpdatePage : UserControl
     async Task RunSelfUpdateAsync()
     {
         if (_self is null || !_self.HasUpdate || LauncherState.OfflineMode) return;
-        if (MessageBox.Show($"更新到 v{_self.LatestVersion}？", "Laplacehub", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        if (!AppServices.Dialog.Confirm(Window.GetWindow(this), "Laplacehub", $"更新到 v{_self.LatestVersion}？")) return;
 
         if (!JobManager.TryStart(JobKind.Self, "工作台自更新", out var job))
         {
@@ -733,11 +734,11 @@ public sealed class UpdatePage : UserControl
     async Task RunSelfRollbackAsync()
     {
         var dir = Path.Combine(AppContext.BaseDirectory, "backup");
-        if (!Directory.Exists(dir)) { MessageBox.Show("没有可用备份。", "回滚"); return; }
+        if (!Directory.Exists(dir)) { AppServices.Dialog.Info(Window.GetWindow(this), "回滚", "没有可用备份。"); return; }
         var pick = Directory.GetDirectories(dir).Where(d => File.Exists(Path.Combine(d, "Laplacehub.exe"))).OrderByDescending(d => d).FirstOrDefault();
-        if (pick is null) { MessageBox.Show("backup 里没有带 Laplacehub.exe 的备份。", "回滚"); return; }
+        if (pick is null) { AppServices.Dialog.Info(Window.GetWindow(this), "回滚", "backup 里没有带 Laplacehub.exe 的备份。"); return; }
         var target = Path.GetFileName(pick).Split('-')[0];
-        if (MessageBox.Show($"回滚到 v{target}？", "回滚", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        if (!AppServices.Dialog.Confirm(Window.GetWindow(this), "回滚", $"回滚到 v{target}？", danger: true)) return;
         var updater = SelfUpdateLauncher.PrepareUpdater();
         SelfUpdateLauncher.StartRollback(updater, pick, AppContext.BaseDirectory, Environment.ProcessId, target);
         Application.Current.Shutdown();
@@ -854,21 +855,21 @@ public sealed class UpdatePage : UserControl
         var pkg = _serverPkg;
         if (pkg?.Manifest is null) return;
         ServerPackageManager.MarkManaged(_cfg, pkg.LocalVersion ?? pkg.TargetVersion, pkg.Manifest.DefaultAccount);
-        MessageBox.Show("已标记为工作台管理，没有下载任何文件。", "服务端", MessageBoxButton.OK, MessageBoxImage.Information);
+        AppServices.Dialog.Info(Window.GetWindow(this), "服务端", "已标记为工作台管理，没有下载任何文件。");
         await CheckServerAsync();
     }
     async Task RunServerUpdateAsync()
     {
         if (LauncherState.OfflineMode)
         {
-            MessageBox.Show("离线模式已开启，跳过更新。", "EpinelPS", MessageBoxButton.OK, MessageBoxImage.Information);
+            AppServices.Dialog.Info(Window.GetWindow(this), "EpinelPS", "离线模式已开启，跳过更新。");
             return;
         }
         if (_server is null) await CheckServerAsync();
         if (_server is null) return;
         if (!_server.HasUpdate)
         {
-            MessageBox.Show("当前已是最新，无需更新。", "EpinelPS", MessageBoxButton.OK, MessageBoxImage.Information);
+            AppServices.Dialog.Info(Window.GetWindow(this), "EpinelPS", "当前已是最新，无需更新。");
             return;
         }
 
@@ -876,7 +877,7 @@ public sealed class UpdatePage : UserControl
         var msg = dry
             ? $"演练模式：只跑七步流程、不写盘。\n\n上游 {_server.UpstreamVersion}，当前 {_server.CurrentVersion ?? "?"}。继续？"
             : $"将把服务端更新到 {_server.UpstreamVersion}（会先备份现有部署）。继续？";
-        if (MessageBox.Show(msg, "EpinelPS 更新", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        if (!AppServices.Dialog.Confirm(Window.GetWindow(this), "EpinelPS 更新", msg, danger: true)) return;
 
         var pipeline = new UpdatePipeline(_cfg, _server, dry,
             entry => AppServices.Log.Info($"{entry.Code} {entry.Message}"),
@@ -889,13 +890,13 @@ public sealed class UpdatePage : UserControl
         {
             var result = await pipeline.RunAsync(CancellationToken.None);
             AppServices.Log.Success($"服务端更新：{result.Outcome}");
-            MessageBox.Show($"更新结束：{result.Outcome}", "EpinelPS", MessageBoxButton.OK, MessageBoxImage.Information);
+            AppServices.Dialog.Info(Window.GetWindow(this), "EpinelPS", $"更新结束：{result.Outcome}");
             await CheckServerAsync();
         }
         catch (Exception ex)
         {
             AppServices.Log.Error("服务端更新失败：" + ex.Message);
-            MessageBox.Show("UPD-3001\r\n" + ex.Message, "更新失败", MessageBoxButton.OK, MessageBoxImage.Error);
+            AppServices.Dialog.Error(Window.GetWindow(this), "更新失败", "UPD-3001\r\n" + ex.Message);
         }
     }
     void AddPatchLine(string label, ClientPatchStatus? patch, string status, bool? ok = null)
@@ -926,34 +927,34 @@ public sealed class UpdatePage : UserControl
     async Task RunPatchAsync()
     {
         if (_client?.Manifest is null) return;
-        if (MessageBox.Show("对当前客户端应用证书 CA 与 841 启动器补丁？", "补丁", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        if (!AppServices.Dialog.Confirm(Window.GetWindow(this), "补丁", "对当前客户端应用证书 CA 与 841 启动器补丁？")) return;
         try
         {
             var before = _patch;
             await ClientManager.ApplyPatchesOnlyAsync(_cfg, _client.Manifest, (level, code, prefix, message) => AppServices.Log.Info($"{code} {message}"), CancellationToken.None);
             _patch = await ClientPatcher.CheckAsync(_cfg, _client.Manifest, CancellationToken.None);
             int n = 0; if (before?.CaApplied != true && _patch.CaApplied) n++; if (before?.LauncherApplied != true && _patch.LauncherApplied) n++;
-            MessageBox.Show($"已应用 {n} 项补丁。", "补丁", MessageBoxButton.OK, MessageBoxImage.Information);
+            AppServices.Dialog.Info(Window.GetWindow(this), "补丁", $"已应用 {n} 项补丁。");
             RefreshPanel();
         }
         catch (Exception ex)
         {
-            MessageBox.Show("打补丁失败：" + ex.Message, "补丁", MessageBoxButton.OK, MessageBoxImage.Error);
+            AppServices.Dialog.Error(Window.GetWindow(this), "补丁", "打补丁失败：" + ex.Message);
         }
     }
 
     async Task RestorePatchAsync()
     {
-        if (MessageBox.Show("把启动器和两个 pem 的最新 .bak-* 还原回去？", "还原原文件", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+        if (!AppServices.Dialog.Confirm(Window.GetWindow(this), "还原原文件", "把启动器和两个 pem 的最新 .bak-* 还原回去？", danger: true)) return;
         try
         {
             var n = await ClientManager.RestorePatchesAsync(_cfg);
-            MessageBox.Show($"已还原 {n} 个文件。", "还原原文件", MessageBoxButton.OK, MessageBoxImage.Information);
+            AppServices.Dialog.Info(Window.GetWindow(this), "还原原文件", $"已还原 {n} 个文件。");
             await RefreshPatchAsync();
         }
         catch (Exception ex)
         {
-            MessageBox.Show("还原失败：" + ex.Message, "还原原文件", MessageBoxButton.OK, MessageBoxImage.Error);
+            AppServices.Dialog.Error(Window.GetWindow(this), "还原原文件", "还原失败：" + ex.Message);
         }
     }
 

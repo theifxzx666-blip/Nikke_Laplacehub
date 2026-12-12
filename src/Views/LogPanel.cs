@@ -206,11 +206,13 @@ public sealed class LogPanel : UserControl
         {
             var path = DiagnosticsService.Export(dlg.FileName);
             AppServices.Log.Success($"诊断包已导出：{Path.GetFileName(path)}", "diagnostics exported");
+            AppServices.Toast.Show("诊断包已导出", Path.GetFileName(path));
             OpLog.Add("导出诊断包", true, path);
         }
         catch (Exception ex)
         {
             AppServices.Log.Error($"导出诊断包失败：{ex.Message}", "LOG-0402", "diagnostics export failed");
+            AppServices.Toast.Error("导出诊断包失败", ex.Message);
             OpLog.Add("导出诊断包", false, ex.Message);
         }
     }
@@ -252,6 +254,7 @@ public sealed class LogPanel : UserControl
                 File.WriteAllText(dlg.FileName, LogService.ToText(list, $"{name} · {list.Count} 行"),
                     new System.Text.UTF8Encoding(false));
             AppServices.Log.Success($"日志已导出：{Path.GetFileName(dlg.FileName)} ({list.Count} 行)");
+            AppServices.Toast.Show("日志已导出", $"{Path.GetFileName(dlg.FileName)} · {list.Count} 行");
             OpLog.Add("导出日志", true, $"{name} · {list.Count} 行");
         }
         catch (Exception ex)

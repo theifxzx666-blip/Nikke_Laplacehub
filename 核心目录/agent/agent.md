@@ -42,7 +42,7 @@ WinForms 那版仍留在 `02_工位\50_客户端运维\双服切换\`，作为�
 **P0 · 发布阻断**
 - [x] B1 版本收尾与发布 1.38.0（zip + manifest + sha；Release 已上传；干净目录与中文方括号路径向导正常）
 - [x] B2 源码入库（独立仓 `Nikke_Laplacehub`，仓库根=工位根；提交 f1d2622 / tag pre-release-20261212）
-- [ ] B3 I5.1 弹窗与提示统一（ContentDialogHost / InfoBar / Snackbar，MessageBox 42→0）
+- [x] B3 I5.1 弹窗与提示统一（ContentDialog + Snackbar 已接；MessageBox 43→0；InfoBar 横幅延后到 B6）
 - [ ] B4 配置双源合并（settings.json → v5，统一 BackgroundMode 语义）
 
 **P1 · 体验与工程化**
@@ -507,6 +507,7 @@ WinForms 那版仍留在 `02_工位\50_客户端运维\双服切换\`，作为�
 | CHG-20261212-15 | 待办与路线图 v2 | 台账/计划 | P0 | 已登记 | 15 项任务含依赖/风险/阶段计划 | 删文档 |
 | CHG-20261212-16 | B2 源码入库（独立仓 Nikke_Laplacehub） | 版本库/目录 | P0 | **已完成（11:07）** | 仓库根迁到工位根；提交 f1d2622；tag pre-release-20261212 已推送 | `git revert f1d2622` 或重走迁移 |
 | CHG-20261212-17 | B1 发布 v1.38.0 | 版本/发布 | P0 | **已完成（11:31）** | zip 64,383,406B / sha `ee8a9b36…`；Release 资产已上传；干净机向导 2.2–2.3s | 删 Release / 回退部署 exe.bak |
+| CHG-20261212-18 | B3 I5.1 弹窗与提示统一 | UI/弹窗 | P0 | **已完成（11:50）** | ContentDialog 接管确认/信息/错误；MessageBox 43→0；Snackbar 接入 4 处 | 回退 `IDialogService` 到 AppDialog |
 
 ### 普查方法备忘（下次直接复用）
 
@@ -683,3 +684,22 @@ UI 基座与模糊卡片：Tokens 抽取、WPF-UI 原生 Card/ContentDialog/Snac
 - 构建 0 警告；测试 **67/67**；`gate --baseline` 通过（`ui_font_size` 250→249、`messagebox` 47→42，其余不增）。
 - 视觉：深/浅两套 10 张基线；系统模式下桌面壁纸透出（Acrylic），自定义图模式边缘可见预模糊、内容区卡片保持扁平深底（`Dark-launch-img.png`）。
 - 事故与修复：Token 的 `CardBorder` 与既有同名画刷冲突导致启动页白屏（`Specified cast is not valid`），已改前缀 `Lh*` 并复测通过——记录为「资源 key 必须带前缀」的教训。
+
+---
+
+## 2026-12-12 中午 · B3 I5.1 弹窗与提示统一（CHG-20261212-18，已完成）
+
+| 项 | 内容 |
+| :--- | :--- |
+| 宿主 | `ShellWindow.xaml` 根 Grid 末尾加 `ui:ContentDialogHost`（`RootContentDialogHost`）与 `ui:SnackbarPresenter`（`RootSnackbar`） |
+| 弹窗服务 | 新增 `WpfUiDialogService`：`ContentDialog` 承载确认/信息/错误，用 `DispatcherFrame` 同步等待（调用点语义不变）；无宿主（独立 Window/启动早期）自动回退 `AppDialog` |
+| 迁移 | 全仓 `MessageBox.Show` 调用点 **43 → 0**：OK 类由脚本按签名转换，YesNo/多行/OKCancel 逐处手改；`SelfUpdater` 静态上下文改 owner=null |
+| 轻提示 | 新增 `ToastService`（`Snackbar`）：诊断包导出、日志导出、GM 账号保存、导出失败三处已接；无宿主静默丢弃 |
+| 闸门 | `messagebox` 基线 47 → 实测 **0**；`build -warnaserror` 0 警告；67/67；gate 通过 |
+| 未完成 | `InfoBar` 页面级横幅（需逐页放置与文案设计）延后到 B6；Snackbar 只做了 4 处试点，未全量替换「成功提示」 |
+
+### 证据
+
+- 截图：`临时车间\i5-shots\dialog-contentdialog.png`（「一键结束」确认弹窗为深色 ContentDialog，遮罩+是/否按钮，无系统白框）。
+- 部署机启动正常，日志 `组合根` / `就绪` 正常。
+- 迁移脚本（一次性）在 `临时车间\msg2dialog.py`，未入库。

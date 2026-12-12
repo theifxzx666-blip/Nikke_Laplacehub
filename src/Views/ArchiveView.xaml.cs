@@ -103,10 +103,10 @@ public partial class ArchiveView : UserControl
             return;
         }
 
-        var r = System.Windows.MessageBox.Show(
+        if (!AppServices.Dialog.Confirm(Window.GetWindow(this),
+            $"还原 {b.FileName}",
             $"将把存档还原到：\n{AppServices.Archive.ServerDir}\n\n还原前会自动备份当前状态。\n\n确定继续？",
-            $"还原 {b.FileName}", MessageBoxButton.YesNo, MessageBoxImage.Warning);
-        if (r != MessageBoxResult.Yes) return;
+            danger: true)) return;
 
         try
         {

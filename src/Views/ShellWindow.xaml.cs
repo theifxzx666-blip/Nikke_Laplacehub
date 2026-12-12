@@ -25,6 +25,8 @@ public partial class ShellWindow : FluentWindow
     public ShellWindow()
     {
         InitializeComponent();
+        WpfUiDialogService.Attach(RootContentDialogHost);
+        ToastService.Attach(RootSnackbar);
 
         // 实测：本机 150% 缩放下 SystemParameters.WorkArea 返回的是物理像素而非 DIP，
         // 直接当 DIP 用会让窗口宽度超出屏幕、右侧按钮被切。
@@ -389,7 +391,7 @@ public partial class ShellWindow : FluentWindow
     /// </summary>
     public void KillAllProcesses()
     {
-        if (System.Windows.MessageBox.Show("结束 NIKKE 客户端、启动器与 EpinelPS 服务端进程？", "一键结束", System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxImage.Warning) != System.Windows.MessageBoxResult.Yes) return;
+        if (!AppServices.Dialog.Confirm(this, "一键结束", "结束 NIKKE 客户端、启动器与 EpinelPS 服务端进程？", danger: true)) return;
         string[] targets = ["NIKKE", "nikke", "nikke_launcher", "Launcher", "EpinelPS"];
         List<string> killed = [];
 

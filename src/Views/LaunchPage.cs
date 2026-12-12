@@ -391,11 +391,9 @@ public sealed class LaunchPage : UserControl
         // 客户端版本与服务端不一致：允许启动，但要用户明确确认一次
         if (privateMode && _clientMismatch && !_clientForce)
         {
-            var r = MessageBox.Show(
+            if (!AppServices.Dialog.Confirm(Window.GetWindow(this), "客户端版本不一致",
                 $"客户端 {_clientLocal ?? "?"} ≠ 服务端 {_clientTarget ?? "?"}。\n\n版本不一致可能导致进不去或运行报错，仍要启动吗？",
-                "客户端版本不一致",
-                MessageBoxButton.YesNo, MessageBoxImage.Warning);
-            if (r != MessageBoxResult.Yes) return;
+                danger: true)) return;
             _clientForce = true;
         }
         if (!JobManager.TryStart(JobKind.Launch, name, out var job))

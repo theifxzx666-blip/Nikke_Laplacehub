@@ -581,11 +581,7 @@ public partial class GearsView : UserControl
             return;
         }
 
-        var r = System.Windows.MessageBox.Show(
-            $"将清空 {picked.Count} 件装备的三格词条（等级不变），确定继续？",
-            "清空词条", MessageBoxButton.OKCancel, MessageBoxImage.Warning);
-
-        if (r != MessageBoxResult.OK) return;
+        if (!AppServices.Dialog.Confirm(Window.GetWindow(this), "清空词条", $"将清空 {picked.Count} 件装备的三格词条（等级不变），确定继续？", danger: true)) return;
 
         await ApplyAsync(GearEditPlanner.ClearOptions(picked));
         _ = ReloadAsync();

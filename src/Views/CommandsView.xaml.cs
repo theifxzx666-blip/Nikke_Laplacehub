@@ -1,4 +1,4 @@
-﻿using System.Windows;
+using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
 using Laplacehub.Core;
@@ -114,10 +114,8 @@ public partial class CommandsView : UserControl
     {
         if (!cmd.Dangerous) return true;
 
-        var r = System.Windows.MessageBox.Show(
-            $"「{cmd.Title}」是不可逆的高风险操作，确定继续？\n\n命令：{cmd.Name}",
-            "确认执行", System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxImage.Warning);
-        return r == System.Windows.MessageBoxResult.Yes;
+        return AppServices.Dialog.Confirm(null, "确认执行",
+            $"「{cmd.Title}」是不可逆的高风险操作，确定继续？\n\n命令：{cmd.Name}", danger: true);
     }
 
     // ───────────────────────────── 预设 ─────────────────────────────
@@ -128,14 +126,12 @@ public partial class CommandsView : UserControl
 
         if (AppServices.Session.CurrentUser is null)
         {
-            System.Windows.MessageBox.Show("请先在右上角选择目标用户。", "提示");
+            AppServices.Dialog.Info(Window.GetWindow(this), "提示", "请先在右上角选择目标用户。");
             return;
         }
 
-        var r = System.Windows.MessageBox.Show(
-            $"将要依次执行：\n\n{row.StepsText}\n\n确定继续？",
-            row.Title, System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxImage.Question);
-        if (r != System.Windows.MessageBoxResult.Yes) return;
+        if (!AppServices.Dialog.Confirm(Window.GetWindow(this), row.Title,
+            $"将要依次执行：\n\n{row.StepsText}\n\n确定继续？")) return;
 
         var btn = fe as Wpf.Ui.Controls.Button;
         if (btn is not null) btn.IsEnabled = false;

@@ -232,6 +232,7 @@ public partial class SettingsView : UserControl
                 : "";
             ConfigStore.Save(cfg);
             AppServices.Log.Success("GM 账号已保存");
+            AppServices.Toast.Show("已保存", "GM 账号设置已更新");
         }
         catch (Exception ex)
         {
@@ -334,8 +335,7 @@ public partial class SettingsView : UserControl
             ConfigStore.SetRoot(cfg.Root);
             RootResolver.EnsureDirs(cfg.Root);
             RootResolver.Remember(cfg.Root);
-            MessageBox.Show("已切换工作目录；客户端/服务端如果不在新目录下，请分别重选一次。",
-                "工作目录", MessageBoxButton.OK, MessageBoxImage.Information);
+            AppServices.Dialog.Info(Window.GetWindow(this), "工作目录", "已切换工作目录；客户端/服务端如果不在新目录下，请分别重选一次。");
         }
         ConfigStore.Save(cfg);
         BuildPathSection();
@@ -355,7 +355,7 @@ public partial class SettingsView : UserControl
         var cfg = ConfigStore.Load() ?? new AppConfig();
         if (string.IsNullOrWhiteSpace(cfg.Root))
         {
-            MessageBox.Show("还没设置工作目录，先在「设置 → 文件路径」里选一个。", "路径");
+            AppServices.Dialog.Info(Window.GetWindow(this), "路径", "还没设置工作目录，先在「设置 → 文件路径」里选一个。");
             return;
         }
 
@@ -444,10 +444,9 @@ public partial class SettingsView : UserControl
         LauncherState.SetServerReady(LauncherState.ServerReady);
         _ = RefreshEnvAsync();
 
-        MessageBox.Show(changed.Count > 0
+        AppServices.Dialog.Info(Window.GetWindow(this), "重新扫描", changed.Count > 0
                 ? "已更新：\r\n" + string.Join("\r\n", changed)
-                : "没扫到客户端或 EpinelPS。旧包如果装在别的盘或被改名，用行尾的「浏览」手动选一次。",
-            "重新扫描", MessageBoxButton.OK, MessageBoxImage.Information);
+                : "没扫到客户端或 EpinelPS。旧包如果装在别的盘或被改名，用行尾的「浏览」手动选一次。");
     }
 
     static void OpenPath(string? path, bool parent)

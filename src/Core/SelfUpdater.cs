@@ -5,6 +5,7 @@ using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
+using Laplacehub.Core;
 
 namespace Laplacehub.Core;
 
@@ -485,10 +486,7 @@ public static class SelfUpdater
         log.Write(LauncherLogLevel.Error, code, "ERR", message);
         try
         {
-            System.Windows.MessageBox.Show(
-                message + "\r\n\r\n安装目录没有自动回滚。可在启动后打开：设置 → 更新 → 回滚到上一版本。",
-                "Laplacehub 更新失败（" + code + "）",
-                System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Error);
+            AppServices.Dialog.Error(null, "Laplacehub 更新失败（" + code + "）", message + "\r\n\r\n安装目录没有自动回滚。可在启动后打开：设置 → 更新 → 回滚到上一版本。");
         }
         catch { /* ignore: 清理/探测失败不影响主流程（I2 统一标注） */ }
         return 1;

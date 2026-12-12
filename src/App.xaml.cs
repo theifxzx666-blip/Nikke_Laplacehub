@@ -155,8 +155,7 @@ public partial class App : Application
         {
             if (Process.GetProcessesByName("NikkeDualClient").Length > 0)
             {
-                System.Windows.MessageBox.Show("旧版工作台还开着，请先关闭。\r\n\r\n旧版进程名：NikkeDualClient.exe；关掉它再启动 Laplacehub。",
-                    "Laplacehub", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Warning);
+                AppServices.Dialog.Info(null, "Laplacehub", "旧版工作台还开着，请先关闭。\r\n\r\n旧版进程名：NikkeDualClient.exe；关掉它再启动 Laplacehub。");
                 Shutdown();
                 return;
             }
@@ -168,8 +167,7 @@ public partial class App : Application
                 // 用户再点就一直提示「已经在运行」。这里先问能不能收掉没响应的那个。
                 if (!TryClearHungInstance())
                 {
-                    System.Windows.MessageBox.Show("Laplacehub 已经在运行，请不要重复打开。",
-                        "Laplacehub", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Information);
+                    AppServices.Dialog.Info(null, "Laplacehub", "Laplacehub 已经在运行，请不要重复打开。");
                     Shutdown();
                     return;
                 }
@@ -322,7 +320,8 @@ public partial class App : Application
         });
         services.AddSingleton(sp => new Laplacehub.Data.ArchiveService(sp.GetRequiredService<LogService>()));
         services.AddSingleton<Laplacehub.Services.BackgroundService>();
-        services.AddSingleton<IDialogService, DialogService>();
+        services.AddSingleton<IDialogService, WpfUiDialogService>();
+        services.AddSingleton<IToastService, ToastService>();
 
         return services.BuildServiceProvider();
     }
@@ -346,11 +345,10 @@ public partial class App : Application
         foreach (var p in others) { try { if (!ReferenceEquals(p, hung)) p.Dispose(); } catch { /* ignore: 清理/探测失败不影响主流程（I2 统一标注） */ } }
         if (hung is null) return false;
 
-        var answer = System.Windows.MessageBox.Show(
+        if (!AppServices.Dialog.Confirm(null, "Laplacehub",
             $"Laplacehub 已经有一个没有响应的窗口（PID {hung.Id}）。\r\n\r\n" +
             "这是上次卡死留下的进程，单实例锁还被它占着。\r\n结束它并继续启动吗？",
-            "Laplacehub", System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxImage.Warning);
-        if (answer != System.Windows.MessageBoxResult.Yes) return false;
+            danger: true)) return false;
 
         try
         {
@@ -395,8 +393,7 @@ public partial class App : Application
                 $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] startup: {ex}\r\n\r\n");
         }
         catch { /* ignore: 清理/探测失败不影响主流程（I2 统一标注） */ }
-        System.Windows.MessageBox.Show("启动失败：\r\n" + ex.Message + "\r\n\r\n日志：" + log, "Laplacehub",
-            System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Error);
+        AppServices.Dialog.Error(null, "Laplacehub", "启动失败：\r\n" + ex.Message + "\r\n\r\n日志：" + log);
     }
 
     /// <summary>极简启动遮罩：不拦截输入，只告诉用户「程序在干活」。</summary>

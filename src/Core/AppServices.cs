@@ -17,7 +17,8 @@ public static class AppServices
     public static ArchiveService Archive { get; private set; } = null!;
     public static BackgroundService Background { get; private set; } = null!;
     public static GmSettings Settings { get; private set; } = null!;
-    public static IDialogService Dialog { get; private set; } = null!;
+    public static IDialogService Dialog { get; private set; } = new WpfUiDialogService();
+    public static IToastService Toast { get; private set; } = new ToastService();
 
     private static IServiceProvider? _provider;
     private static bool _ready;
@@ -39,7 +40,8 @@ public static class AppServices
             Catalog = _provider.GetRequiredService<CatalogCache>();
             Archive = _provider.GetRequiredService<ArchiveService>();
             Background = _provider.GetRequiredService<Laplacehub.Services.BackgroundService>();
-            Dialog = _provider.GetService<IDialogService>() ?? new DialogService();
+            Dialog = _provider.GetService<IDialogService>() ?? new WpfUiDialogService();
+            Toast = _provider.GetService<IToastService>() ?? new ToastService();
         }
         else
         {
@@ -55,7 +57,7 @@ public static class AppServices
             };
             Archive = new ArchiveService(Log);
             Background = new BackgroundService();
-            Dialog = new DialogService();
+            Dialog = new WpfUiDialogService();
         }
 
         LogService.Init(ConfigStore.LogDir);

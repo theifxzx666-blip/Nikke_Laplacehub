@@ -99,10 +99,7 @@ public partial class UnionView : UserControl
             return;
         }
 
-        MessageBoxResult confirm = MessageBox.Show(
-            "将把当前账号的联盟绑定置 0（联盟本体保留），随后需要热重载存档。继续？",
-            "解绑联盟绑定", MessageBoxButton.OKCancel, MessageBoxImage.Question);
-        if (confirm != MessageBoxResult.OK)
+        if (!AppServices.Dialog.Confirm(Window.GetWindow(this), "解绑联盟绑定", "将把当前账号的联盟绑定置 0（联盟本体保留），随后需要热重载存档。继续？", danger: true))
             return;
 
         (bool ok, string message) = UnionService.ResetBinding(db, uid);
@@ -122,10 +119,7 @@ public partial class UnionView : UserControl
             return;
         }
 
-        MessageBoxResult confirm = MessageBox.Show(
-            "将删除 db.json 里整个 Guilds 数组（联盟数据不可恢复），并清空绑定。确认继续？",
-            "清空联盟数据", MessageBoxButton.OKCancel, MessageBoxImage.Warning);
-        if (confirm != MessageBoxResult.OK)
+        if (!AppServices.Dialog.Confirm(Window.GetWindow(this), "清空联盟数据", "将删除 db.json 里整个 Guilds 数组（联盟数据不可恢复），并清空绑定。确认继续？", danger: true))
             return;
 
         (bool ok, string message) = UnionService.ClearAll(db, uid);

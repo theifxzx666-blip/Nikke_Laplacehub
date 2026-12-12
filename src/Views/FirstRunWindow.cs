@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Windows.Controls;
 using System.Windows.Media;
 using Microsoft.Win32;
+using Laplacehub.Core;
 
 namespace Laplacehub.Views;
 
@@ -297,44 +298,42 @@ public sealed class FirstRunWindow : Window
         var root = _root.Text.Trim().Trim('"');
         if (string.IsNullOrWhiteSpace(root))
         {
-            MessageBox.Show("工作目录不能为空。", "设置路径", MessageBoxButton.OK, MessageBoxImage.Information);
+            AppServices.Dialog.Info(this, "设置路径", "工作目录不能为空。");
             return;
         }
 
         try { Directory.CreateDirectory(root); }
         catch (Exception ex)
         {
-            MessageBox.Show("这个目录不能创建，请换一个。\r\n\r\n" + ex.Message, "设置路径", MessageBoxButton.OK, MessageBoxImage.Warning);
+            AppServices.Dialog.Info(this, "设置路径", "这个目录不能创建，请换一个。\r\n\r\n" + ex.Message);
             return;
         }
 
         var v = Core.RootResolver.Validate(root);
         if (!v.Ok)
         {
-            MessageBox.Show("这个目录不能写入，请换一个。\r\n\r\n" + v.Error, "设置路径", MessageBoxButton.OK, MessageBoxImage.Warning);
+            AppServices.Dialog.Info(this, "设置路径", "这个目录不能写入，请换一个。\r\n\r\n" + v.Error);
             return;
         }
 
         var client = Blank(_client.Text);
         if (client is not null && !Directory.Exists(client))
         {
-            MessageBox.Show("私服客户端目录不存在：" + client, "设置路径", MessageBoxButton.OK, MessageBoxImage.Warning);
+            AppServices.Dialog.Info(this, "设置路径", "私服客户端目录不存在：" + client);
             return;
         }
 
         var server = Blank(_server.Text);
         if (server is not null && Directory.Exists(server) && !Core.PathProbe.IsServerDir(server))
         {
-            var go = MessageBox.Show(
-                "这个目录里没有 EpinelPS.exe（也没有 gameconfig.json + db.json）。\r\n\r\n仍然使用这个目录吗？",
-                "服务端目录", MessageBoxButton.YesNo, MessageBoxImage.Question);
-            if (go != MessageBoxResult.Yes) return;
+            if (!AppServices.Dialog.Confirm(this, "服务端目录",
+                "这个目录里没有 EpinelPS.exe（也没有 gameconfig.json + db.json）。\r\n\r\n仍然使用这个目录吗？")) return;
         }
 
         try { Core.RootResolver.EnsureDirs(root); }
         catch (Exception ex)
         {
-            MessageBox.Show("创建目录失败，请换一个。\r\n\r\n" + ex.Message, "设置路径", MessageBoxButton.OK, MessageBoxImage.Warning);
+            AppServices.Dialog.Info(this, "设置路径", "创建目录失败，请换一个。\r\n\r\n" + ex.Message);
             return;
         }
 
