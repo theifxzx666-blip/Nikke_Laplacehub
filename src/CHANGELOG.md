@@ -1,5 +1,24 @@
 # 更新日志
 
+## 1.40.8 — 2026-12-13（未发布）
+
+> 起因：12-12 那次「登录后第一批加密包全 500」从反馈到定位花了三小时。不是问题难，是现场**没有任何一条证据**能说明「客户端和服务端不是同一把钥匙」——服务端日志只有成功的 `POST /v1/...: 200`，诊断包里只有客户端版本号。这一版专门补「下次五分钟能看出病因」的东西。
+
+- **诊断包新增 `client-patch.json`**：客户端 `sodium.dll` 的 `size / sha16 / pubkeyHits / verdict`、启动器版本、两处 `intl_cacert.pem` 是否含私服 CA（拿服务端 `myCA.pem` 比对）。`pubkeyHits=0` 就是「官方原版、进游戏必卡加密包」。
+- **诊断包新增 `server-crypto.json`**：服务端那份 `sodium.dll` 的同款指纹。两边 `sha16` 一对比就知道是不是同一把钥匙。
+- **修好「正在写的日志收不进诊断包」**：原来用 `CreateEntryFromFile`，文件被 log4net 占着就整条跳过——被跳过的正好是最新的那份。改成共享读 + 超限只取尾部（不切坏首行）。实测：修复前 `server-logs/` 只有 12-11 的旧日志，修复后 12-12 的当前日志 919 KB 正常进包。
+- **体检日志写清失败项**：`env.check END ok=False` 后面补 `err=client:...;cert:...`，不再只有一个布尔值。日志满屏 DEBUG 的 JSON dump 里，这是唯一能一眼定位的行。
+- **体检的「客户端」项升级为「版本 + 钥匙」双判**：原来版本一致就绿，sodium 被换成官方原版也照样绿（这正是当时被误导的原因）。现在版本对但 `pubkeyHits=0` 直接判红，Detail 写明「进游戏会握手成功、登录后第一批加密包全 500」。
+- **`--patch-check` 增指纹行**：`fingerprint: sodium exists=... size=... sha16=... pubkey_hits=... verdict=...`，远程排障一条命令拿全。
+- **新增 `--diag-export <zip路径>`**：界面起不来也能把现场打包带走。
+
+### 结构整理（B13 降级执行）
+
+- **状态映射集中到 `Core/StatusPresenter`**：客户端/服务端状态 → 文案、色调、可执行按钮的唯一映射点，页面里不再有状态判定 `switch`。新增 26 条单测，钉住「客户端过新只能回滚、不能给校验」「服务端未安装是黄色（可装）不是红色（故障）」这类容易回归的口径。
+- **`UpdatePage` 按组件拆成 4 个 partial**：主文件 1174 → 240 行，Client / Self / Server / Ui 各自成文件，纯搬运、零行为变化。
+- **页面不再直接调 `AppDialog`**：GachaPage / PlayerDataPage / ShellWindow / LaunchPage 共 10 处改走 `AppServices.Dialog`（`IDialogService`），`AppDialog` 退为默认实现。`UiKit`（只有 `ApplyAccent` / `AccentTemplate`）保留——它是强调色应用器、不是弹窗门面，收进 `IDialogService` 属语义错配。
+
+
 ## 1.40.7 — 2026-12-12
 
 - **修复：登录后第一批加密包全部 500（`Verification of MAC stored in cipher text failed`）**。根因不在服务端，在客户端 `sodium.dll`：私服客户端必须用「内置 EpinelPS 服务端 X25519 公钥」的定制版 libsodium（358,400 B），而客户端安装 /「校验并修复」会把官方原版（462,848 B，不含该公钥）放回去，补丁包又只有 CA 与启动器。结果握手正常、`ResEnterServer` 成功，随后所有 `gzip,enc` 请求解密必失败，客户端弹「系统错误」。

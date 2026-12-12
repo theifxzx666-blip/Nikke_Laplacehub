@@ -388,7 +388,7 @@ public sealed class GachaPage : UserControl
     {
         if (!AppServices.Session.IsLoggedIn || AppServices.Session.Api is null)
         {
-            AppDialog.Info(Window.GetWindow(this), "卡池配置", "请先登录 GM。");
+            AppServices.Dialog.Info(Window.GetWindow(this), "卡池配置", "请先登录 GM。");
             return;
         }
 
@@ -399,19 +399,19 @@ public sealed class GachaPage : UserControl
             var (ok, err) = await AppServices.Session.Api.SaveGachaAsync(ids);
             if (!ok)
             {
-                AppDialog.Error(Window.GetWindow(this), "卡池配置", "保存失败：" + err);
+                AppServices.Dialog.Error(Window.GetWindow(this), "卡池配置", "保存失败：" + err);
                 AppServices.Log.Error("卡池保存失败：" + err, "GACHA-1002", "gacha save failed");
                 return;
             }
 
             AppServices.Log.Success($"卡池已保存：强制 {ids.Count} 个");
             OpLog.Add("保存卡池", true, $"强制 {ids.Count} 个");
-            AppDialog.Info(Window.GetWindow(this), "卡池配置", "已保存，重启客户端生效。");
+            AppServices.Dialog.Info(Window.GetWindow(this), "卡池配置", "已保存，重启客户端生效。");
             await RefreshAsync();
         }
         catch (Exception ex)
         {
-            AppDialog.Error(Window.GetWindow(this), "卡池配置", "保存失败：" + ex.Message);
+            AppServices.Dialog.Error(Window.GetWindow(this), "卡池配置", "保存失败：" + ex.Message);
         }
         finally
         {
@@ -465,7 +465,7 @@ public sealed class GachaPage : UserControl
         var (ok, msg) = PlayerSave.SetSickPull(cfg, user.Id, target);
         if (!ok)
         {
-            AppDialog.Error(Window.GetWindow(this), "抽卡模式", msg);
+            AppServices.Dialog.Error(Window.GetWindow(this), "抽卡模式", msg);
             AppServices.Log.Error("抽卡模式切换失败：" + msg, "GACHA-1003", "sickpull toggle failed");
             return;
         }
@@ -474,6 +474,6 @@ public sealed class GachaPage : UserControl
         UpdateSickVisual();
         AppServices.Log.Success(msg);
         OpLog.Add("切换抽卡模式", true, target ? "开" : "关");
-        AppDialog.Info(Window.GetWindow(this), "抽卡模式", msg + "\n\n需要客户端重登后生效。");
+        AppServices.Dialog.Info(Window.GetWindow(this), "抽卡模式", msg + "\n\n需要客户端重登后生效。");
     }
 }

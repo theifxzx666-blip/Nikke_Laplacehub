@@ -33,36 +33,48 @@ public static class DiagnosticsService
 
         using var zip = ZipFile.Open(target, ZipArchiveMode.Create);
 
-        foreach (var pattern in new[] { "runtime-*.log", "app-*.jsonl", "update-*.log", "crash-*.json" })
+        // console*.log 是服务端的 stdout/stderr（工作台拉起的进程输出全在这里）。
+        // EpinelPS 没有全局异常中间件，未处理异常的堆栈只会出现在这里 —— 以前从不进包。
+        foreach (var pattern in new[] { "runtime-*.log", "app-*.jsonl", "update-*.log", "crash-*.json", "console*.log" })
         {
             var files = Directory.Exists(logDir)
                 ? Directory.GetFiles(logDir, pattern).OrderByDescending(File.GetLastWriteTimeUtc).Take(4)
                 : Array.Empty<string>();
             foreach (var file in files)
             {
-                try { zip.CreateEntryFromFile(file, "logs/" + Path.GetFileName(file), CompressionLevel.Optimal); }
-                catch { /* ignore: 正被写入的文件跳过，不阻断导出 */ }
+                // 正在写的当前日志以前会因「别人占着」被整条跳过 —— 而那恰恰是最需要的那个。
+                // 改成共享读 + 超限只取尾部。
+                try { AddLogEntry(zip, file, "logs/" + Path.GetFileName(file), 8 * 1024 * 1024, 2 * 1024 * 1024); }
+                catch (Exception ex) { LogService.Current?.Warn("收工作台日志失败（" + Path.GetFileName(file) + "）：" + ex.Message); }
             }
         }
 
         try
         {
             if (File.Exists(MetricsStore.Path))
-                zip.CreateEntryFromFile(MetricsStore.Path, "metrics.jsonl", CompressionLevel.Optimal);
+                AddLogEntry(zip, MetricsStore.Path, "metrics.jsonl", 2 * 1024 * 1024, 512 * 1024);
         }
-        catch { /* ignore: 指标文件被占用时跳过 */ }
+        catch (Exception ex) { LogService.Current?.Warn("收指标失败：" + ex.Message); }
 
         AddServerLogs(zip);
         AddJson(zip, "jobs.json", JobManager.History);
         AddJson(zip, "config.redacted.json", RedactedConfig());
         AddJson(zip, "env.json", EnvironmentSnapshot());
         AddJson(zip, "versions.json", Versions());
+        AddJson(zip, "client-patch.json", ClientPatchSnapshot());
+        AddJson(zip, "server-crypto.json", ServerCryptoSample());
         AddJson(zip, "ops.json", OpLog.Items);
         AddJson(zip, "README.txt", new
         {
             generatedAt = DateTime.Now,
             app = "Laplacehub",
-            note = "配置中的密码/令牌已脱敏；日志最多保留每个通道最近 4 个文件。"
+            note = "配置中的密码/令牌已脱敏；日志最多保留每个通道最近 4 个文件。",
+            hints = new[]
+            {
+                "client-patch.json 的 sodium.pubkeyHits=0 → 客户端用官方原版 libsodium，表现为「握手成功、登录后第一批加密包全 500」。",
+                "client-patch.json 与 server-crypto.json 的 sodium.sha16 不一致 → 两边不是同一把钥匙，同上。",
+                "版本问题看 versions.json；服务端退出原因看 server-logs/*.log；耗时看 metrics.jsonl。"
+            }
         });
 
         return target;
@@ -83,15 +95,8 @@ public static class DiagnosticsService
                 foreach (var file in Directory.GetFiles(logDir, "*.log")
                              .OrderByDescending(File.GetLastWriteTimeUtc).Take(6))
                 {
-                    try
-                    {
-                        var name = Path.GetFileName(file);
-                        if (new FileInfo(file).Length <= 8 * 1024 * 1024)
-                            zip.CreateEntryFromFile(file, "server-logs/" + name, CompressionLevel.Optimal);
-                        else
-                            AddTail(zip, file, "server-logs/" + name + ".tail.log", 2 * 1024 * 1024);
-                    }
-                    catch { /* ignore: 正在写入的日志跳过 */ }
+                    try { AddLogEntry(zip, file, "server-logs/" + Path.GetFileName(file), 8 * 1024 * 1024, 2 * 1024 * 1024); }
+                    catch (Exception ex) { LogService.Current?.Warn("收服务端日志失败（" + Path.GetFileName(file) + "）：" + ex.Message); }
                 }
             }
 
@@ -115,14 +120,35 @@ public static class DiagnosticsService
         catch (Exception ex) { LogService.Current?.Warn("收集服务端日志失败：" + ex.Message); }
     }
 
-    static void AddTail(ZipArchive zip, string file, string entryName, int maxBytes)
+    /// <summary>
+    /// 把日志文件塞进 zip：共享读（写进程开着也能读），超过上限只保留尾部且不切坏首行。
+    /// 以前用 <see cref="ZipFileExtensions.CreateEntryFromFile"/>，文件被占用就整条丢掉 ——
+    /// 「日志里什么都没有」有一半是这么来的。
+    /// </summary>
+    static void AddLogEntry(ZipArchive zip, string file, string entryName, long fullLimit, long tailBytes)
     {
-        using var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-        fs.Seek(Math.Max(0, fs.Length - maxBytes), SeekOrigin.Begin);
-        using var reader = new StreamReader(fs);
+        var info = new FileInfo(file);
+        using var src = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         var entry = zip.CreateEntry(entryName, CompressionLevel.Optimal);
-        using var writer = new StreamWriter(entry.Open(), System.Text.Encoding.UTF8);
-        writer.Write(reader.ReadToEnd());
+        using var dst = entry.Open();
+
+        if (info.Length <= fullLimit)
+        {
+            src.CopyTo(dst);
+            return;
+        }
+
+        src.Seek(Math.Max(0, info.Length - tailBytes), SeekOrigin.Begin);
+        var note = System.Text.Encoding.UTF8.GetBytes(
+            $"[... 原文件 {info.Length:N0} B 超过上限，此处只保留尾部 {tailBytes / 1024 / 1024} MB ...]\r\n");
+        dst.Write(note, 0, note.Length);
+
+        using var rest = new MemoryStream();
+        src.CopyTo(rest);
+        var bytes = rest.ToArray();
+        int nl = Array.IndexOf(bytes, (byte)'\n');
+        if (nl >= 0 && nl < 4096) bytes = bytes[(nl + 1)..];
+        dst.Write(bytes, 0, bytes.Length);
     }
     static void AddJson(ZipArchive zip, string name, object value)
     {
@@ -197,6 +223,125 @@ public static class DiagnosticsService
             client = client is null ? null : new { client.Version, client.Source, client.File, client.Error },
             server = server is null ? null : new { server.Version, server.Source, server.GameVersion, server.ExeVersion, server.Error }
         };
+    }
+
+    /// <summary>
+    /// 客户端补丁对账快照。2026-12-12 的「登录后加密包全 500」之所以要三个多小时才定位，
+    /// 直接原因是诊断包里只有客户端版本号，没有 sodium.dll 的身份 —— 两边是不是同一把钥匙，
+    /// 当时只能人肉把 dll 拷出来比对。这里把判据字段一次全落盘。
+    /// </summary>
+    static object ClientPatchSnapshot()
+    {
+        try
+        {
+            var cfg = ConfigStore.Load();
+            if (cfg is null) return new { configured = false, note = "还没有配置文件" };
+
+            var root = ClientManager.Root(cfg);
+            if (string.IsNullOrWhiteSpace(root)) return new { configured = false, note = "客户端路径未设置" };
+
+            var fp = ClientPatcher.Probe(ClientPatcher.SodiumPath(cfg));
+            var launcher = Path.Combine(root, "Launcher", "nikke_launcher.exe");
+            var caData = Path.Combine(root, @"NIKKE\game\nikke_Data\Plugins\x86_64\intl_cacert.pem");
+            var caSvc = Path.Combine(root, @"Launcher\intl_service\intl_cacert.pem");
+            var serverCa = ServerMyCaPath(cfg);
+
+            string? launcherVersion = null;
+            try { if (File.Exists(launcher)) launcherVersion = FileVersionInfo.GetVersionInfo(launcher).FileVersion; }
+            catch (Exception ex) { launcherVersion = "读取失败：" + ex.Message; }
+
+            return new
+            {
+                configured = true,
+                clientRoot = root,
+                expectedPubKeyBase64 = ClientPatcher.ServerPublicKeyBase64,
+                sodium = new
+                {
+                    path = fp.Path,
+                    exists = fp.Exists,
+                    size = fp.Size,
+                    sha16 = fp.Sha16,
+                    pubkeyHits = fp.PubKeyHits,
+                    verdict = fp.Verdict,
+                    note = fp.PubKeyHits > 0
+                        ? "与服务端配对"
+                        : "不配对：握手会成功，登录后第一批 gzip,enc 请求全部 MAC 失败（客户端弹系统错误）"
+                },
+                launcher = new { path = launcher, exists = File.Exists(launcher), fileVersion = launcherVersion, expected = "0.0.6.841" },
+                ca = new
+                {
+                    nikkeData = CaState(caData, serverCa),
+                    launcherService = CaState(caSvc, serverCa)
+                }
+            };
+        }
+        catch (Exception ex)
+        {
+            return new { configured = true, error = ex.Message };
+        }
+    }
+
+    /// <summary>客户端拿服务端那份 sodium.dll 做对照：两边 sha16 不一致就是钥匙不对。</summary>
+    static object ServerCryptoSample()
+    {
+        try
+        {
+            var cfg = ConfigStore.Load();
+            var dir = cfg?.ServerDir;
+            if (string.IsNullOrWhiteSpace(dir))
+                dir = string.IsNullOrWhiteSpace(cfg?.ServerExePath) ? null : Path.GetDirectoryName(cfg!.ServerExePath);
+
+            if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir))
+                return new { configured = false, note = "服务端路径未设置或不存在" };
+
+            var fp = ClientPatcher.Probe(Path.Combine(dir, "sodium.dll"));
+            return new
+            {
+                configured = true,
+                serverDir = dir,
+                expectedPubKeyBase64 = ClientPatcher.ServerPublicKeyBase64,
+                sodium = new { path = fp.Path, exists = fp.Exists, size = fp.Size, sha16 = fp.Sha16, pubkeyHits = fp.PubKeyHits, verdict = fp.Verdict },
+                note = "把这里的 sha16 与 client-patch.json 的 sodium.sha16 对齐：不一致就是客户端 dll 被换回官方原版了。"
+            };
+        }
+        catch (Exception ex)
+        {
+            return new { configured = true, error = ex.Message };
+        }
+    }
+
+    static string? ServerMyCaPath(AppConfig cfg)
+    {
+        var dir = cfg.ServerDir;
+        if (string.IsNullOrWhiteSpace(dir) && !string.IsNullOrWhiteSpace(cfg.ServerExePath))
+            dir = Path.GetDirectoryName(cfg.ServerExePath);
+        if (string.IsNullOrWhiteSpace(dir)) return null;
+        var p = Path.Combine(dir, "myCA.pem");
+        return File.Exists(p) ? p : null;
+    }
+
+    /// <summary>客户端 pem 里有没有私服 CA。没有服务端 myCA.pem 可比时退化成「文件在不在 + 证书条数」。</summary>
+    static object CaState(string pemPath, string? referenceCa)
+    {
+        bool exists = File.Exists(pemPath);
+        if (!exists) return new { path = pemPath, exists, applied = false, note = "文件不存在" };
+
+        try
+        {
+            var text = File.ReadAllText(pemPath);
+            if (referenceCa is not null)
+            {
+                var want = File.ReadAllText(referenceCa).Trim();
+                bool applied = want.Length > 0 && text.Contains(want, StringComparison.Ordinal);
+                return new { path = pemPath, exists, applied, note = applied ? "含私服 CA" : "不含私服 CA" };
+            }
+            int certs = System.Text.RegularExpressions.Regex.Matches(text, "BEGIN CERTIFICATE").Count;
+            return new { path = pemPath, exists, applied = (bool?)null, certificates = certs, note = "服务端 myCA.pem 缺失，无法判定是否含私服 CA" };
+        }
+        catch (Exception ex)
+        {
+            return new { path = pemPath, exists, applied = (bool?)null, note = "读取失败：" + ex.Message };
+        }
     }
 
     /// <summary>崩溃兜底：写 logs\crash-&lt;ts&gt;.json（异常 + 环境 + 最近 100 条日志）。</summary>

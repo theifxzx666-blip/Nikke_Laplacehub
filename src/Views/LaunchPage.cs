@@ -473,7 +473,7 @@ public sealed class LaunchPage : UserControl
         {
             AppServices.Log.Error($"{name} 失败：{ex.Message}", "ENV-0001", "environment switch failed");
             OpLog.Add(name, false, ex.Message, watch.Elapsed.TotalSeconds);
-            AppDialog.Error(Window.GetWindow(this), name + "失败", ex.Message);
+            AppServices.Dialog.Error(Window.GetWindow(this), name + "失败", ex.Message);
         }
         finally
         {

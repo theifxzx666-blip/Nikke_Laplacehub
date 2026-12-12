@@ -50,6 +50,58 @@ public static class ClientPatcher
         }
     }
 
+    /// <summary>
+    /// 一次 IO 拿全 sodium.dll 的身份：体积、sha16、公钥命中次数。
+    /// 2026-12-12 那次排障卡了三小时，就是因为诊断包里只有「客户端版本号」，
+    /// 没有这两个数 —— 两边 DLL 是不是同一把钥匙，肉眼和日志都看不出来。
+    /// </summary>
+    public static SodiumFingerprint Probe(string path)
+    {
+        try
+        {
+            if (!File.Exists(path)) return new SodiumFingerprint(path, false, 0, "-", 0, "缺失");
+
+            var bytes = File.ReadAllBytes(path);
+            int hits = CountOf(bytes, Convert.FromBase64String(ServerPublicKeyBase64));
+            var sha = Convert.ToHexString(SHA256.HashData(bytes))[..16].ToLowerInvariant();
+            var verdict = hits > 0 ? "私服配对版" : "官方原版/未配对";
+            return new SodiumFingerprint(path, true, bytes.LongLength, sha, hits, verdict);
+        }
+        catch (Exception ex)
+        {
+            LogService.Current?.Warn("读 sodium.dll 失败：" + ex.Message);
+            return new SodiumFingerprint(path, false, 0, "-", 0, "读取失败：" + ex.Message);
+        }
+    }
+
+    /// <summary>同一份指纹只写一次日志：状态刷新很频繁，重复写会把日志冲掉。</summary>
+    public static void TraceOnce(string line)
+    {
+        if (string.Equals(line, _lastTrace, StringComparison.Ordinal)) return;
+        _lastTrace = line;
+        // 只有「不配对」才值得警告，正常的指纹留 Info 便于对账
+        if (line.Contains("pubkey_hits=0", StringComparison.Ordinal))
+            LogService.Current?.Warn(line, "PATCH-0001", "client sodium fingerprint");
+        else
+            LogService.Current?.Info(line, "client sodium fingerprint");
+    }
+
+    static string? _lastTrace;
+
+    static int CountOf(byte[] haystack, byte[] needle)
+    {
+        if (needle.Length == 0 || haystack.Length < needle.Length) return 0;
+        int count = 0;
+        for (int i = 0; i <= haystack.Length - needle.Length; i++)
+        {
+            if (haystack[i] != needle[0]) continue;
+            int j = 1;
+            while (j < needle.Length && haystack[i + j] == needle[j]) j++;
+            if (j == needle.Length) count++;
+        }
+        return count;
+    }
+
     public static bool SodiumPatched(AppConfig cfg) => IsSodiumPatched(SodiumPath(cfg));
 
     public static List<string> Missing(ClientPatchStatus status)
@@ -168,3 +220,9 @@ public static class ClientPatcher
 }
 
 public sealed record SodiumFixResult(bool Ok, string Message, string? BackupPath);
+
+/// <summary>sodium.dll 的完整身份。判定只认 <paramref name="PubKeyHits"/>，其余字段用于两边对账。</summary>
+public sealed record SodiumFingerprint(string Path, bool Exists, long Size, string Sha16, int PubKeyHits, string Verdict)
+{
+    public string Line => $"sodium exists={Exists} size={Size} sha16={Sha16} pubkey_hits={PubKeyHits} verdict={Verdict}";
+}

@@ -37,6 +37,7 @@ public static class PatchSmoke
             var m = await ClientManager.LoadManifestAsync(cfg, ct);
             var st = await ClientPatcher.CheckAsync(cfg, m, ct);
             W($"check: ca={st.CaApplied} launcher={st.LauncherApplied} sodium={st.SodiumApplied}({st.SodiumSize}B) all={ClientPatcher.AllApplied(st)} missing=[{string.Join(",", ClientPatcher.Missing(st))}]");
+            W($"fingerprint: {ClientPatcher.Probe(ClientPatcher.SodiumPath(cfg)).Line} expected_pubkey={ClientPatcher.ServerPublicKeyBase64}");
 
             if (mode.Contains("apply", StringComparison.OrdinalIgnoreCase))
             {

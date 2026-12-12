@@ -107,6 +107,23 @@ public partial class App : Application
             Environment.Exit(code);
             return;
         }
+        // 无人值守导出诊断包：--diag-export <zipPath>（界面起不来时也能把现场留下）
+        if (e.Args.Length >= 2 && e.Args[0].Equals("--diag-export", StringComparison.OrdinalIgnoreCase))
+        {
+            int code = 0;
+            try
+            {
+                var zipPath = DiagnosticsService.Export(e.Args[1]);
+                Console.WriteLine("diagnostics: " + zipPath);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine(ex);
+                code = 1;
+            }
+            Environment.Exit(code);
+            return;
+        }
         // 沙箱自检：--client-smoke <manifestUrl> <installDir>
         if (e.Args.Length >= 3 && e.Args[0].Equals("--client-smoke", StringComparison.OrdinalIgnoreCase))
         {

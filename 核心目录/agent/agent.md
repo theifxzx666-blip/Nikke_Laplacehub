@@ -529,6 +529,9 @@ WinForms 那版仍留在 `02_工位\50_客户端运维\双服切换\`，作为�
 | CHG-20261212-36 | v1.39.3 UAC/重装/官服路径 | 启动/服务端 | P0 | **已完成（16:57）** | 740 自动 runas；重装前停 EpinelPS；`.bak` 先恢复再装；官服目录归一化；Release 含 0.76MB delta | 回退到 v1.39.2 |
 | CHG-20261212-37 | v1.39.4 设置保存修正 + 启动体检 | 配置/启动 | P0 | **已完成（17:35）** | Save 写主配置、回收旧 fallback；启动自动检查，已提权自动修 hosts/证书 | 回退到 v1.39.3 |
 | CHG-20261212-38 | 启动守护 + 官服更新回退（v1.40.0） | 启动/客户端/更新页 | P0 | **已完成（18:22）** | 启动前把被官服换掉的启动器/CA/gameversion 修回 841（离线资产）；ClientNewer 可回滚到 154.8.6；103 测试绿、gate 通过、selftest 62 项 | 去掉 GoPrivate 里的守护调用即回退；客户端回滚仍走 base 包 |
+| CHG-20261213-39 | B13 降级 / B14 关闭（路线图收口） | 路线图/文档 | P2 | **已完成（01:55）** | B13 改为 0.5–1 天小手术、B14 标关闭；`待办与路线图_v2` / `开发框架_v1` 同步改；出口标准「页面平均行数 ≤300」口径修正 | 回退：把两行改回原描述即可，无代码依赖 |
+| CHG-20261213-40 | 故障可观测性（v1.40.8 未发布） | 诊断包/日志/体检 | P1 | **已完成（02:10）** | 诊断包加 `client-patch.json`+`server-crypto.json`；日志共享读（正在写的也进包）+ 收 `console*.log`；体检失败项入 `err=`、客户端项版本+钥匙双判；`--patch-check` 增指纹、新增 `--diag-export`；103 测试绿、gate 通过、实测导出 17 条目 | 去掉 `AddLogEntry` 退回 `CreateEntryFromFile` 即回退；诊断包多 2 个 json 无兼容影响 |
+| CHG-20261213-41 | B13 降级执行（结构整理） | Views/Core | P2 | **已完成（02:40）** | 新增 `Core/StatusPresenter`（状态→文案/色调/动作，26 条单测）；`UpdatePage` 1174→240 行拆 4 个 partial；页面 10 处 `AppDialog` 改走 `AppServices.Dialog`；129 测试绿、gate 零新增、真机截图验证 InSync/未安装两条分支 | 纯搬运 + 映射外提，回退=恢复 `UpdatePage.cs.bak`（已在 git 历史）；`UiKit` 故意保留，未收编 |
 
 ### 普查方法备忘（下次直接复用）
 
@@ -1020,3 +1023,103 @@ Velopack 能装、能升、能卸，delta 体积优势明显（0.27MB vs 71.5MB�
 **未做（仍按原判断）**：`client-patches-154.8.6.zip` 没补 sodium.dll —— 它的 hash 记在 `client-manifest.json` 里，改包就得连清单一起换版本，而 `ApplyPatchesAsync` 现在末尾已经调 `ClientPatcher.EnsureSodium`（服务端目录 / r2 服务端包自带 358,400 版），补包不是必需。
 
 **验证**：远端 `releases.win.json` / `manifest.json` 均可下载且与本地一致；`manifest.assets[0].sha256 = bd3ac3e7…`；`gh release list` 首位 `Laplacehub v1.40.7  Latest`。
+
+---
+
+## 2026-12-13 01:55 · B13 降级 / B14 关闭（CHG-20261213-39）
+
+DSH 侧把剩余待办收到只剩 B13（MVVM 切片）与 B14（签名/arm64）。用户要求评估"还有没有做的必要"，结论：**B13 降级、B14 关闭**，已获确认并落进路线图。
+
+### B14 关闭依据（两条腿分别站不住）
+
+| 维度 | 事实 | 结论 |
+| :--- | :--- | :--- |
+| 代码签名 | Azure 工件签名（原 Trusted Signing）公共信任证书**只对美/加/欧/英的组织**与**美/加的个人**开放，组织还需 3 年可验证纳税历史。本地主体无资格。剩下 OV $300–500/年、EV 云签名 ~$1068/年 + 硬件 token；签完仍要攒数周 SmartScreen 声誉（官方 MSIX 文档原话） | 不是省钱问题，是**没有资格**，维持 defer |
+| arm64 | Velopack issue #85：`win-x64` 安装包在 x64 与 arm64 Windows 上都能正常装；反过来专用 `win-arm64` 包在 arm64 机器上报「本应用(arm64)不支持你的 CPU」，2024-04 至今未修。另有实证：vpk 内置 x64 `signtool.exe` 在 arm64 runner 上直接失败 | 做了反而更差 |
+| 用户侧 | Steam 2026-11 硬件调查里 Windows on ARM（MicrosoftXTA）占比 **0.00%**；NIKKE PC 客户端本体是 x64 | 收益≈0，还要每版多 75MB 资产 + CI 翻倍 |
+
+重开条件已写进路线图：签名——上 winget/商店或下载量上千且投诉集中；arm64——出现真实用户复现安装失败。
+
+### B13 降级依据
+
+不是"来不及做"，是**做了也不解决真问题**：
+
+- 判定逻辑早已在 `Core`（`UpdatePipeline`/`ClientManager`/`EnvController`），103 个单测覆盖；`Views` 里剩的主要是命令式搭 UI。
+- 体检现状：`Views` 38 文件平均 **280 行**（按文件口径已达标），只有 14 个页面类平均 405；`ui_hex/ui_font_size/ui_corner_radius/messagebox` 全 **0**；静态门面只剩 `UiKit` 7 处、`AppDialog` 17 处。
+- 12-12 一天九个版本的线上 bug（`.bak` 路径、同名进程、UAC 740、配置落盘、Setup、sodium.dll）**无一条属于 UI 绑定**。最像"UI/逻辑耦合"的 sodium，根因是 `ClientPatcher.Missing()` 判定入口漏项，迁 MVVM 也不会自动防住。
+- 改造对象恰好是**更新页**——客户端出问题时唯一自救入口，P0 流程，回归风险最高。
+
+替代动作（0.5–1 天，本文档 CHG 未排期，等用户点）：状态映射抽 Core presenter + 单测 → UpdatePage 按 `Comp` 拆 partial → 残留门面收进 `IDialogService`。
+
+出口标准「页面平均行数 ≤300」口径本来就模糊（38 文件算 280 达标、14 页面类算 405 超标），已修正为「页面内无状态判定分支 + 状态映射可单测 + `ui_*` 零新增」。
+
+---
+
+## 2026-12-13 02:10 · 故障可观测性（CHG-20261213-40，v1.40.8 未发布）
+
+用户追问："回顾'加载失败'的定位过程，是不是因为缺关键日志才拖这么久？要不要补方案？"
+
+**结论：是缺日志，但缺的不是数量，是"能回答一个是/否"的三个字段。** 完整评估见 `核心目录\方案_故障可观测性_20261213.md`。
+
+### 三个卡点（都有实物证据）
+
+| 卡点 | 当时的日志实际长什么样 |
+| :--- | :--- |
+| 服务端解密失败零记录 | `app-20261212.log` 1609 行里只有成功的 `POST /v1/xxx: 200` 和 `No handler for:`；`Decrypt` / `AEAD` / `MAC` / `Exception` 关键词命中 **0**。`PacketDecryption` 不 catch、`EncryptionMiddleware` 不 catch、`Program.cs` 无全局异常中间件 |
+| 体检说"有问题"不说"哪一项" | `[ENV-0001] env.check END ok=False elapsed=2.3s root=... port=443` —— 一个布尔值，`scope.End()` 根本没收失败项 |
+| 诊断包看不出钥匙 | `versions.json` 只有 `client.version=154.8.6`；`SodiumSha16()` 写好了但**全项目 0 调用**（死代码）；`server-logs/` 里当前那份 `app-20261212.log` 因被 log4net 占用被整条 `catch` 掉 |
+
+第三条尤其冤：**最新日志恰恰是被跳过的那个**。修复前后同机实测，`server-logs/` 从"只有 12-11 旧日志"变成"含 919 KB 的 12-12 当前日志"。
+
+### 已落地（v1.40.8）
+
+| 改动 | 落点 |
+| :--- | :--- |
+| `ClientPatcher.Probe()` 一次 IO 出 size/sha16/公钥命中；`TraceOnce()` 去重写日志 | `Core\ClientPatcher.cs` |
+| 诊断包 `client-patch.json`（含 CA 是否含私服 CA、启动器版本）+ `server-crypto.json`（服务端同款指纹） | `Core\DiagnosticsService.cs` |
+| 日志收集改共享读 `FileShare.ReadWrite\|Delete`、超限取尾部且不切坏首行；pattern 增 `console*.log`（服务端 stdout/stderr 全在这） | 同上 `AddLogEntry()` |
+| 体检「客户端」项 = 版本 + 钥匙双判；失败项写进 `err=` | `Core\EnvCheck.cs` |
+| `--patch-check` 增 `fingerprint:` 行；新增 `--diag-export <zip>`（界面起不来也能留现场） | `Core\PatchSmoke.cs`、`App.xaml.cs` |
+
+### EpinelPS 侧（**不改，属 DSH 范围**）
+
+方案文档给了 5 条 15 行级补丁：`[CRY-0001]` 解密失败带 token 前缀/user/path/nonce 长度/公钥指纹/异常类型；`[CRY-0002]` 同会话连续 3 次失败直接给结论；`[CRY-0000]` 启动打自身公钥指纹；`Program.cs` 补全局异常兜底；log4net 默认 INFO。
+
+### 验证
+
+`build -warnaserror` 0/0；`dotnet test` 103 通过；`--diag-export` 实测导出 17 条目且内容正确；`架构体检.py --gate` 通过。**未做**：真启动看体检页 Detail（本机有实例在跑，不抢锁），发布前必补。
+
+---
+
+## 2026-12-13 02:40 · B13 降级执行：三件事落地（CHG-20261213-41）
+
+用户确认「还是有必要做一下」，按 CHG-39 定下的三件零行为变化的小手术执行，不碰 MVVM、不重写 XAML。
+
+### 做了什么
+
+| 事 | 落点 | 结果 |
+| :--- | :--- | :--- |
+| 状态映射抽 Core | 新增 `Core\StatusPresenter.cs` | `ClientListItem` / `ClientPanelChip` / `IsClientInstalled` / `ClientActions` / `ClientLogLine` / `ServerPackage` / `ServerInstallState` / `ServerUpstream`；页面里 4 处 `switch` 全消失 |
+| UpdatePage 拆 partial | `UpdatePage.cs` + `.Client/.Self/.Server/.Ui` | 1174 → **240** 行；Client 248 / Self 217 / Server 342 / Ui 130；44 个方法一个不少 |
+| 门面收编 | GachaPage×6、PlayerDataPage×1、ShellWindow×2、LaunchPage×1 | 全部改走 `AppServices.Dialog`；`AppDialog` 只剩 `DialogService`/`WpfUiDialogService` 的默认实现转发 |
+
+### 两个偏离原计划的判断
+
+- **拆成 4 个 partial 而不是 3 个**：`AddTitle/AddLabel/AddPath/AddKv/AddProgress/AddLogLine/AddButtons/Post` 这套「往右面板堆控件」的工具方法单独成 `UpdatePage.Ui.cs`，主文件才能压到 240。按 Comp 三分的话主文件仍有 350+。
+- **`UiKit` 故意不收编**：它只有 `ApplyAccent(Button)` 和 `AccentTemplate()`，是强调色应用器、属 B6 的 Token 域，塞进 `IDialogService` 是语义错配。路线图原文写「UiKit./AppDialog. 收进 IDialogService」，执行时按语义纠正，7 处 `UiKit.` 保留。
+
+### 验证
+
+- `build -warnaserror` 0/0；`dotnet test` **129 通过**（原 103 + StatusPresenter 26 条）；`架构体检.py --gate` 通过，存量债全 0、零新增。
+- 真机 `--shot` 启动（不抢正式实例锁），点进「版更管理」看到两条分支都正常：
+  - 未检查：chip「未安装」红、「[UPD-5000] 等待检查」、补丁区按钮禁用
+  - 检查后 InSync：列表「已是最新」绿、chip「已安装」绿、「[UPD-0000] 客户端状态正常」、主按钮「校验并修复」、补丁三行全「已应用」（含 sodium）
+- 回归防御钉在单测里：`ClientNewer` 只给回滚不给校验、`NeedsRepair` 带数量、服务端未安装是 Warn 不是 Bad。
+
+### 附带发现（未处理）
+
+顶层横幅「环境检查未通过 · 待处理：路径」，`runtime-20261213.log` 里 `err=paths:私服=有效，官服=无效`——本机没配官服客户端路径，属既有配置问题，非本次改动；同时佐证 CHG-40 的 `err=` 增强有用（原来只会写 `ok=False`）。要不要让「只用私服」的用户也能过体检，需另行裁决。
+
+验证时误点把主题切成 light，已把 `%APPDATA%\Laplacehub\Laplacehub.json` 的 `ThemeMode` 改回 `dark`。
+
+---

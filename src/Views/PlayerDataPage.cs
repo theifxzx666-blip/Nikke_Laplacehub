@@ -150,7 +150,7 @@ public sealed class PlayerDataPage : UserControl
         mHead.Children.Add(SectionTitle("音乐与地图遗失物"));
         var mTools = new StackPanel { Orientation = Orientation.Horizontal };
         var mInfo = SmallButton("说明", false);
-        mInfo.Click += (_, _) => AppDialog.Info(Window.GetWindow(this), "开放全部音乐 · 说明",
+        mInfo.Click += (_, _) => AppServices.Dialog.Info(Window.GetWindow(this), "开放全部音乐 · 说明",
             "会把服务端音乐目录里的全部 BGM（按客户端曲目表）写进存档的音乐列表，客户端重登后点唱机里全部可听。\n\n" +
             "注意：只解锁音乐列表，不会把地图上的遗失物标成已拾取——地图收集进度不受影响。\n\n" +
             "写入前会自动备份存档；写完后按需自动重登客户端。");

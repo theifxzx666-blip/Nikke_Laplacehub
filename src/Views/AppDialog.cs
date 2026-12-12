@@ -12,7 +12,7 @@ namespace Laplacehub.Views;
 /// 应用内对话框：替代 MessageBox，配色/圆角/按钮跟工作台一致（深色玻璃卡 + 蓝色主按钮）。
 /// MessageBox 是系统白底老样式，在深色界面里跳出来很突兀。
 ///
-/// 用法：<c>if (!AppDialog.Confirm(this, "确认更新", msg)) return;</c>
+/// 页面不要直接用，走 <c>AppServices.Dialog</c>（IDialogService）；这里只是默认实现。
 /// </summary>
 public sealed class AppDialog : Window
 {

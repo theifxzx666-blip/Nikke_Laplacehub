@@ -74,19 +74,32 @@ public static class EnvCheckService
         issues.Add(new EnvIssue("server", "服务端文件", missing.Count == 0,
             missing.Count == 0 ? "EpinelPS.exe / gameconfig / site.pfx / db.json 齐全" : "缺：" + string.Join("、", missing)));
 
-        // 3 客户端
+        // 3 客户端（版本一致还不够：sodium 不配对时版本全对也进不去）
+        // 2026-12-12 那次「登录后加密包全 500」的日志里只有 ok=False，没说哪项、更没提 dll，
+        // 于是只能靠人肉比对 sodium.dll。这里把指纹固定写进日志与 Detail。
+        var sodium = ClientPatcher.Probe(ClientPatcher.SodiumPath(cfg));
+        ClientPatcher.TraceOnce("PATCH-0001 " + sodium.Line);
+
         if (client is null)
-            issues.Add(new EnvIssue("client", "客户端", false, "检查超时"));
+            issues.Add(new EnvIssue("client", "客户端", false, "检查超时；sodium " + sodium.Verdict));
         else
-            issues.Add(new EnvIssue("client", "客户端", client.Status == ClientStatus.InSync || client.Status == ClientStatus.NeedsRepair,
-                client.Status switch
-                {
-                    ClientStatus.NotInstalled => "未安装客户端",
-                    ClientStatus.UpdateAvailable => $"需更新：{client.LocalVersion} → {client.TargetVersion}",
-                    ClientStatus.ClientNewer => "客户端过新，服务端需升级",
-                    ClientStatus.NeedsRepair => $"需修复 {client.IssueCount} 个文件",
-                    _ => "版本一致"
-                }));
+        {
+            var detail = client.Status switch
+            {
+                ClientStatus.NotInstalled => "未安装客户端",
+                ClientStatus.UpdateAvailable => $"需更新：{client.LocalVersion} → {client.TargetVersion}",
+                ClientStatus.ClientNewer => "客户端过新，服务端需升级",
+                ClientStatus.NeedsRepair => $"需修复 {client.IssueCount} 个文件",
+                _ => "版本一致"
+            };
+            bool versionOk = client.Status is ClientStatus.InSync or ClientStatus.NeedsRepair;
+            bool sodiumOk = sodium.PubKeyHits > 0;
+            bool ok = versionOk && sodiumOk;
+            var text = !versionOk || sodiumOk
+                ? $"{detail}；sodium {sodium.Verdict}"
+                : $"版本一致但 sodium 不配对（{sodium.Size:N0} B, hits={sodium.PubKeyHits}）—— 进游戏会握手成功、登录后第一批加密包全 500";
+            issues.Add(new EnvIssue("client", "客户端", ok, text));
+        }
 
         // 4 hosts / 5 证书
         if (env is null)
@@ -108,7 +121,9 @@ public static class EnvCheckService
             owner is null ? "空闲" : portOk ? $"EpinelPS PID {owner.Value.Pid}" : $"被 {owner.Value.Name} 占用（PID {owner.Value.Pid}）"));
 
         report.Items.AddRange(issues);
-        scope.End(report.AllOk, report.AllOk ? null : "ENV-0001");
+        // 失败时把「哪几项、为什么」写进日志：以前只留一个 ok=False，等于没写
+        var failed = string.Join("; ", issues.Where(x => !x.Ok).Select(x => $"{x.Key}:{x.Detail}"));
+        scope.End(report.AllOk, report.AllOk ? null : "ENV-0001", report.AllOk ? null : failed);
         return report;
     }
 }

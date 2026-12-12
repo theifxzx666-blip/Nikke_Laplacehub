@@ -408,10 +408,10 @@ public static class ClientManager
             if (File.Exists(launcher))
                 launcherApplied = (FileVersionInfo.GetVersionInfo(launcher).FileVersion ?? "").Contains("841", StringComparison.Ordinal);
             var sodium = Path.Combine(root, @"NIKKE\game\nikke_Data\Plugins\x86_64\sodium.dll");
-            long sodiumSize = File.Exists(sodium) ? new FileInfo(sodium).Length : 0;
-            // 只看「文件里有没有服务端公钥」，不看尺寸：尺寸只是构建差异，公钥才是能不能解开包
-            bool sodiumApplied = ClientPatcher.IsSodiumPatched(sodium);
-            return new ClientPatchStatus(caApplied, launcherApplied, sodiumApplied, sodiumSize, null);
+            // 一次读取拿全「体积 + sha16 + 公钥命中」，判据只看命中次数（尺寸只是构建差异）
+            var fp = ClientPatcher.Probe(sodium);
+            ClientPatcher.TraceOnce("PATCH-0001 " + fp.Line);
+            return new ClientPatchStatus(caApplied, launcherApplied, fp.PubKeyHits > 0, fp.Size, null);
         }
         catch (Exception ex)
         {

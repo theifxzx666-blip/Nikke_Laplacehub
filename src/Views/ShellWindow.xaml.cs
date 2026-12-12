@@ -90,7 +90,7 @@ public partial class ShellWindow : FluentWindow
                 Dispatcher.BeginInvoke(() => new CheckReportWindow(ConfigStore.Load() ?? new AppConfig()) { Owner = this }.ShowDialog());
 
             if (Environment.GetCommandLineArgs().Any(a => a.Equals("--dialog-demo", StringComparison.OrdinalIgnoreCase)))
-                Dispatcher.BeginInvoke(() => AppDialog.Confirm(this, "确认更新",
+                Dispatcher.BeginInvoke(() => AppServices.Dialog.Confirm(this, "确认更新",
                     "Laplacehub 将更新到 v1.20.0\n\n更新包：58.9 MB\n更新会关闭并重启工作台，游戏不受影响。\n安装目录：" + AppContext.BaseDirectory));
             // 启动即做一次版本检查（管理器 + 服务端），结果缓存 10 分钟给「更新与版本对齐」页复用
             var cfgWatch = ConfigStore.Load();
@@ -447,7 +447,7 @@ public partial class ShellWindow : FluentWindow
 
         string summary = killed.Count == 0 ? "没有找到需要结束的进程" : "已结束：" + string.Join("、", killed.Distinct());
         AppServices.Log.Info(summary, "kill all processes");
-        AppDialog.Info(this, "一键结束", summary);
+        AppServices.Dialog.Info(this, "一键结束", summary);
     }
     private void BtnLogin_Click(object sender, RoutedEventArgs e) => ShowLogin();
 
