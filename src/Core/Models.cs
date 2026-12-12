@@ -30,7 +30,7 @@ public sealed record CatalogItem(int Id, string Zh, string En, string Raw)
     }
 }
 
-public enum LogLevel { Info, Success, Warning, Error }
+public enum LogLevel { Info, Success, Warning, Error, Debug }
 
 /// <summary>
 /// 一条日志。四个字段对应工作台日志表的四列：时间 / 级别 / 错误码 / 说明。
@@ -50,6 +50,7 @@ public sealed record LogEntry(DateTime Time, LogLevel Level, string Text, string
         LogLevel.Success => "成功",
         LogLevel.Warning => "警告",
         LogLevel.Error => "错误",
+        LogLevel.Debug => "调试",
         _ => "信息"
     };
 }

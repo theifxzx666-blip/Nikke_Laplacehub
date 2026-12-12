@@ -52,6 +52,7 @@ public static class DiagnosticsService
         }
         catch { /* ignore: 指标文件被占用时跳过 */ }
 
+        AddServerLogs(zip);
         AddJson(zip, "jobs.json", JobManager.History);
         AddJson(zip, "config.redacted.json", RedactedConfig());
         AddJson(zip, "env.json", EnvironmentSnapshot());
@@ -67,6 +68,62 @@ public static class DiagnosticsService
         return target;
     }
 
+    /// <summary>把 EpinelPS 自己的日志与关键配置一起打进诊断包（默认只收 workbench 日志，排障时常缺服务端侧）。</summary>
+    static void AddServerLogs(ZipArchive zip)
+    {
+        try
+        {
+            var cfg = ConfigStore.Load();
+            var serverDir = cfg?.ServerDir;
+            if (string.IsNullOrWhiteSpace(serverDir) || !Directory.Exists(serverDir)) return;
+
+            var logDir = Path.Combine(serverDir, "logs");
+            if (Directory.Exists(logDir))
+            {
+                foreach (var file in Directory.GetFiles(logDir, "*.log")
+                             .OrderByDescending(File.GetLastWriteTimeUtc).Take(6))
+                {
+                    try
+                    {
+                        var name = Path.GetFileName(file);
+                        if (new FileInfo(file).Length <= 8 * 1024 * 1024)
+                            zip.CreateEntryFromFile(file, "server-logs/" + name, CompressionLevel.Optimal);
+                        else
+                            AddTail(zip, file, "server-logs/" + name + ".tail.log", 2 * 1024 * 1024);
+                    }
+                    catch { /* ignore: 正在写入的日志跳过 */ }
+                }
+            }
+
+            foreach (var name in new[] { "gameconfig.json", "gameversion.json" })
+            {
+                var file = Path.Combine(serverDir, name);
+                if (File.Exists(file)) zip.CreateEntryFromFile(file, "server/" + name, CompressionLevel.Optimal);
+            }
+
+            var gameCommon = Path.Combine(serverDir, "gamecommon.json");
+            if (File.Exists(gameCommon))
+            {
+                var text = File.ReadAllText(gameCommon);
+                text = System.Text.RegularExpressions.Regex.Replace(text,
+                    "\"SmallNumber\"\\s*:\\s*\"[^\"]*\"", "\"SmallNumber\":\"<redacted>\"");
+                var entry = zip.CreateEntry("server/gamecommon.redacted.json", CompressionLevel.Optimal);
+                using var writer = new StreamWriter(entry.Open(), System.Text.Encoding.UTF8);
+                writer.Write(text);
+            }
+        }
+        catch (Exception ex) { LogService.Current?.Warn("收集服务端日志失败：" + ex.Message); }
+    }
+
+    static void AddTail(ZipArchive zip, string file, string entryName, int maxBytes)
+    {
+        using var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        fs.Seek(Math.Max(0, fs.Length - maxBytes), SeekOrigin.Begin);
+        using var reader = new StreamReader(fs);
+        var entry = zip.CreateEntry(entryName, CompressionLevel.Optimal);
+        using var writer = new StreamWriter(entry.Open(), System.Text.Encoding.UTF8);
+        writer.Write(reader.ReadToEnd());
+    }
     static void AddJson(ZipArchive zip, string name, object value)
     {
         var entry = zip.CreateEntry(name, CompressionLevel.Optimal);

@@ -1,5 +1,10 @@
 # 更新日志
 
+## 1.40.3 — 2026-12-12
+
+- **日志区复制**：`LogTable` 支持鼠标选中 + `Ctrl+C` + 右键「复制选中/复制全部」；工具栏「复制」保留。
+- **服务端日志原生级别配色**：解析 EpinelPS log4net 的 DEBUG/INFO/WARN/ERROR/FATAL，DEBUG 灰、WARN 黄、ERROR 红，异常堆栈整体跟随错误色，不再全白。
+- **诊断包包含 EpinelPS 日志**：除 workbench 日志外，打包 `server-logs/`（最近 6 个，>8MB 只取末 2MB）以及 `server/gameconfig.json`、`gameversion.json`、脱敏的 `gamecommon.json`。
 ## 1.40.2 — 2026-12-12
 
 - **日志面板可直接复制**：工具栏新增「复制」，把当前页（运行/服务端/操作/指标）复制到剪贴板；服务端控制台日志不再只能看。

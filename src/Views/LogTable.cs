@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Data;
 using System.Windows.Media;
 using Laplacehub.Core;
@@ -33,13 +34,54 @@ public sealed class LogTable : ListBox
                 new Setter(HorizontalContentAlignmentProperty, HorizontalAlignment.Stretch),
                 new Setter(BackgroundProperty, Brushes.Transparent),
                 new Setter(BorderThicknessProperty, new Thickness(0)),
-                new Setter(FocusableProperty, false)
+                new Setter(FocusableProperty, true)
             }
         };
+
+        SelectionMode = SelectionMode.Extended;
+        KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.C && Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
+            {
+                CopySelected();
+                e.Handled = true;
+            }
+        };
+        ContextMenu = new ContextMenu();
+        var copySelected = new MenuItem { Header = "复制选中" };
+        copySelected.Click += (_, _) => CopySelected();
+        var copyAll = new MenuItem { Header = "复制全部" };
+        copyAll.Click += (_, _) => CopyAll();
+        ContextMenu.Items.Add(copySelected);
+        ContextMenu.Items.Add(copyAll);
 
         ItemTemplate = BuildTemplate();
     }
 
+    void CopySelected()
+    {
+        var entries = SelectedItems.Cast<object>().OfType<Laplacehub.Core.LogEntry>().ToList();
+        if (entries.Count == 0) { CopyAll(); return; }
+        Copy(entries);
+    }
+
+    void CopyAll()
+    {
+        var entries = Items.Cast<object>().OfType<Laplacehub.Core.LogEntry>().ToList();
+        if (entries.Count == 0) return;
+        Copy(entries);
+    }
+
+    static void Copy(IEnumerable<Laplacehub.Core.LogEntry> entries)
+    {
+        try
+        {
+            var sb = new System.Text.StringBuilder();
+            foreach (var e in entries) sb.AppendLine($"{e.Time:HH:mm:ss} [{e.LevelText}] {e.Text}");
+            Clipboard.SetText(sb.ToString());
+        }
+        catch { /* ignore: 剪贴板被占用时忽略 */ }
+    }
     static DataTemplate BuildTemplate()
     {
         var grid = new FrameworkElementFactory(typeof(Grid));
@@ -97,6 +139,7 @@ public sealed class LogTable : ListBox
             style.Triggers.Add(Trigger(path, LogLevel.Success, "LogSuccessBrush"));
             style.Triggers.Add(Trigger(path, LogLevel.Warning, "LogWarningBrush"));
             style.Triggers.Add(Trigger(path, LogLevel.Error, "LogErrorBrush"));
+        style.Triggers.Add(Trigger(path, LogLevel.Debug, "TextTertiaryBrush"));
         }
 
         tb.SetValue(FrameworkElement.StyleProperty, style);
