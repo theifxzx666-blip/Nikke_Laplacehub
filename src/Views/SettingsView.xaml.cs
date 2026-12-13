@@ -502,7 +502,17 @@ public partial class SettingsView : UserControl
         System.Windows.Input.Mouse.OverrideCursor = System.Windows.Input.Cursors.Wait;
         try
         {
-        var hits = await Task.Run(() => PathProbe.Scan(2, 3000, job.Token), job.Token);
+        var hits = await Task.Run(() =>
+        {
+            // 先扫用户配置过的目录（允许更深），再兜底全盘浅扫。
+            // 以前一律全盘 2 层：装得深的用户「重新扫描」永远扫不到，还得手动选。
+            var cfg0 = ConfigStore.Load() ?? new AppConfig();
+            var preferred = new[] { cfg0.Root, cfg0.ClientRoot, cfg0.ServerDir, cfg0.OfficialRoot }
+                .Where(p => !string.IsNullOrWhiteSpace(p) && Directory.Exists(p)!)
+                .Select(p => p!)
+                .ToList();
+            return PathProbe.Scan(2, 3000, job.Token, preferred);
+        }, job.Token);
 
         var client = hits.FirstOrDefault(h => h.Kind == PathKind.Client);
         var server = hits.FirstOrDefault(h => h.Kind == PathKind.Server);

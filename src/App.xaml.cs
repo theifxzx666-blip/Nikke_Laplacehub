@@ -73,12 +73,31 @@ public partial class App : Application
         }
         // 验收入口：直接打开某个窗口，配合 LH_WINDOW_SHOT 截图后自动退出。
         //   set LH_WINDOW_SHOT=%TEMP%\hosts.png && Laplacehub.exe --ui hosts
+        //   set LH_WINDOW_SHOT=%TEMP%\login.png && Laplacehub.exe --ui login
+        //   LH_THEME=dark/light 指定主题；LH_FORCE_SOLID=1 模拟 Win10 实色兜底（Mica 机器上
+        //   RenderTargetBitmap 抓不到 DWM 合成层，透明窗口截出来全是假白色，实色分支才截得真）。
         // 不开主界面、不加载业务，只为了看排版（卡片被压成缝这类问题截图一眼就能看出来）。
+        // login/hosts 之外没有业务窗口可以独立打开 —— ShellWindow 依赖完整初始化，走正常启动。
         if (e.Args.Length >= 2 && e.Args[0].Equals("--ui", StringComparison.OrdinalIgnoreCase))
         {
+            // 深色验收：LH_THEME=dark/light 可指定主题，缺省跟随配置（登录窗深色异常要在深色下看）。
+            try
+            {
+                var theme = Environment.GetEnvironmentVariable("LH_THEME");
+                if (string.IsNullOrWhiteSpace(theme)) theme = ThemeService.Dark;
+                ThemeService.Apply(theme);
+            }
+            catch { /* 验收路径，主题失败不阻塞 */ }
+            if (Environment.GetEnvironmentVariable("LH_FORCE_SOLID") == "1")
+                BackdropService.ForceSolid = true;
+
+            // LoginWindow 等业务窗口要读设置/日志服务：无 DI 的轻初始化（与单测同路径）。
+            try { AppServices.Init(); } catch { /* 验收路径失败不阻塞 */ }
+
             Window window = e.Args[1].ToLowerInvariant() switch
             {
                 "hosts" => new Laplacehub.Views.HostsWindow(),
+                "login" => new Laplacehub.Views.LoginWindow("验收模式：这是状态栏示例文案"),
                 _ => new Laplacehub.Views.HostsWindow()
             };
             window.Show();
@@ -282,6 +301,19 @@ public partial class App : Application
             args.SetObserved();
             try
             {
+                // 2026-12-14 反馈「大量报错日志」：一天 132 条全是同一句话 ——
+                // 测速/探测的 TCP 连接被取消时，Socket 抛「由于线程退出或应用程序请求，
+                // 已中止 I/O 操作」，没人 await 就落进这里。这类是良性噪音，静默计数即可；
+                // 每 50 条报一次汇总，其余不进日志。
+                if (IsBenignTaskNoise(args.Exception))
+                {
+                    var n = ++_benignTaskNoise;
+                    if (n % 50 == 1)
+                        LogService.Current?.Info(
+                            $"已静默 {n} 条探测取消噪音（TCP 探测被取消时的良性异常，非故障）", "benign unobserved noise");
+                    return;
+                }
+
                 // AggregateException.Message 永远是那句「A Task's exception(s) were not observed…」，
                 // 一个字都不说哪个 Task 炸了 —— 12-13 的日志里有 10 条这种，等于白记。
                 // 取 Flatten 后的第一条真实异常 + 栈顶，才能定位。
@@ -606,6 +638,28 @@ public partial class App : Application
         };
         w.Content = card;
         return w;
+    }
+
+    /// <summary>已静默的良性「探测取消」异常计数（每次会话独立）。</summary>
+    private static int _benignTaskNoise;
+
+    /// <summary>
+    /// TCP 探测被取消 / 套接字在挂起时被释放，都会抛「由于线程退出或应用程序请求，
+    /// 已中止 I/O 操作」（OperationAborted）——这是主动取消的正常表现，不是故障。
+    /// finalizer 路径上还会被包一层 AggregateException，所以要 Flatten 后逐条看。
+    /// </summary>
+    private static bool IsBenignTaskNoise(AggregateException? ex)
+    {
+        if (ex is null) return false;
+        var inners = ex.Flatten().InnerExceptions;
+        if (inners.Count == 0) return false;
+        return inners.All(e =>
+            e is OperationCanceledException ||
+            (e is System.Net.Sockets.SocketException se &&
+             (se.SocketErrorCode == System.Net.Sockets.SocketError.OperationAborted ||
+              se.SocketErrorCode == System.Net.Sockets.SocketError.ConnectionAborted ||
+              se.SocketErrorCode == System.Net.Sockets.SocketError.ConnectionReset)) ||
+            e.Message.Contains("中止 I/O 操作", StringComparison.Ordinal));
     }
 
     /// <summary>

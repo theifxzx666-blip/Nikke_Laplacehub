@@ -230,7 +230,7 @@ public partial class ShellWindow : FluentWindow
         else
         {
             ConnState.Text = "未连接";
-            ConnHint.Text = LauncherState.ServerReady ? "服务端已就绪，点头像登录 GM" : "先启动服务端，再登录 GM";
+            ConnHint.Text = LauncherState.ServerReady ? "服务端已就绪 · 点击此行登录 GM" : "先启动服务端；点击此行也可先填登录信息";
             ConnHint.Visibility = Visibility.Visible;
             ConnDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "StatusBadBrush");
         }
@@ -571,6 +571,16 @@ public partial class ShellWindow : FluentWindow
         if (LauncherState.EnvReport is null) return;
         new CheckReportWindow(ConfigStore.Load() ?? new AppConfig()) { Owner = this }.ShowDialog();
         RefreshEnvUi();
+    }
+
+    /// <summary>
+    /// 侧栏「连接状态」行：没连上时点一下直接呼出 GM 登录窗（2026-12-14 反馈）。
+    /// 已连接时点了不动作 —— 那时候该走头像菜单（切账号 / 退出）。
+    /// </summary>
+    private void ConnRow_Click(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        if (AppServices.Session.IsLoggedIn || LauncherState.GmConnecting) return;
+        ShowLogin();
     }
 
     /// <summary>

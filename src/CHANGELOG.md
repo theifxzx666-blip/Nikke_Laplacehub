@@ -45,6 +45,20 @@
 - 界面上多一个按钮与只读结果区：每个域名的最优 IP、延迟、速度、证书结论，外加被淘汰候选的前三条和代理提示，出问题能直接看出是哪一环。
 - `Laplacehub.exe --host-plan [--intl]` 走同一套逻辑，输出 `proxy=`、`resolve=` 和每个域名的候选表，给排障用；诊断包同时收一份 `host-plan.json`。
 
+### 客户端反馈十三项：日志降噪、登录窗深色、一键打包、进度条与扫描（CHG-20261213-71）
+
+- **「一直有大量报错」三层全修**：132 条未观察 Task 异常是探测被取消的良性噪音（OperationCanceled / SocketException 的 OperationAborted），`App.xaml.cs` 按异常类型静默（每 50 条汇总一次）；`env.check` 超时从 Warn 降级为 Info，且官服未配置（只玩私服）不再判失败；服务端日志里的 EF SQL 噪音折叠为一条摘要（`··· 数据库 SQL 噪音 ×N 已折叠`），`GuessLevel` 对 [错误]/fail/HTTP 4xx/5xx 分级着色。
+- **GM 登录窗深色修复**：原生 `PasswordBox` 换 `ui:PasswordBox`（深色下白框的元凶）；**登录按钮恢复品牌蓝**——WPF-UI 4.3 的 Primary 按钮走 `AccentButton*` 系列刷子跟随系统强调色，系统强调色是灰的按钮就是灰砖，`ThemeService.ApplyGlass` 补钉 `AccentButtonBackground / PointerOver / Pressed / Foreground` 全套。深浅两主题截图验收（Win10 实色兜底通道）通过：输入框协调、蓝按钮白字、placeholder 与眼睛图标正常。`ThemeService.Apply` 顺手改为忽略大小写（"light" 传成 Dark 的坑）。
+- **一键打包日志与诊断**：日志面板工具栏合并为 复制 / 打包日志与诊断 / 打开目录 / 清空，替代原来只导出当前 Tab 的按钮；服务端 Tab 顶部钉最新一条按级别着色（不再要求滚到底才看到新内容）。
+- **版更下载可视化**：dock 进度条加粗并常驻百分比数字（速率差分换算），空闲时隐藏；检测结束写一行汇总（客户端 / 工作台 / 服务端三结论），检查过程中逐项显示「正在检查：私服客户端…」。
+- **启动引导**：「浏览…」改「选取…」；环境检查把官服缺失视为正常状态不再反复骚扰；首扫超时 12s→25s 并区分「扫描超时」提示。
+- **文件夹扫描**：`PathProbe` 按 ReparsePoint 跳过 XP 兼容 junction（Documents and Settings 等假目录）；设置页重检时对已配置目录优先深扫（`preferredRoots`）。
+- **验收基建**：`--ui login` 验收入口 + `LH_THEME=dark/light` + `LH_FORCE_SOLID=1`（模拟 Win10 无 Mica 的实色兜底——Mica 机器上 RenderTargetBitmap 抓不到 DWM 合成层，透明窗口截出来全是假白）+ `LH_WINDOW_SHOT` 截图后自动退出，并顺带 dump 关键主题刷子的实际解析值（`<png>.dump.txt`），主题资源问题一眼定位。
+
+### 词条锁定补丁路由修错，重出服务端 r4 包（CHG-20261213-72）
+
+- 用户反馈「DSH 那边修过的词条锁定打完补丁还是不生效」。定位：09 补丁的 LockOption 处理器挂在**协议里不存在**的 `/inventory/equipment/lockoption` 路由上（proto 只有 `unlockoption`），客户端点锁永远打不到处理器——纯死代码。补丁重写：改挂 `unlockoption`，洗练新旧双记录（`EquipmentAwakenings` 的 `IsNewData` 机制）一起切锁，`dotnet build` 0 错误验证后重建服务端包（r4：单文件 exe 151,722,830 B / zip 226,134,157 B / 三分卷 78,643,200+78,643,200+68,847,757 B），`server-manifest.json`（totalSize / sha256 / parts / releasedAt / notes）与 `20_交付` 同步，`校验发布包.py` OK。
+
 ### 验证
 
 - build 0 警告 0 错误；`dotnet test` **274** 通过（新增 21 条：吞吐优先于延迟、证书不过关不选、官服区块每域名独立 IP、区块 ASCII-only、用户候选只追加不覆盖、有代理时不钉资源 CDN、IPv6 公网放行 / 私有链路本地剔除、NewTcp 协议族选择等）；`架构体检 --gate` 通过。

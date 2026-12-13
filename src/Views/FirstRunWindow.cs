@@ -95,7 +95,7 @@ public sealed class FirstRunWindow : Window
         panel.Children.Add(new TextBlock { Text = "先认一下路径", FontSize = UiMetrics.F22, FontWeight = FontWeights.SemiBold });
         panel.Children.Add(new TextBlock
         {
-            Text = "工作台按标志文件自动找客户端与服务端；找不到就点「浏览」自己选。工作目录只放配置和日志，可以整体搬走。",
+            Text = "工作台按标志文件自动找客户端与服务端；找不到就点「选取」自己指定。配置与日志默认在 %APPDATA%\\Laplacehub，便携模式（exe 旁有 portable.txt）跟随 exe。",
             FontSize = UiMetrics.F12, Opacity = 0.7, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 10)
         });
 
@@ -128,7 +128,7 @@ public sealed class FirstRunWindow : Window
         officialBrowse.Click += (_, _) => PickFolder(_official, "选择官服客户端目录（含 NIKKE\\sail_files 的那一层，可留空）");
 
         _root = PathRow(panel, "工作目录", out var rootBrowse);
-        rootBrowse.Click += (_, _) => PickFolder(_root, "选择工作目录（放配置与日志）");
+        rootBrowse.Click += (_, _) => PickFolder(_root, "选择工作目录（放数据与缓存；配置与日志默认在 %APPDATA%\\Laplacehub）");
         _root.TextChanged += (_, _) =>
         {
             if (_root.IsKeyboardFocusWithin) _rootTouched = true;
@@ -203,7 +203,7 @@ public sealed class FirstRunWindow : Window
         box.TextChanged += (_, _) => box.ToolTip = box.Text;
         Grid.SetColumn(box, 1);
         grid.Children.Add(box);
-        browse = new Button { Content = "浏览…", Height = 34, Width = 76, Margin = new Thickness(8, 0, 0, 0) };
+        browse = new Button { Content = "选取…", Height = 34, Width = 76, Margin = new Thickness(8, 0, 0, 0) };
         Grid.SetColumn(browse, 2);
         grid.Children.Add(browse);
         panel.Children.Add(grid);
@@ -229,12 +229,20 @@ public sealed class FirstRunWindow : Window
 
     async Task ScanAsync()
     {
+        bool timedOut = false;
         List<Core.PathHit> hits;
         try
         {
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(_scanCts.Token);
-            cts.CancelAfter(TimeSpan.FromSeconds(12));
+            cts.CancelAfter(TimeSpan.FromSeconds(25));
             hits = await Task.Run(() => Core.PathProbe.Scan(2, 3500, cts.Token), cts.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            // 盘大、文件多的机器 12 秒根本扫不完（2026-12-14 反馈「没有正常完成扫描」）：
+            // 放宽到 25 秒，超时就明说，不再当成「没扫到」。
+            timedOut = true;
+            hits = new List<Core.PathHit>();
         }
         catch (Exception)
         {
@@ -247,7 +255,9 @@ public sealed class FirstRunWindow : Window
             _scanList.Children.Clear();
             if (hits.Count == 0)
             {
-                _scanState.Text = "没扫到客户端或 EpinelPS（旧包可能装在别的盘或改名了）——下面手动选一次即可。";
+                _scanState.Text = timedOut
+                    ? "扫描超时（磁盘文件较多）——不影响使用，下面手动选取一次即可。"
+                    : "没扫到客户端或 EpinelPS（旧包可能装在别的盘或改名了）——下面手动选取一次即可。";
                 return;
             }
 

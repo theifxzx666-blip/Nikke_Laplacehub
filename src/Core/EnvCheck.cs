@@ -69,7 +69,13 @@ public static class EnvCheckService
         var clientTask = ClientManager.CheckAsync(cfg, false, cts.Token);
 
         try { await Task.WhenAll(envTask, clientTask).WaitAsync(timeout, cts.Token); }
-        catch (Exception ex) { LogService.Current?.Warn("环境检查超时或失败：" + ex.Message); }
+        catch (Exception ex)
+        {
+            // 限时内没跑完 ≠ 环境有问题：以前这里 Warn，慢机器上每次刷新都刷一条
+            // 「环境检查超时或失败：A task was canceled」，一天十几条全是它（2026-12-14 反馈）。
+            // 没跑完的项各自按「未检测」处理，信息量已经足够，这里降为 Info。
+            LogService.Current?.Info("环境检查限时内未完成（未跑完的项按未检测处理）：" + ex.Message);
+        }
 
         var env = envTask.Status == TaskStatus.RanToCompletion ? envTask.Result : null;
         var client = clientTask.Status == TaskStatus.RanToCompletion ? clientTask.Result : null;
@@ -79,11 +85,19 @@ public static class EnvCheckService
         // 也可能填到它的父目录，只有 Normalize 同时认两种。以前这里手拼
         // 「官方根\NIKKE\sail_files\sail_version.dat」，填到 NIKKE 层就被判无效——
         // 于是同一个目录，一键体检说正常、启动页横幅说无效（2026-12-13 反馈）。
+        //
+        // 2026-12-14 反馈「双端不一定都装齐全了，一直报错很骚扰人」：OfficialRoot 为空
+        // （用户没装/没填官服）是**正常状态**，不算待处理项——只玩私服的机器每天被
+        // 「官服=无效」刷横幅。只有「填了但目录无效」才报。
         bool priv = cfg.Root is not null &&
                     (Directory.Exists(cfg.ClientRoot) || Directory.Exists(cfg.ServerDir));
-        bool offi = OfficialPaths.IsValid(cfg.OfficialRoot);
+        bool offiMissing = string.IsNullOrWhiteSpace(cfg.OfficialRoot);
+        bool offi = offiMissing || OfficialPaths.IsValid(cfg.OfficialRoot);
         issues.Add(new EnvIssue("paths", "路径", priv && offi,
-            priv && offi ? "私服/官服根目录有效" : $"私服={(priv ? "有效" : "无效")}，官服={(offi ? "有效" : "无效")}"));
+            priv && offi
+                ? offiMissing ? "私服有效；官服未配置（只玩私服也算正常）" : "私服/官服根目录有效"
+                : $"私服={(priv ? "有效" : "无效")}" +
+                  (offiMissing ? "" : $"，官服={(offi ? "有效" : "无效")}")));
 
         // 2 服务端文件
         var serverDir = cfg.ServerDir;

@@ -360,16 +360,38 @@ public sealed partial class UpdatePage : UserControl
     /// <summary>
     /// 一轮全量检测。<paramref name="force"/>=true 时绕开 60 秒清单缓存
     /// （用户点「全部检查」必须看到当下值，不能是两分钟前那一份）。
+    /// 2026-12-14 反馈「检测逻辑很混乱」：检测期间没有任何过程反馈，三个组件各查各的、
+    /// 结果散在三个面板里 —— 现在头部实时显示「正在检查哪一项」，结束后写一条汇总。
     /// </summary>
     async Task CheckAllAsync(bool force)
     {
+        _checkedAt.Text = "正在检查：私服客户端…";
         await CheckClientAsync(verify: false, force);
+        _checkedAt.Text = "正在检查：工作台自更新…";
         await CheckSelfAsync();
+        _checkedAt.Text = "正在检查：EpinelPS 服务端…";
         await CheckServerAsync();
         _lastCheckAt = DateTime.Now;
         _checkedAt.Text = $"{_lastCheckAt:HH:mm:ss} 已检查";
         SyncOfflineBar();
         RefreshPanel();
+
+        // 汇总一行：三个组件的结论放一起，用户不用点开三个面板各看一遍
+        try
+        {
+            var clientText = _client is null ? "未检测" : _client.Status switch
+            {
+                ClientStatus.NotInstalled => "未安装",
+                ClientStatus.UpdateAvailable => $"可更新 {_client.LocalVersion}→{_client.TargetVersion}",
+                ClientStatus.ClientNewer => "客户端过新",
+                ClientStatus.NeedsRepair => "需修复",
+                _ => "一致"
+            };
+            var selfText = _velo is null ? "未检测" : _velo.HasUpdate ? "可更新" : "已是最新";
+            var serverText = _server is null ? "未检测" : _server.HasUpdate ? "可更新" : "已是最新";
+            AppServices.Log.Info($"版更检测汇总：客户端 {clientText} · 工作台 {selfText} · 服务端 {serverText}", "update check summary");
+        }
+        catch { /* 汇总失败不影响检测 */ }
     }
 
     void SetItemStatus(Comp key, string text, Color color)

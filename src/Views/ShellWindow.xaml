@@ -273,7 +273,10 @@
                                 <Border Height="1" Margin="0,10,0,9" Background="{DynamicResource GlassBorder}" />
 
                                 <TextBlock Text="连接状态" Style="{StaticResource SideLabel}" />
-                                <StackPanel Orientation="Horizontal" Margin="0,3,0,0">
+                                <!-- 未连接时整行可点 → 呼出 GM 登录窗（2026-12-14 反馈） -->
+                                <StackPanel x:Name="ConnRow" Orientation="Horizontal" Margin="0,3,0,0"
+                                            Background="Transparent" Cursor="Hand"
+                                            MouseLeftButtonUp="ConnRow_Click">
                                     <Ellipse x:Name="ConnDot" Width="8" Height="8" Fill="{DynamicResource StatusBadBrush}"
                                              VerticalAlignment="Center" />
                                     <TextBlock x:Name="ConnState" Text="未连接" FontSize="{StaticResource F12_5}"
@@ -283,7 +286,8 @@
                                 <!-- 只在没连上时给下一步提示；已连接时这行是废话 -->
                                 <TextBlock x:Name="ConnHint" Text="先启动服务端，再登录 GM"
                                            FontSize="{StaticResource F10_5}" Foreground="{DynamicResource TextSecondaryBrush}"
-                                           TextWrapping="Wrap" Margin="0,3,0,0"
+                                           TextWrapping="Wrap" Margin="0,3,0,0" Cursor="Hand"
+                                           MouseLeftButtonUp="ConnRow_Click"
                                            LineHeight="16" LineStackingStrategy="MaxHeight" />
 
                                 <Border x:Name="TodoRow" Style="{StaticResource TodoRow}" Margin="0,8,0,0"

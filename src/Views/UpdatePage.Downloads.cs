@@ -20,6 +20,7 @@ public sealed partial class UpdatePage
     TextBlock _dockTitle = null!;
     TextBlock _dockStep = null!;
     TextBlock _dockStat = null!;
+    TextBlock _dockPercent = null!;
     ProgressBar _dockBar = null!;
     TextBlock _dockIdle = null!;
     Wpf.Ui.Controls.Button _dockCancel = null!;
@@ -59,13 +60,38 @@ public sealed partial class UpdatePage
         Grid.SetColumn(right, 1);
         _dockHead.Children.Add(right);
 
-        _dockBar = new ProgressBar { Height = 4, Minimum = 0, Maximum = 100, Value = 0, Margin = new Thickness(0, 8, 0, 0) };
+        // 2026-12-14 反馈「下载进度条（可视化）」：4px 细条 + 不显示百分比，长任务里
+        // 几乎看不出在动。加粗到 7px、圆角、右侧常驻百分比数字。
+        _dockPercent = new TextBlock
+        {
+            FontSize = UiMetrics.F11, FontWeight = FontWeights.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(10, 0, 0, 0),
+            Text = "0%"
+        };
+        _dockPercent.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
+
+        var barRow = new Grid();
+        barRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        barRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        _dockBar = new ProgressBar
+        {
+            Height = 7, Minimum = 0, Maximum = 100, Value = 0,
+            Margin = new Thickness(0, 8, 0, 0)
+        };
+        _dockBar.SetResourceReference(Control.ForegroundProperty, "AccentBrush");
+        _dockBar.SetResourceReference(Control.BackgroundProperty, "GlassStrong");
+        Grid.SetColumn(_dockBar, 0);
+        Grid.SetColumn(_dockPercent, 1);
+        _dockPercent.Margin = new Thickness(8, 8, 0, 0);
+        barRow.Children.Add(_dockBar);
+        barRow.Children.Add(_dockPercent);
 
         _dockIdle = new TextBlock { FontSize = UiMetrics.F11, Opacity = 0.62, VerticalAlignment = VerticalAlignment.Center };
 
         var stack = new StackPanel();
         stack.Children.Add(_dockHead);
-        stack.Children.Add(_dockBar);
+        stack.Children.Add(barRow);
         stack.Children.Add(_dockIdle);
 
         _dock = new Border
@@ -99,6 +125,7 @@ public sealed partial class UpdatePage
             _dock.Visibility = Visibility.Visible;
             _dockHead.Visibility = Visibility.Collapsed;
             _dockBar.Visibility = Visibility.Collapsed;
+            _dockPercent.Visibility = Visibility.Collapsed;
             _dockIdle.Visibility = Visibility.Visible;
             _dockIdle.Text = IdleText(last);
             return;
@@ -107,12 +134,14 @@ public sealed partial class UpdatePage
         _dock.Visibility = Visibility.Visible;
         _dockHead.Visibility = Visibility.Visible;
         _dockBar.Visibility = Visibility.Visible;
+        _dockPercent.Visibility = Visibility.Visible;
         _dockIdle.Visibility = Visibility.Collapsed;
 
         _dockTitle.Text = job.Title;
         var extra = JobManager.RunningCount - 1;
         _dockStep.Text = (job.Step ?? "准备中") + (extra > 0 ? $"（另有 {extra} 个任务在跑）" : "");
         _dockBar.Value = Math.Clamp(job.Percent, 0, 100);
+        _dockPercent.Text = job.Percent + "%";
         _dockStat.Text = StatText(job);
         _dockCancel.IsEnabled = !job.Canceled;
         _dockCancel.Content = job.Canceled ? "正在取消…" : "取消";

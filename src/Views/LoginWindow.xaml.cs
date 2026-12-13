@@ -31,6 +31,9 @@ public partial class LoginWindow : FluentWindow
             if (string.IsNullOrEmpty(TxtUser.Text)) TxtUser.Focus();
             else if (string.IsNullOrEmpty(TxtPass.Password)) TxtPass.Focus();
             else BtnLogin.Focus();
+
+            // 验收：LH_WINDOW_SHOT=<png> 时截图退出（深浅色排版验收用）
+            UiShot.Arm(this);
         };
     }
 
