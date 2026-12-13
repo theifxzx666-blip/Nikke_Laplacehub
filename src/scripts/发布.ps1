@@ -93,8 +93,49 @@ if (Test-Path -LiteralPath $docsSrc) {
 # 发布包不带调试符号（pdb），只留 exe/docs/manifest
 Get-ChildItem -LiteralPath $publishDir -Filter *.pdb -Recurse -ErrorAction SilentlyContinue |
     Remove-Item -Force -ErrorAction SilentlyContinue
+# 发行说明默认从 CHANGELOG 里读，不再写死。
+# 2026-12-13 之前这里是一句常量，1.40.10 / 1.40.11 连续两版都带着同一句旧说明发出去，
+# 「检查更新」里看到的更新内容其实是上一版的，等于没有说明。
+function Get-ChangelogNotes {
+    param([string]$Ver)
+    $file = Join-Path $root 'CHANGELOG.md'
+    if (-not (Test-Path -LiteralPath $file)) { return $null }
+
+    $lines = Get-Content -LiteralPath $file -Encoding UTF8
+    $start = -1
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        if ($lines[$i] -match ('^##\s+' + [regex]::Escape($Ver))) { $start = $i; break }
+    }
+    if ($start -lt 0) { return $null }
+
+    # 优先用 ### 小标题（一句话一件事，正好当更新清单）；没有小标题才退回引言段落。
+    $heads = @()
+    $lead = @()
+    for ($i = $start + 1; $i -lt $lines.Count; $i++) {
+        $l = $lines[$i].Trim()
+        if ($l -match '^##\s') { break }
+        if ($l -match '^###\s') { $heads += ($l -replace '^###\s+', ''); continue }
+        if ($heads.Count -gt 0) { continue }
+        if ($l.Length -eq 0) { continue }
+        if ($l.StartsWith('>')) { $l = $l.Substring(1).Trim() }
+        if ($l.Length -gt 0) { $lead += $l }
+    }
+
+    $text = if ($heads.Count -gt 0) { $heads -join '；' } else { $lead -join ' ' }
+    if ([string]::IsNullOrWhiteSpace($text)) { return $null }
+
+    $text = $text -replace '（CHG-[^）]*）', '' -replace '\(CHG-[^)]*\)', ''
+    $text = $text -replace '\*\*', '' -replace '`', ''
+    $text = ($text -replace '\s+', ' ').Trim()
+    if ($text.Length -gt 400) { $text = $text.Substring(0, 400) + '…' }
+    return "Laplacehub $Ver：$text"
+}
+
 if ([string]::IsNullOrWhiteSpace($Notes)) {
-    $Notes = "Laplacehub $Version：首次引导可分别指定客户端/服务端路径；一键体检不再卡死；运行时日志落盘；服务端安装跨线程异常修复。"
+    $Notes = Get-ChangelogNotes $Version
+    if ([string]::IsNullOrWhiteSpace($Notes)) {
+        $Notes = "Laplacehub $Version：细节见包内 docs 目录与 CHANGELOG。"
+    }
 }
 
 $publishedAt = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
