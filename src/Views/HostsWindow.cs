@@ -281,17 +281,19 @@ public sealed class HostsWindow : Window
     }
 
     /// <summary>
-    /// 按本机网络给每个域名挑节点，结果打到下面的只读框里。
+    /// 按本机网络给每个域名挑节点，结果打到下面的只读框里，<b>并直接写入 hosts</b>。
     ///
-    /// 只读不改：真正写 hosts 仍由「玩私服 / 玩官服」做（它们处理区块、备份、权限）。
-    /// 这里的作用是「看得见」—— 用户报「又卡 4/7」时，一眼能分出是延迟高、
-    /// 证书不对（连上了但游戏不收），还是根本没有吞吐（能连、但 28 GB 要下一天）。
+    /// 2026-12-13 起「测了不写」改掉了：选优不落盘等于白测，用户点按钮就是要把本机 hosts
+    /// 换成实测最优。按 hosts 当前模式写 —— 私服区块还在 → 只把 cloud 行换成实测最优
+    /// （<see cref="HostsManager.Enable"/> 会整块重写、备份、刷新 DNS）；
+    /// 没有私服区块 → 写官服区块，每个域名各写各的实测 IP（overwrite：按钮语义就是覆盖）。
+    /// 有代理时资源 CDN 不钉，与「玩私服 / 玩官服」的行为一致。
     /// </summary>
     async Task RunPlanAsync()
     {
         _planButton.IsEnabled = false;
         _plan.Visibility = Visibility.Visible;
-        _plan.Text = "正在测速…\r\n\r\n每个候选都要做：1 次预热 + 4 次 TCP 延迟 + TLS 证书校验 + 2 次 2 MB 吞吐采样。\r\n首次约 10~30 秒，之后 12 小时内走缓存（1~2 秒）。";
+        _plan.Text = "正在测速…\r\n\r\n每个候选都要做：1 次预热 + 4 次 TCP 延迟 + TLS 证书校验 + 2 次 2 MB 吞吐采样。\r\n首次约 10~30 秒，之后 12 小时内走缓存（1~2 秒）。测完直接写入 hosts。";
         _state.Text = "测速中…";
 
         try
@@ -328,6 +330,36 @@ public sealed class HostsWindow : Window
                     foreach (var l in log.Take(6)) sb.AppendLine(l.Trim());
                 }
             }
+
+            // 择优落盘：写入失败不影响结果展示，单独 try。
+            string writeNote;
+            try
+            {
+                var (hasPrivate, _, _) = HostsManager.Describe();
+                if (hasPrivate)
+                {
+                    var cloudIp = NetProxy.Current().Proxy is null ? plan.IpOf(CloudCdn.Host) : null;
+                    var bak = HostsManager.Enable(cfg, cloudIp);
+                    writeNote = cloudIp is null
+                        ? $"√ 已写入私服区块（检测到代理，{CloudCdn.Host} 不钉，流量走代理）"
+                        : $"√ 已写入私服区块，{CloudCdn.Host} → {cloudIp}（备份 {Path.GetFileName(bak)}）";
+                }
+                else
+                {
+                    var (bak, wrote, detail) = HostsManager.EnableOfficial(cfg, plan, overwrite: true);
+                    writeNote = wrote
+                        ? $"√ 已写入官服区块：{detail}（备份 {Path.GetFileName(bak)}）"
+                        : "官服区块未写入：" + detail;
+                }
+                Reload();
+            }
+            catch (Exception wex)
+            {
+                writeNote = "× 写入 hosts 失败：" + wex.Message.Split("\r\n")[0].Trim()
+                            + "（测速结果仍有效，请以管理员身份运行后再点一次）";
+            }
+            sb.AppendLine();
+            sb.AppendLine(writeNote);
 
             // 说清楚这份数据是什么：测的是**裸线路**。开了加速器的人看到 0.3 MB/s 会以为没救，
             // 实际他走代理可能是 5 MB/s —— 而且「玩私服」在检测到代理时本来就不钉 IP。

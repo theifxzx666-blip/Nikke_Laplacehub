@@ -180,6 +180,38 @@ public class HostPlanTests
         Assert.DoesNotContain("nikke-jp.com", domains);
     }
 
+    [Fact]
+    public void PinsForOfficial_有代理时不钉资源CDN()
+    {
+        var pins = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["jp-lobby.nikke-kr.com"] = "43.174.250.69",
+            ["us-match.nikke-kr.com"] = "43.174.196.205",
+            ["Cloud.Nikke-KR.com"] = "108.156.144.16", // 大小写混合，过滤必须不区分大小写
+        };
+
+        var filtered = HostsManager.PinsForOfficial(pins, new Uri("http://127.0.0.1:7897"));
+
+        Assert.Equal("43.174.250.69", filtered["jp-lobby.nikke-kr.com"]);
+        Assert.Equal("43.174.196.205", filtered["us-match.nikke-kr.com"]);
+        // 钉了 cloud 就等于把 HTTP(S) 解析在本地完成，代理收不到这个请求
+        Assert.False(filtered.ContainsKey("cloud.nikke-kr.com"));
+    }
+
+    [Fact]
+    public void PinsForOfficial_无代理时原样保留()
+    {
+        var pins = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["jp-lobby.nikke-kr.com"] = "43.174.250.69",
+            ["cloud.nikke-kr.com"] = "108.156.144.16",
+        };
+
+        var filtered = HostsManager.PinsForOfficial(pins, null);
+
+        Assert.Equal(2, filtered.Count);
+    }
+
     // ---------------------------------------------------------------- 计划对象
 
     [Fact]

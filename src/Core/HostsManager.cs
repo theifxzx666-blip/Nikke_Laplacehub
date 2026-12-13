@@ -473,14 +473,37 @@ public static class HostsManager
     /// 一个 IP 不可能同时最优。2026-12-13 实测两个候选：延迟 64 ms 的那个只有 819 KB/s，
     /// 170 ms 的反而 6.7 MB/s —— 共用一个 IP 必然有一半人吃亏。
     /// </summary>
-    public static (string Backup, bool Wrote, string Detail) EnableOfficial(AppConfig cfg, HostPlan plan)
+    /// <param name="overwrite">
+    /// true = 覆盖已有官方入口（hosts 窗口的「测速选优」用：用户点按钮就是要写入实测结果）；
+    /// false = 沿用已有条目（切换官服的常规路径，不替用户改他已经调好的环境）。
+    /// </param>
+    public static (string Backup, bool Wrote, string Detail) EnableOfficial(
+        AppConfig cfg, HostPlan plan, bool overwrite = false)
     {
-        var pins = plan.Pins;
+        var proxy = NetProxy.Current().Proxy;
+        var pins = PinsForOfficial(plan.Pins, proxy);
         var used = OfficialDomains().Where(pins.ContainsKey).ToArray();
         var detail = used.Length == 0
             ? "选优结果里没有可用的官服域名，hosts 未改动"
-            : $"{used.Length} 个域名各写各的 IP（实测）";
-        return EnableOfficialCore(d => pins.GetValueOrDefault(d), detail, used);
+            : $"{used.Length} 个域名各写各的 IP（实测）" + (proxy is not null ? "；检测到代理，资源 CDN 不钉" : "");
+        return EnableOfficialCore(d => pins.GetValueOrDefault(d), detail, used, overwrite);
+    }
+
+    /// <summary>
+    /// 有代理时资源 CDN 不钉 —— 与 <see cref="CloudCdn.Resolve"/> 的 proxy 分支同一条理由：
+    /// 写死 IP 等于让域名在本地解析完，HTTP(S) 请求就不再进代理，加速器直接失效，
+    /// 28 GB 正文退回到几百 KB/s（2026-12-13 官服路径漏了这条，私服路径已修）。
+    /// lobby / match 走游戏自有协议，不受系统代理影响，照钉。
+    /// </summary>
+    public static IReadOnlyDictionary<string, string> PinsForOfficial(
+        IReadOnlyDictionary<string, string> pins, Uri? proxy)
+    {
+        if (proxy is null) return pins;
+        var filtered = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var kv in pins)
+            if (!kv.Key.Equals(CloudCdn.Host, StringComparison.OrdinalIgnoreCase))
+                filtered[kv.Key] = kv.Value;
+        return filtered;
     }
 
     /// <summary>官服要钉的域名：网关（大厅/匹配）+ 资源 CDN。主域名留 DNS，不碰。</summary>
@@ -522,7 +545,7 @@ public static class HostsManager
     }
 
     static (string Backup, bool Wrote, string Detail) EnableOfficialCore(
-        Func<string, string?> resolve, string detail, IReadOnlyCollection<string>? only)
+        Func<string, string?> resolve, string detail, IReadOnlyCollection<string>? only, bool overwrite = false)
     {
         var lines = StripBlock(ReadLines());
         lines = StripOfficial(lines);
@@ -530,7 +553,7 @@ public static class HostsManager
         var bak = Backup("");
 
         var live = CountLiveLobby(lines);
-        if (live > 0)
+        if (live > 0 && !overwrite)
         {
             Save(lines);
             var extra = restored > 0 ? $"，还原 {restored} 条" : "";

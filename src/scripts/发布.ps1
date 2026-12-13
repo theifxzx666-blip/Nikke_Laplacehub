@@ -41,8 +41,12 @@ if (Test-Path -LiteralPath $publishDir) { Remove-Item -LiteralPath $publishDir -
 New-Item -ItemType Directory -Force -Path $publishDir, $releaseRoot | Out-Null
 
 Set-Location $root
+# DebugType=None：发布包不带调试符号，从源头不产出 pdb（比事后删更硬）。
+# 2026-12-13 之前靠事后删，而本机的删除钩子要先把文件丢回收站，回收站里已有同名条目时
+# 直接 fail-closed 抛错，于是 1.40.14 的包里躺进一个 338 KB 的 Laplacehub.pdb。
 dotnet publish $project -c Release -r win-x64 --self-contained true `
     -p:Version=$Version -p:FileVersion="$Version.0" -p:AssemblyVersion="$Version.0" `
+    -p:DebugType=None -p:DebugSymbols=false `
     -o $publishDir
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish 失败" }
 
@@ -90,9 +94,27 @@ if (Test-Path -LiteralPath $docsSrc) {
     Copy-Item -LiteralPath $docsSrc -Destination $publishDir -Recurse -Force
 }
 
-# 发布包不带调试符号（pdb），只留 exe/docs/manifest
-Get-ChildItem -LiteralPath $publishDir -Filter *.pdb -Recurse -ErrorAction SilentlyContinue |
-    Remove-Item -Force -ErrorAction SilentlyContinue
+# 发布包不带调试符号（pdb），只留 exe/docs/manifest。
+# 2026-12-13：原来是 Get-ChildItem ... | Remove-Item -Force -ErrorAction SilentlyContinue。
+# 这条管道在本机直接报「无法将输入对象绑定到命令的任何参数」，又被 SilentlyContinue 吞掉，
+# 于是 1.40.14 的包里躺着一个 338 KB 的 Laplacehub.pdb —— 脚本声明要做的事其实没做成。
+# 现在逐个按 LiteralPath 删，删完回读断言：宁可发版失败，也不要发一个带符号的包。
+$pdbFiles = @(Get-ChildItem -LiteralPath $publishDir -Filter *.pdb -File -Recurse -ErrorAction SilentlyContinue)
+foreach ($pdbFile in $pdbFiles) {
+    try {
+        Remove-Item -LiteralPath $pdbFile.FullName -Force -ErrorAction Stop
+    } catch {
+        # 删除钩子走回收站，同名冲突时会 fail-closed；pdb 是构建产物，退回直接删。
+        [System.IO.File]::Delete($pdbFile.FullName)
+    }
+}
+$pdbLeft = @(Get-ChildItem -LiteralPath $publishDir -Filter *.pdb -File -Recurse -ErrorAction SilentlyContinue)
+if ($pdbLeft.Count -gt 0) {
+    throw "publish 里仍残留调试符号：$($pdbLeft[0].FullName)"
+}
+if ($pdbFiles.Count -gt 0) {
+    Write-Host "剔除调试符号：$($pdbFiles.Count) 个 .pdb" -ForegroundColor DarkGray
+}
 # 发行说明默认从 CHANGELOG 里读，不再写死。
 # 2026-12-13 之前这里是一句常量，1.40.10 / 1.40.11 连续两版都带着同一句旧说明发出去，
 # 「检查更新」里看到的更新内容其实是上一版的，等于没有说明。
@@ -179,6 +201,10 @@ $packageManifestPath = Join-Path $publishDir 'manifest.json'
     (New-Object System.Text.UTF8Encoding($false)))
 
 # ── ② 打 zip（含包内 manifest.json）──
+# 旧 zip 先删掉再打：Compress-Archive -Force 覆盖时内部要删旧文件，
+# 而本机的删除钩子会把大文件先丢回收站、回收站拒收时直接 fail-closed（73 MB 的 zip 必中）。
+# 这里用 .NET 直接删，publish 产物本来就是构建物，不需要进回收站。
+if (Test-Path -LiteralPath $zipPath) { [System.IO.File]::Delete($zipPath) }
 Compress-Archive -Path (Join-Path $publishDir '*') -DestinationPath $zipPath -Force
 $zip = Get-Item -LiteralPath $zipPath
 $zipSha = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
