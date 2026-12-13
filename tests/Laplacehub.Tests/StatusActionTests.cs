@@ -28,13 +28,22 @@ public class StatusActionTests
     [Fact]
     public void ClientActions_InSync_NoPrimary_ButVerifyFirst()
     {
-        // 已是最新时没有「该做的动作」：主位不该给一个会改文件的按钮，
-        // 校验排第一，重新检查退成文字按钮。
+        // 已是最新时没有「该做的动作」：主位故意空着，校验与重新检查都是描边（≤2 描边）；
+        // 低频与危险动作（回滚 / 重装 / 清缓存）才进「更多」菜单。
         var acts = StatusPresenter.ClientActions(ClientStatus.InSync, 0, "154.8.6");
         Assert.DoesNotContain(acts, a => a.Primary);
         Assert.Equal("verify", acts[0].Key);
-        Assert.Equal(StatusActionKind.Quiet, acts[^1].Kind);
+        Assert.All(acts, a => Assert.Equal(StatusActionKind.Repair, a.Kind));
     }
+
+    [Theory]
+    [InlineData("外部安装（可接管）", "可接管")]
+    [InlineData("由工作台安装（已自动接管）", "已安装")]
+    [InlineData("尚未发布新版本", "未发布")]
+    [InlineData("已是最新", "已是最新")]
+    [InlineData("检查中…", "检查中…")]
+    public void ShortChip_OnlyPressesLongFixedPills(string full, string shortText)
+        => Assert.Equal(shortText, StatusPresenter.ShortChip(full));
 
     [Fact]
     public void ClientActions_NotInstalled_PrimaryIsInstall()

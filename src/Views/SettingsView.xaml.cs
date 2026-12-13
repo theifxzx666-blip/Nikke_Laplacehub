@@ -72,6 +72,7 @@ public partial class SettingsView : UserControl
             }
             ChkGmRemember.IsChecked = cfg?.GmRemember ?? true;
             ChkGmClear.IsChecked = cfg?.GmClearOnExit ?? false;
+            ChkOfflineMode.IsChecked = cfg?.OfflineMode == true;
         }
         catch (Exception ex) { LogService.Current?.Warn("读取设置失败：" + ex.Message); }
 
@@ -90,6 +91,25 @@ public partial class SettingsView : UserControl
     {
         ImagePanel.Visibility = RbImage.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         ColorPanel.Visibility = RbSolid.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>
+    /// 离线模式：全局配置，存进 AppConfig 并立刻作用到 LauncherState。
+    /// 开关后清一次清单缓存与缓存探测——留着切换前那份，回到版更页会显示旧结论。
+    /// </summary>
+    private void ChkOfflineMode_Click(object sender, RoutedEventArgs e)
+    {
+        if (_loading) return;
+        var cfg = ConfigStore.Load() ?? new AppConfig();
+        cfg.OfflineMode = ChkOfflineMode.IsChecked == true;
+        ConfigStore.Save(cfg);
+        LauncherState.SetOffline(cfg.OfflineMode);
+        ClientManager.ClearManifestCache();
+        ServerCache.InvalidateProbe();
+        AppServices.Log.Info(cfg.OfflineMode ? "离线模式已开启：跳过所有联网检查" : "离线模式已关闭");
+        AppServices.Toast.Show(cfg.OfflineMode ? "已开启离线模式" : "已关闭离线模式",
+            cfg.OfflineMode ? "版更页只显示本地状态，不再联网检查" : "回到版更页会自动重新检查");
+        if (Window.GetWindow(this) is ShellWindow shell) shell.SyncOfflineToggle(cfg.OfflineMode);
     }
 
     private void RefreshCacheText()

@@ -75,6 +75,27 @@
                 <TextBlock Text="数据与缓存" Style="{StaticResource SectionTitle}" />
                 <TextBlock Text="命中缓存时启动不请求服务端；清理后首次进入页面会重新拉取" Style="{StaticResource SectionSub}" />
 
+                <!-- 离线模式（UV-01 后半）：从版更页 header 移过来——它是全局配置，不是版更动作 -->
+                <Border Style="{StaticResource SetCard}" Margin="0,0,0,10">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Grid.Column="0" Margin="0,0,12,0">
+                            <TextBlock Text="离线模式" Style="{StaticResource CardTitle}" />
+                            <TextBlock Text="开启后跳过所有联网检查（客户端清单 / 上游版本 / 工作台更新）；版更页只显示本地状态"
+                                       Style="{StaticResource SectionSub}" Margin="0,4,0,0" TextWrapping="Wrap" />
+                        </StackPanel>
+
+                        <CheckBox x:Name="ChkOfflineMode" Grid.Column="1" Style="{StaticResource ChkText}"
+                                  Content="离线" FontSize="{StaticResource F12_5}" VerticalAlignment="Center"
+                                  Click="ChkOfflineMode_Click"
+                                  ToolTip="离线模式：跳过所有联网检查，更新按钮置灰" />
+                    </Grid>
+                </Border>
+
                 <Border Style="{StaticResource SetCard}">
                     <Grid>
                         <Grid.ColumnDefinitions>

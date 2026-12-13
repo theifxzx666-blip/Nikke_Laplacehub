@@ -82,10 +82,7 @@ public sealed partial class UpdatePage
 
     void BuildGm()
     {
-        AddTitle("GM 模块", "随主程序", Color.FromRgb(138, 143, 152));
-        AddLabel("说明");
-        _right.Children.Add(new TextBlock { Text = "GM 模块随 Laplacehub 主程序发布，没有独立版本。", FontSize = UiMetrics.F12, Opacity = 0.75 });
-        AddLogLine("[UPD-0000] GM 模块随主程序，无需单独更新");
+        AddHero("GM 模块", new StatusChip("随主程序", StatusTone.Muted), "GM 模块随 Laplacehub 主程序发布，没有独立版本。", "");
     }
 
     async Task CheckServerAsync()
@@ -96,7 +93,7 @@ public sealed partial class UpdatePage
         var pkgChip = StatusPresenter.ServerPackage(_serverPkg.Status);
         SetItemStatus(Comp.Server, pkgChip.Text, C(pkgChip.Tone));
         SetItemSub(Comp.Server, _serverPkg.Status == ServerPackageStatus.Unknown
-            ? "—"
+            ? "检查失败"
             : _serverPkg.LocalVersion ?? _serverPkg.TargetVersion);
 
         // OPT-02：静态缓存不再只看目录在不在——递归数一次文件与体积（300ms 级，后台线程做）。
@@ -155,50 +152,53 @@ public sealed partial class UpdatePage
             }
             catch (Exception ex) { LogService.Current?.Warn("自动接管服务端失败：" + ex.Message); }
         }
+
         var installChip = StatusPresenter.ServerInstallState(installed, managed);
-        var installState = installChip.Text;
-        AddTitle("EpinelPS 服务端", installState, C(installChip.Tone));
-        AddLabel("安装位置");
-        AddPath(_cfg.ServerDir ?? "未配置");
-        AddLabel("状态");
-        AddKv(("本机", _server?.CurrentVersion ?? pkg?.LocalVersion ?? versioned.Version ?? "—"),
-              ("上游", _server?.UpstreamVersion ?? pkg?.TargetVersion ?? "—"),
-              ("静态缓存", CacheText()));
-        var (patchText, _) = LocalPatchSet();
-        AddKv(("补丁集", patchText));
+        var hasUpdate = _server?.HasUpdate == true || pkg?.Status == ServerPackageStatus.UpdateAvailable;
+        var local = _server?.CurrentVersion ?? pkg?.LocalVersion ?? versioned.Version ?? "—";
+        var upstream = _server?.UpstreamVersion ?? pkg?.TargetVersion ?? "—";
 
-        AddLogLine(pkg?.Status == ServerPackageStatus.Unknown ? "[UPD-5011] " + (pkg.Error ?? "服务端包检查失败")
-            : !installed ? "[UPD-5010] 未安装服务端程序"
-            : managed ? $"[UPD-0000] 由工作台安装 {pkg?.LocalVersion ?? versioned.Version ?? "?"}"
-            : "[UPD-5010] 检测到外部安装，可接管");
-        if (_cache?.Note is { Length: > 0 } cacheNote)
-            _right.Children.Add(new TextBlock
-            {
-                Text = "[UPD-5040] " + cacheNote,
-                FontSize = UiMetrics.F11, Opacity = 0.6, Margin = new Thickness(0, 6, 0, 0), TextWrapping = TextWrapping.Wrap
-            });
-        if (pkg?.Manifest is { } m && !string.IsNullOrWhiteSpace(m.DefaultAccount))
-            _right.Children.Add(new TextBlock { Text = $"默认账号 {m.DefaultAccount} / 密码 {m.DefaultPassword}", FontSize = UiMetrics.F11, Opacity = 0.6, Margin = new Thickness(0, 8, 0, 0) });
+        var offline = LauncherState.OfflineMode;
+        AddHero("EpinelPS 服务端",
+            offline ? new StatusChip("离线", StatusTone.Muted) : installChip,
+            offline ? "离线模式已开启，未联网检查（本机状态仍按本地文件判定）。" : ServerConclusion(installed, managed, hasUpdate, pkg, local, upstream),
+            ServerMeta());
 
-        // 一个状态只有一个「该点的」：没装就装、可更新就更新、已最新就检查。
-        // 校验/重装/清缓存这类不改变版本的动作用次级与文字按钮，不再和主操作抢同一行。
-        if (!installed)
+        var stats = AddSection("关键数据", "L2 · 判据");
+        var (patchText, patchDir) = LocalPatchSet();
+        AddStats(stats,
+            ("本机", local, true),
+            ("上游", upstream, true),
+            ("静态缓存", CacheText(), false),
+            ("补丁集", patchText, false));
+
+        var act = AddSection("操作", "≤1 主 + ≤2 描边 + 更多");
+        var busy = TryBusy(Comp.Server, out var busyReason);
+        string? hint = null;
+        if (offline)
         {
-            AddActions(Primary("安装服务端 · 约 216 MB", () => RunServerPackageAsync("install")),
-                       Quiet("导入服务端文件…", ImportServerFilesAsync));
+            AddActions(act, busy, busy ? busyReason : null,
+                Primary("关闭离线模式", DisableOfflineAsync),
+                Repair("校验文件", VerifyServerPackageAsync));
+        }
+        else if (!installed)
+        {
+            AddActions(act, busy, busy ? busyReason : null,
+                Primary("安装服务端 · 约 216 MB", () => RunServerPackageAsync("install")),
+                Quiet("导入服务端文件…", ImportServerFilesAsync));
         }
         else if (!managed)
         {
-            AddActions(Primary("接管现有安装", MarkServerManagedAsync),
-                       Repair("校验文件", VerifyServerPackageAsync),
-                       Quiet("重新安装", () => RunServerPackageAsync("install"), danger: true),
-                       Quiet("导入服务端文件…", ImportServerFilesAsync));
-            _right.Children.Add(new TextBlock { Text = "接管只写一个标记文件，不下载、不改动现有服务端文件。", FontSize = UiMetrics.F11, Opacity = 0.55, Margin = new Thickness(0, 6, 0, 0) });
+            AddActions(act, busy, busy ? busyReason : null,
+                Primary("接管现有安装", MarkServerManagedAsync),
+                Repair("校验文件", VerifyServerPackageAsync),
+                Quiet("重新安装", () => RunServerPackageAsync("install"), danger: true),
+                Quiet("导入服务端文件…", ImportServerFilesAsync));
+            hint = "接管只写一个标记文件，不下载、不改动现有服务端文件。";
         }
         else
         {
-            var hasUpdate = _server?.HasUpdate == true || pkg?.Status == ServerPackageStatus.UpdateAvailable;
-            AddActions(
+            AddActions(act, busy, busy ? busyReason : null,
                 hasUpdate
                     ? Primary("开始更新", RunServerUpdateAsync)
                     : Primary("检查更新", () => CheckServerAsync()),
@@ -208,12 +208,51 @@ public sealed partial class UpdatePage
                 Quiet("清理静态缓存", ClearServerCacheAsync, danger: true),
                 Quiet("恢复缓存备份", RestoreServerCacheAsync));
         }
+        if (!busy && hint is not null) AddHint(act, hint);
+
+        var det = AddSection("详情", "L3 · 排查时才看");
+        AddPathRow(det, _cfg.ServerDir,
+            installed ? "" : "还没装服务端；「安装服务端」会装到设置里的工作目录",
+            installed);
+        if (pkg?.Manifest is { } m && !string.IsNullOrWhiteSpace(m.DefaultAccount))
+            AddDetailLine(det, "默认账号", $"{m.DefaultAccount} / {m.DefaultPassword}");
+        if (!string.IsNullOrWhiteSpace(patchDir))
+            AddDetailLine(det, "补丁集目录", patchDir);
+
+        StartLogBlock(det);
+        AddLogLine(pkg?.Status == ServerPackageStatus.Unknown ? "[UPD-5011] " + (pkg.Error ?? "服务端包检查失败")
+            : !installed ? "[UPD-5010] 未安装服务端程序"
+            : managed ? $"[UPD-0000] 由工作台安装 {pkg?.LocalVersion ?? versioned.Version ?? "?"}"
+            : "[UPD-5010] 检测到外部安装，可接管");
+        if (_cache?.Note is { Length: > 0 } cacheNote) AddLogLine("[UPD-5040] " + cacheNote);
+        AddLogFooter(det);
+    }
+
+    /// <summary>§1 一句话结论：三种安装形态 + 上游是否有更新，各一句，不堆条件。</summary>
+    static string ServerConclusion(bool installed, bool managed, bool hasUpdate,
+        ServerPackageState? pkg, string local, string upstream)
+    {
+        if (pkg?.Status == ServerPackageStatus.Unknown)
+            return "服务端包信息读取失败：" + (pkg.Error ?? "检查没返回") + "。上游版本读不到只影响这一项，不影响已安装结论。";
+        if (!installed) return "本机还没有服务端程序。安装约 216 MB，会先备份现有目录，db.json 不覆盖。";
+        if (!managed) return "检测到外部安装，还没交给工作台管理。接管只写一个标记文件，不下载、不改动文件。";
+        return hasUpdate
+            ? $"本机 {local}，上游 {upstream}：可更新（会先备份现有部署）。"
+            : "本机与上游一致，已是最新。";
+    }
+
+    string ServerMeta()
+    {
+        var parts = new List<string>();
+        if (_lastCheckAt is { } at) parts.Add($"上次检测 {at:HH:mm:ss}");
+        parts.Add(_server is null ? "上游版本未读到" : "上游来自 GitHub Release");
+        return string.Join(" · ", parts);
     }
 
     /// <summary>静态缓存一句话：文件数 + 体积 + 结论（OPT-02 要求不再只看目录存在）。</summary>
     string CacheText()
     {
-        if (_cache is null) return "统计中…";
+        if (_cache is null) return LauncherState.OfflineMode ? "离线未统计" : "统计中…";
         if (!_cache.Ready) return _cache.SizeText + " · 未就绪";
         return _cache.StaticPackReady ? _cache.SizeText + " · 就绪" : _cache.SizeText + " · 缺静态表";
     }

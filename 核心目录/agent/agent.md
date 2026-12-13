@@ -540,6 +540,7 @@ WinForms 那版仍留在 `02_工位\50_客户端运维\双服切换\`，作为�
 | CHG-20261213-46 | 批 5/6 部分（体检窗口主题化 + 设置页重排） | CheckReportWindow / SettingsView / ThemeService / App.xaml | P1 | **已完成（11:25）** | 新增 `WindowBg` 令牌（独立窗口实色底）；体检窗口底色/表格/按钮全改资源引用 + 标题加图标 + WPF-UI Secondary；设置页顺序改为 路径→缓存→外观→账号→关于，`浏览`→`选取`，路径单击复制 | 回退点：`WindowBg` 令牌删除、`SettingsView.xaml` 分组顺序恢复、`RedetectPaths` 文案 |
 | CHG-20261213-47 | 更新检查容错（UP-01/02）+ 版更看板改版方案 | Core/NetProxy · NetDiagnostics · Updates/ProxiedFileDownloader · UpdatePage.Self · App | P0 | **已完成（12:10）** | 根因是 Velopack 的 `GithubSource` 自建 HttpClient 不吃代理，本机直连 github.com:443 必超时；新增 NetProxy（配置→环境变量→本机 7897/7890/10809/1080）+ 代理感知 IFileDownloader + 失败时 5 条通道实测与一句下一步 + `UnobservedTaskException.SetObserved()`；新增 `--net-check` 诊断入口；161 测试绿、gate 通过、安装布局实测 installed=True latest=1.40.8 | 回退点：VelopackUpdateService 恢复裸 GithubSource、App 恢复 WriteCrash("Task")、删 NetProxy/NetDiagnostics |
 | CHG-20261213-48 | 版更看板原型 + 大包下载通道分流 + 未登记目录归档 | Core/NetProxy · ClientManager · ServerPackageManager · UpdatePipeline · SelfUpdater · SelfUpdateMirrors · AppConfig · 核心目录/原型_版更看板_v1_20261213.html | P0 | **已完成（12:35）** | ① 原型：单文件 HTML 出 A~F 六图 + 深/浅 + L1/L2/L3 标注层 + 1280/1100 两档，`?s=C&t=light&a=1&w=1100` 可直达；② 大包：五处裸 HttpClient 改 `NetProxy.Handler()`，`DynamicWebProxy` 按宿主分流（github 走代理、ghfast/gh-proxy/ghproxy/gitee/jsdelivr 直连），新增 `AppConfig.ProxyBypassHosts`、下载日志多一行「出口 …」，177 测试绿；③ 归档：`EpinelPS-Dev`/`EpinelPS-Patched`（893 MB 上游克隆）与域级 `临时车间`（107 MB）移入 `03_归档`，`EpinelPS-运维` 迁到 `单机版处理\核心目录\方案文档\EpinelPS运维\`，`校验工位结构.py` 由 FATAL 转为通过 | 回退点：五处 HttpClient 恢复裸构造（回到只吃系统代理）、删 `ProxyBypassHosts`、原型文件可直接删；归档目录 `mv` 回原位即还原 |
+| CHG-20261213-49 | 版更看板改版落地（UV-01~04 = S2–S6） | Views/UpdatePage.cs · UpdatePage.Ui.cs · UpdatePage.Client.cs · UpdatePage.Self.cs · UpdatePage.Server.cs · Core/StatusPresenter.cs · Views/SettingsView.xaml(.cs) · Views/ShellWindow.xaml.cs · Core/Updates/VelopackUpdateService.cs | P0 | **已完成（13:30）** | ① S6 离线开关迁设置页「数据与缓存」（前置，否则 header 删不掉）；② S2 header 降噪 + 离线 InfoBar；③ S3 左列表 64px 卡行 + 描边淡底选中；④ S4 右面板四节（结论/关键数据/操作/详情）+ PathRow 单行；⑤ S5 按钮「≤1 主 + ≤2 描边 + 更多▾」，新增 `Ghost` 分组与 `ShortChip` 短文案；182 测试绿（+5）、gate 通过 | 回退点：`UpdatePage.Ui` 单文件可整体回旧版；S6 只删设置页那行 + 恢复本页勾选框 |
 
 ### 普查方法备忘（下次直接复用）
 
@@ -1328,7 +1329,7 @@ DSH 侧把剩余待办收到只剩 B13（MVVM 切片）与 B14（签名/arm64）
 - **设置页**：`文件与路径` 提到第一组（用户原话「重点项如文件夹管理、路径管理优先排在前面」），顺序改为 路径 → 数据与缓存 → 外观与背景 → 账号 → 关于；`浏览` 改 `选取`（4 按钮 + 1 说明）；路径行单击复制（手型 + Tooltip 写明）。
 - **ST-02 只做了一半**：「重新扫描」留在卡片头部而不是组标题右侧——组标题那行右侧放按钮会把标题挤成「标题 + 一排按钮」，反而更乱。
 
-**踩坑**：`python io.open(p, newline='')` 读 CRLF 文件时保留 `
+**踩坑**：`python io.open(p, newline='')` 读 CRLF 文件时保留 `
 `，用 `\n` 拼的多行字符串永远匹配不上；正确姿势是 `io.open(p, encoding='utf-8')` 读成通用换行、写完再用 `newline='\r\n'` 落盘。这轮两次踩到同一个坑（`SettingsView.xaml.cs`、`CHANGELOG.md`），靠 `CRLF/LF` 计数复核才发现。
 
 **验证**：`build -warnaserror` 0/0、150 测试绿、gate 通过；离屏核对设置页首屏与体检窗口浅/深两张。
@@ -1434,3 +1435,50 @@ DSH 侧把剩余待办收到只剩 B13（MVVM 切片）与 B14（签名/arm64）
 - `--net-check` 实测：`route github = 经代理 127.0.0.1:58196（环境变量）`、`route ghfast = 直连（国内镜像，免代理）`、`route mirror = 直连（国内镜像，免代理）`。
 - 原型六图＋深/浅＋窄窗各截一张，均无重叠/截断（`临时车间\proto\`）。
 - `校验工位结构.py` 退出码 0、无 FATAL；`架构体检 --gate` 通过。
+
+---
+
+## 2026-12-13 13:30 · 版更看板改版落地（CHG-20261213-49）
+
+### 顺序与依赖（为什么不是一口气平铺）
+
+用户要求「UV-01~04 全做 + S2/S3 一并」，实际按 **S6 → S2 → S3 → S4 → S5** 落地。这个顺序不是排版偏好：
+
+| 顺序 | 步 | 依赖关系 |
+| :--- | :--- | :--- |
+| 1 | S6 离线开关进设置页 | **S2 的前置**：开关必须先在新位置可用，header 才能删旧勾选框 |
+| 2 | S2 header 降噪 | 只动 header + 顶部 InfoBar，与列表/面板不相交 |
+| 3 | S3 左列表 64px | 纯绘制，只改 `Item` 与 `AddItem`，与 S2 无交集 |
+| 4 | S4 右面板四节 | 先立容器 API（`AddSection`/`AddHero`/`AddStats`/`AddPathRow`），否则 S5 无处挂 |
+| 5 | S5 按钮三组 | 依附 §3 容器 + `StatusActionKind`；新增 `Ghost` 分组 |
+
+### 各项改动与位置
+
+| 项 | 文件 | 关键点 |
+| :--- | :--- | :--- |
+| S2 | `Views/UpdatePage.cs` | header 三件套 → 标题/副标题/「时间 + 全部检查」；`_checkedAt` 在 `CheckAllAsync` 收尾写入；`BuildOfflineBar()` + `SyncOfflineBar()` |
+| S3 | `Views/UpdatePage.cs` | `Item` 由「圆点 + 右侧文字」换成「Fluent 图标 + 名称 + 版本行 + pill」；行高 52→64；选中 `SetResourceReference(AccentBrush)` + 8% 蓝底 |
+| S4 | `Views/UpdatePage.Ui.cs` | `AddSection(title,hint)` 卡片（`CardBg`/`CardBorder`/R12/16 间距）；`AddHero`/`AddStats`/`AddPathRow`/`AddDetailLine`/`StartLogBlock`/`AddHint`/`AddAdvice`/`AddChannelLine`；`FitStatColumns()` 按右面板宽度 <760 降 2×2 |
+| S5 | `Views/UpdatePage.Ui.cs` | `AddActions(sec, busy, busyText, specs)`：Primary→实心、Repair→描边、Ghost→文字、Quiet→「更多 ▾」`ContextMenu`（危险红字）；busy 时主按钮降描边+45%（深色下实心蓝仍读成「能点」） |
+| S6 | `SettingsView.xaml(.cs)`、`ShellWindow.xaml.cs` | 「数据与缓存」新增离线卡片；`ChkOfflineMode_Click` 写配置 + 清清单缓存/缓存探测 + Toast；`ShellWindow.SyncOfflineToggle` 双向同步；`LauncherState.Changed` 里回灌标题栏 Toggle |
+| 状态映射 | `Core/StatusPresenter.cs` | `StatusActionKind` 增 `Ghost`；`ShortChip()` 压长 pill；「已同步」两个动作都改 `Repair`；「需修复」删掉并排的「校验并修复」（UV-04 去重） |
+
+### 与需求的四处差异（按这些为准）
+
+1. **补丁动作不进 §3**：客户端「一键打补丁 / 还原原文件」作为 Ghost 放进 §4 补丁三件套下面。§3 只保留状态动作，避免两个实心主色抢注意力。
+2. **PathRow 不做「展开全文」**：省略号 + Tooltip 全文 + 单击复制 + 「打开」已够；多一层展开会让 §4 高度不稳。
+3. **§2 换列按右面板宽度**（<760 → 2×2），不是窗口宽度：1280 窗口右面板约 880 仍 4 列，1080 窗口约 620 自动 2×2。
+4. **离线态主操作是「关闭离线模式」**（就地关并立刻重检），不强制跳设置；InfoBar 仍给「去设置关闭」。
+
+### 踩坑
+
+- **文件行尾混成三种**：`Write` 落 LF、旧文件是 CRLF、Python 用 `newline=''` 读再拼 `\n` 会写出混合行尾。本轮 `UpdatePage.Client/Server.cs` 各混出几条 LF，最后统一按 LF 重写（与 `App.xaml.cs` 一致）；`SettingsView` / `ShellWindow` 仍 CRLF，用 Edit 工具改，别用 Python 拼 `\n`。
+- **`Dispatcher.BeginInvoke(SyncOfflineBar)` 里传方法组**：切线程时的重入保护必须回指同一个处理函数（本轮先写成 `SyncOfflineBar`，离线态变化就不会重绘面板；改成 `OnLauncherStateChanged` 并在里面判 `_wasOffline`）。
+- **`UniformGrid` 的列数改在 `SizeChanged` 上**：`FitStatColumns()` 必须同时被 `RefreshPanel()` 结尾调用一次，否则首屏在 `SizeChanged` 触发前是错的列数。
+- **深色下禁用态**：`ApplyAccent` 的实心蓝即使 `IsEnabled=false`（模板只把 Border 透明度降到 0.45）仍读成「能点」；busy 时改走描边按钮，与原型 F 图一致。
+
+### 验证
+
+- `dotnet build -warnaserror` 0/0；`dotnet test` **182 通过**（新增 `ShortChip` 5 条；改 2 条旧用例反映去重与 Repair 分组）；`架构体检 --gate` 通过。
+- 离屏六张：`临时车间\uv3-client-dark.png`（深色客户端）、`uv3-self-dark.png`（深色自身）、`uv3-offline.png`（离线 InfoBar + 灰 pill + 关闭离线模式）、`uv3-busy-server.png`（客户端下载中 → 服务端禁用 + dock）、`uv5-client-light.png`（浅色、标签不换行）、`uv5-settings.png`（设置页离线卡片）。
+- 本机 `ThemeMode` 已还原为 `light`、`OfflineMode=false`（验证时临时改过 `%APPDATA%\Laplacehub\Laplacehub.json`）。

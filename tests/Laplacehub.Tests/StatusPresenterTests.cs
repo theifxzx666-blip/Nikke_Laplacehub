@@ -48,14 +48,15 @@ public class StatusPresenterTests
     }
 
     [Fact]
-    public void ClientActions_NeedsRepair_CountsIssuesAndKeepsVerify()
+    public void ClientActions_NeedsRepair_CountsIssuesAndOnlyOneEntry()
     {
+        // UV-04：重复入口合并——「修复 N 个文件」本身就会先校验，不再同时摆「校验并修复」。
         var acts = StatusPresenter.ClientActions(ClientStatus.NeedsRepair, 7, "154.8.6");
-        Assert.Equal(2, acts.Count);
+        Assert.Single(acts);
         Assert.Equal("repair", acts[0].Key);
         Assert.Contains("7", acts[0].Text);
-        Assert.Equal("verify", acts[1].Key);
-        Assert.False(acts[1].Primary);
+        Assert.True(acts[0].Primary);
+        Assert.DoesNotContain(acts, a => a.Key == "verify");
     }
 
     [Fact]

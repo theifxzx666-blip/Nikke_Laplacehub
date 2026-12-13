@@ -8,7 +8,10 @@ using Laplacehub.Services;
 
 namespace Laplacehub.Views;
 
-/// <summary>版更管理：左列表 4 组件 + 右面板（安装位置/状态/操作/日志）+ 底部统一下载管理器。</summary>
+/// <summary>
+/// 版更管理：左列表 3 个组件（各一行 pill）+ 右面板四节（结论 / 关键数据 / 操作 / 详情）+ 底部统一下载管理器。
+/// 版式依据 `核心目录/方案_版更看板改版_v1_20261213.md`，原型件 `核心目录/原型_版更看板_v1_20261213.html`。
+/// </summary>
 public sealed partial class UpdatePage : UserControl
 {
     enum Comp { Self, Client, Server }
@@ -17,14 +20,14 @@ public sealed partial class UpdatePage : UserControl
     {
         public Comp Key;
         public required Border Root;
-        public required System.Windows.Shapes.Ellipse Dot;
+        public required Wpf.Ui.Controls.SymbolIcon Icon;
         public required TextBlock Name;
         public required TextBlock Sub;
-        public required TextBlock Right;
+        public required Border Pill;
+        public required TextBlock PillText;
     }
 
     readonly List<Item> _items = [];
-    readonly List<TextBlock> _logs = [];
     Comp _selected = Comp.Client;
 
     /// <summary>上次自动检测时间（进程级）：重复进出页面不重复打网络，手动刷新走「全部检查」。</summary>
@@ -49,7 +52,10 @@ public sealed partial class UpdatePage : UserControl
     VelopackStatus? _velo;
     UpdateCheckResult? _server;
     TextBlock _bottomLog = null!;
-    CheckBox _offline = null!;
+    Border _offlineBar = null!;
+    TextBlock _offlineText = null!;
+    TextBlock _checkedAt = null!;
+    bool _wasOffline;
     StackPanel _right = null!;
 
     public UpdatePage()
@@ -58,88 +64,131 @@ public sealed partial class UpdatePage : UserControl
         _selected = InitialComponent();
         var root = new Grid { Margin = new Thickness(24, 20, 24, 18) };
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
+        // ── Header（UV-01：只留「标题 + 副标题 + 全部检查」；日志入口下放到 §4，离线开关下放到设置页）──
         var head = new Grid { Margin = new Thickness(0, 0, 0, 12) };
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
         var title = new StackPanel();
-        title.Children.Add(new TextBlock { Text = "更新", FontSize = UiMetrics.F24, FontWeight = FontWeights.SemiBold });
-        title.Children.Add(new TextBlock
+        title.Children.Add(new TextBlock { Text = "更新", FontSize = UiMetrics.F22, FontWeight = FontWeights.SemiBold });
+        var subtitle = new TextBlock
         {
-            Text = "左边选组件，右边看详情与操作。",
-            FontSize = UiMetrics.F12, Opacity = 0.82, Margin = new Thickness(0, 4, 0, 0)
-        });
-        head.Children.Add(title);
-        var tools = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        var btnAll = new Wpf.Ui.Controls.Button { Content = "全部检查", Height = 32, Padding = new Thickness(14, 0, 14, 0) };
-        btnAll.Click += async (_, _) => await CheckAllAsync(force: true);
-        tools.Children.Add(btnAll);
-        var btnLog = new Wpf.Ui.Controls.Button { Content = "打开更新日志", Height = 32, Padding = new Thickness(14, 0, 14, 0), Margin = new Thickness(8, 0, 0, 0) };
-        btnLog.Click += (_, _) => OpenLog();
-        tools.Children.Add(btnLog);
-        _offline = new CheckBox { Content = "离线模式", FontSize = UiMetrics.F12_5, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
-        _offline.IsChecked = LauncherState.OfflineMode;
-        _offline.Click += (_, _) =>
-        {
-            var c = ConfigStore.Load() ?? new AppConfig();
-            c.OfflineMode = _offline.IsChecked == true;
-            ConfigStore.Save(c);
-            LauncherState.SetOffline(c.OfflineMode);
-            // 离线↔在线切换后必须重新取清单：缓存里那份可能是切换前的
-            ClientManager.ClearManifestCache();
-            ServerCache.InvalidateProbe();
-            RefreshPanel();
+            Text = "三个组件各自检查、各自更新，互不影响。",
+            FontSize = UiMetrics.F12, Margin = new Thickness(0, 4, 0, 0)
         };
-        tools.Children.Add(_offline);
+        subtitle.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
+        title.Children.Add(subtitle);
+        head.Children.Add(title);
+
+        var tools = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        _checkedAt = new TextBlock
+        {
+            Text = "", FontSize = UiMetrics.F11, Opacity = 0.6,
+            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0)
+        };
+        _checkedAt.SetResourceReference(TextBlock.ForegroundProperty, "TextTertiaryBrush");
+        tools.Children.Add(_checkedAt);
+
+        var btnAll = new Wpf.Ui.Controls.Button
+        {
+            Content = "全部检查", Height = 32, Padding = new Thickness(16, 0, 16, 0), FontSize = UiMetrics.F12_5
+        };
+        UiKit.ApplyAccent(btnAll);
+        btnAll.Click += async (_, _) =>
+        {
+            btnAll.IsEnabled = false;
+            btnAll.Content = "检查中…";
+            btnAll.ToolTip = "正在检查三个组件";
+            try { await CheckAllAsync(force: true); }
+            finally
+            {
+                btnAll.Content = "全部检查";
+                btnAll.IsEnabled = true;
+                btnAll.ToolTip = null;
+            }
+        };
+        tools.Children.Add(btnAll);
         Grid.SetColumn(tools, 1);
         head.Children.Add(tools);
         root.Children.Add(head);
 
+        // ── 离线 InfoBar（只在离线时出现，替代原来 header 里的勾选框）──
+        _offlineBar = BuildOfflineBar();
+        Grid.SetRow(_offlineBar, 1);
+        root.Children.Add(_offlineBar);
+
+        // ── 左列表 + 右面板 ──
         var body = new Grid();
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(260) });
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         var listBorder = new Border
         {
-            Background = (Brush)Application.Current.Resources["GlassStrong"],
-            BorderBrush = (Brush)Application.Current.Resources["GlassBorder"],
-            BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(UiMetrics.R10),
+            BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(UiMetrics.R12),
             Padding = new Thickness(6), Margin = new Thickness(0, 0, 12, 0)
         };
+        listBorder.SetResourceReference(Border.BackgroundProperty, "GlassStrong");
+        listBorder.SetResourceReference(Border.BorderBrushProperty, "GlassBorder");
+
         var list = new StackPanel();
         listBorder.Child = list;
         body.Children.Add(listBorder);
-        AddItem(list, Comp.Self, "Laplacehub", "工作台自身");
-        AddItem(list, Comp.Client, "私服客户端", "NIKKEG");
-        AddItem(list, Comp.Server, "EpinelPS 服务端", "EpinelPS");
+        AddItem(list, Comp.Self, "Laplacehub", Wpf.Ui.Controls.SymbolRegular.AppGeneric24);
+        AddItem(list, Comp.Client, "私服客户端", Wpf.Ui.Controls.SymbolRegular.Games24);
+        AddItem(list, Comp.Server, "EpinelPS 服务端", Wpf.Ui.Controls.SymbolRegular.Server24);
 
-        _right = new StackPanel();
+        var foot = new TextBlock
+        {
+            Text = "GM 模块随主程序发布，不单独占一行", FontSize = UiMetrics.F11, Opacity = 0.55,
+            TextWrapping = TextWrapping.Wrap, Margin = new Thickness(10, 10, 10, 4)
+        };
+        foot.SetResourceReference(TextBlock.ForegroundProperty, "TextTertiaryBrush");
+        list.Children.Add(foot);
+
+        var rightScroll = new ScrollViewer
+        {
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Padding = new Thickness(0, 0, 4, 0)
+        };
+        _right = new StackPanel { Margin = new Thickness(0, 0, 8, 0) };
+        rightScroll.Content = _right;
         var rightBorder = new Border
         {
-            Background = (Brush)Application.Current.Resources["GlassStrong"],
-            BorderBrush = (Brush)Application.Current.Resources["GlassBorder"],
-            BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(UiMetrics.R10),
-            Padding = new Thickness(18, 16, 18, 12), Child = _right
+            BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(UiMetrics.R12),
+            Padding = new Thickness(18, 16, 10, 12), Child = rightScroll
         };
+        rightBorder.SetResourceReference(Border.BackgroundProperty, "GlassStrong");
+        rightBorder.SetResourceReference(Border.BorderBrushProperty, "GlassBorder");
         Grid.SetColumn(rightBorder, 1);
         body.Children.Add(rightBorder);
         root.Children.Add(body);
-        Grid.SetRow(body, 1);
+        Grid.SetRow(body, 2);
 
         var dock = BuildDock();
         root.Children.Add(dock);
-        Grid.SetRow(dock, 2);
+        Grid.SetRow(dock, 3);
 
         Content = root;
 
         JobManager.Changed += SyncDock;
-        Unloaded += (_, _) => JobManager.Changed -= SyncDock;
+        LauncherState.Changed += OnLauncherStateChanged;
+        _right.SizeChanged += (_, _) => FitStatColumns();
+        Unloaded += (_, _) =>
+        {
+            JobManager.Changed -= SyncDock;
+            LauncherState.Changed -= OnLauncherStateChanged;
+        };
 
         Loaded += async (_, _) =>
         {
             Select(_selected);
             SyncDock();
+            SyncOfflineBar();
+            _wasOffline = LauncherState.OfflineMode;
             StartDockDemo();
             // 进页面只自动跑一轮；切左列表不再触发检测（以前每次点组件都 CheckSelectedAsync，
             // 三类安装器被反复拉着测，网络与磁盘请求排成队）。
@@ -150,32 +199,133 @@ public sealed partial class UpdatePage : UserControl
         };
     }
 
-    void AddItem(StackPanel list, Comp key, string name, string sub)
+    /// <summary>离线提示条：只在 LauncherState.OfflineMode 为真时可见，右侧给「去设置关闭」。</summary>
+    Border BuildOfflineBar()
     {
-        var dot = new System.Windows.Shapes.Ellipse { Width = 8, Height = 8, Fill = new SolidColorBrush(Color.FromRgb(138, 143, 152)), VerticalAlignment = VerticalAlignment.Center };
-        var nameTb = new TextBlock { Text = name, FontSize = UiMetrics.F12_5, FontWeight = FontWeights.SemiBold };
-        var subTb = new TextBlock { Text = sub, FontSize = UiMetrics.F10_5, Opacity = 0.78, Margin = new Thickness(0, 2, 0, 0) };
-        var right = new TextBlock { Text = "", FontSize = UiMetrics.F11, Opacity = 0.8, VerticalAlignment = VerticalAlignment.Center };
+        var row = new Grid();
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        row.Children.Add(new System.Windows.Shapes.Ellipse
+        {
+            Width = 8, Height = 8, Fill = StatusBrush(Color.FromRgb(226, 184, 86)),
+            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0)
+        });
+
+        _offlineText = new TextBlock
+        {
+            Text = "离线模式已开启，三个组件都不会联网检查。", FontSize = UiMetrics.F12,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        Grid.SetColumn(_offlineText, 1);
+        row.Children.Add(_offlineText);
+
+        var go = MakeGhostButton("去设置关闭", () => { LauncherState.RequestPage("settings"); return Task.CompletedTask; });
+        Grid.SetColumn(go, 2);
+        row.Children.Add(go);
+
+        var bar = new Border
+        {
+            CornerRadius = new CornerRadius(UiMetrics.R8), BorderThickness = new Thickness(1),
+            Padding = new Thickness(12, 8, 8, 8), Margin = new Thickness(0, 0, 0, 12),
+            Background = new SolidColorBrush(Color.FromArgb(0x1F, 0xE2, 0xB8, 0x56)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x66, 0xE2, 0xB8, 0x56)),
+            Visibility = Visibility.Collapsed, Child = row
+        };
+        return bar;
+    }
+
+    void SyncOfflineBar()
+    {
+        if (_offlineBar is null) return;
+        var offline = LauncherState.OfflineMode;
+        _offlineBar.Visibility = offline ? Visibility.Visible : Visibility.Collapsed;
+        if (!offline) return;
+        _offlineText.Text = _lastCheckAt is { } at
+            ? $"离线模式已开启，三个组件都不会联网检查（上次检测 {at:HH:mm:ss}）。"
+            : "离线模式已开启，三个组件都不会联网检查。";
+    }
+
+    void OnLauncherStateChanged()
+    {
+        if (!Dispatcher.CheckAccess()) { Dispatcher.BeginInvoke(OnLauncherStateChanged); return; }
+        SyncOfflineBar();
+        if (_wasOffline == LauncherState.OfflineMode) return;
+        _wasOffline = LauncherState.OfflineMode;
+        RefreshPanel();
+    }
+
+    /// <summary>离线态就地关闭：写配置 → 清缓存 → 立刻重检一轮（「去设置」之外的第二条路）。</summary>
+    async Task DisableOfflineAsync()
+    {
+        var cfg = ConfigStore.Load() ?? new AppConfig();
+        cfg.OfflineMode = false;
+        ConfigStore.Save(cfg);
+        LauncherState.SetOffline(false);
+        ClientManager.ClearManifestCache();
+        ServerCache.InvalidateProbe();
+        if (Window.GetWindow(this) is ShellWindow shell) shell.SyncOfflineToggle(false);
+        AppServices.Log.Info("离线模式已关闭（版更页）");
+        await CheckAllAsync(force: true);
+    }
+
+    void AddItem(StackPanel list, Comp key, string name, Wpf.Ui.Controls.SymbolRegular symbol)
+    {
+        var icon = new Wpf.Ui.Controls.SymbolIcon
+        {
+            Symbol = symbol, FontSize = 18, Width = 20,
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Center
+        };
+        icon.SetResourceReference(Control.ForegroundProperty, "TextSecondaryBrush");
+
+        var nameTb = new TextBlock
+        {
+            Text = name, FontSize = UiMetrics.F12_5, FontWeight = FontWeights.SemiBold,
+            TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis
+        };
+        var subTb = new TextBlock
+        {
+            Text = "", FontSize = UiMetrics.F11, Opacity = 0.75, Margin = new Thickness(0, 2, 0, 0),
+            TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis
+        };
+        subTb.SetResourceReference(TextBlock.ForegroundProperty, "TextTertiaryBrush");
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         text.Children.Add(nameTb);
         text.Children.Add(subTb);
+
+        var pillText = new TextBlock { Text = "待检查", FontSize = UiMetrics.F11, VerticalAlignment = VerticalAlignment.Center };
+        var pill = new Border
+        {
+            CornerRadius = new CornerRadius(UiMetrics.R6), BorderThickness = new Thickness(1),
+            Padding = new Thickness(7, 1, 7, 1), VerticalAlignment = VerticalAlignment.Center,
+            Background = new SolidColorBrush(Color.FromArgb(0x24, 0x8A, 0x8F, 0x98)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x60, 0x8A, 0x8F, 0x98)),
+            Child = pillText
+        };
+
         var grid = new Grid { Margin = new Thickness(10, 0, 8, 0) };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        grid.Children.Add(dot);
+        grid.Children.Add(icon);
         Grid.SetColumn(text, 1);
+        text.Margin = new Thickness(10, 0, 8, 0);
         grid.Children.Add(text);
-        Grid.SetColumn(right, 2);
-        grid.Children.Add(right);
+        Grid.SetColumn(pill, 2);
+        grid.Children.Add(pill);
+
         var border = new Border
         {
-            Height = 52, CornerRadius = new CornerRadius(UiMetrics.R6), Padding = new Thickness(6, 0, 6, 0),
-            Background = Brushes.Transparent, Child = grid, Cursor = System.Windows.Input.Cursors.Hand
+            Height = 64, CornerRadius = new CornerRadius(UiMetrics.R8), Padding = new Thickness(4, 0, 4, 0),
+            Background = Brushes.Transparent, BorderThickness = new Thickness(1),
+            BorderBrush = Brushes.Transparent, Child = grid, Cursor = System.Windows.Input.Cursors.Hand,
+            Margin = new Thickness(0, 1, 0, 1)
         };
         border.MouseLeftButtonUp += (_, _) => Select(key);
         list.Children.Add(border);
-        _items.Add(new Item { Key = key, Root = border, Dot = dot, Name = nameTb, Sub = subTb, Right = right });
+        _items.Add(new Item { Key = key, Root = border, Icon = icon, Name = nameTb, Sub = subTb, Pill = pill, PillText = pillText });
     }
 
     void Select(Comp key)
@@ -184,13 +334,19 @@ public sealed partial class UpdatePage : UserControl
         foreach (var item in _items)
         {
             bool on = item.Key == key;
-            item.Root.Background = on
-                ? new SolidColorBrush(Color.FromArgb(0x24, 0x2E, 0x8B, 0xFF))
-                : Brushes.Transparent;
-            item.Root.BorderBrush = on
-                ? new SolidColorBrush(Color.FromRgb(0x2E, 0x8B, 0xFF))
-                : Brushes.Transparent;
-            item.Root.BorderThickness = new Thickness(on ? 3 : 0, 0, 0, 0);
+            if (on)
+            {
+                // 选中态：1px 主色描边 + 8% 蓝底（与面板卡片同一套语言，不再用 3px 左蓝条）
+                item.Root.SetResourceReference(Border.BorderBrushProperty, "AccentBrush");
+                item.Root.Background = new SolidColorBrush(Color.FromArgb(0x14, 0x2E, 0x8B, 0xFF));
+                item.Icon.SetResourceReference(Control.ForegroundProperty, "AccentBrush");
+            }
+            else
+            {
+                item.Root.BorderBrush = Brushes.Transparent;
+                item.Root.Background = Brushes.Transparent;
+                item.Icon.SetResourceReference(Control.ForegroundProperty, "TextSecondaryBrush");
+            }
         }
         RefreshPanel();
     }
@@ -205,6 +361,8 @@ public sealed partial class UpdatePage : UserControl
         await CheckSelfAsync();
         await CheckServerAsync();
         _lastCheckAt = DateTime.Now;
+        _checkedAt.Text = $"{_lastCheckAt:HH:mm:ss} 已检查";
+        SyncOfflineBar();
         RefreshPanel();
     }
 
@@ -212,8 +370,11 @@ public sealed partial class UpdatePage : UserControl
     {
         var item = _items.FirstOrDefault(x => x.Key == key);
         if (item is null) return;
-        item.Right.Text = text;
-        item.Dot.Fill = StatusBrush(color);
+        // 260 宽的列表放不下「外部安装（可接管）」，这里统一走短文案；面板 §1 仍用全称。
+        item.PillText.Text = StatusPresenter.ShortChip(text);
+        item.PillText.Foreground = StatusBrush(color);
+        item.Pill.Background = new SolidColorBrush(Color.FromArgb(0x24, color.R, color.G, color.B));
+        item.Pill.BorderBrush = new SolidColorBrush(Color.FromArgb(0x60, color.R, color.G, color.B));
     }
 
     /// <summary>
@@ -244,9 +405,39 @@ public sealed partial class UpdatePage : UserControl
     void RefreshPanel()
     {
         _right.Children.Clear();
+        _statGrids.Clear();
+        _logHost = null;
         if (_selected == Comp.Client) BuildClient();
         else if (_selected == Comp.Self) BuildSelf();
         else if (_selected == Comp.Server) BuildServer();
+        FitStatColumns();
+    }
+
+    /// <summary>
+    /// 该组件此刻能不能操作。自己跑任务 → 自己禁用；客户端在跑 → 服务端也不许动
+    /// （客户端整包替换会覆盖 NIKKEGame，服务端更新要动同一批路由文件）。
+    /// </summary>
+    bool TryBusy(Comp key, out string reason)
+    {
+        reason = "";
+        if (JobManager.IsRunning(JobKind.Self))
+        {
+            reason = "工作台正在更新，完成后才能操作本组件；进度见底部。";
+            return true;
+        }
+        if (JobManager.IsRunning(JobKind.Client))
+        {
+            reason = key == Comp.Client
+                ? "客户端正在更新，完成后才能操作本组件；进度见底部。"
+                : "私服客户端正在更新，完成后才能操作本组件；进度见底部。";
+            return true;
+        }
+        if (JobManager.IsRunning(JobKind.Server))
+        {
+            reason = "服务端正在更新，完成后才能操作本组件；进度见底部。";
+            return true;
+        }
+        return false;
     }
 
     void OpenLog()

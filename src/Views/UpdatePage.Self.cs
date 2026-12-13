@@ -71,22 +71,49 @@ public sealed partial class UpdatePage
         var chip = _self is null ? ("未检查", Color.FromRgb(138, 143, 152))
             : _self.HasUpdate ? ("有新版本", Color.FromRgb(226, 184, 86))
             : ("已是最新", Color.FromRgb(76, 200, 120));
-        AddTitle("Laplacehub", chip.Item1, chip.Item2);
-        AddLabel("安装位置");
-        AddPath(AppContext.BaseDirectory);
-        AddLabel("状态");
         var localManifest = SelfUpdateChecker.LoadLocalManifest();
         var verify = SelfUpdateChecker.VerifyPackage();
-        AddKv(("当前", SelfUpdateChecker.CurrentVersion),
-              ("目标", _self?.LatestVersion ?? "—"),
-              ("包内清单", localManifest is null ? "无" : "v" + localManifest.Version),
-              ("自检", verify.Ok ? "通过" : "异常"));
-        AddLogLine(_self is null ? "[UPD-7001] 等待检查" : $"[UPD-0000] 工作台当前 {_self.CurrentVersion}，最新 {_self.LatestVersion}");
-        AddLogLine(verify.Ok ? "[UPD-0000] " + verify.Message : "[UPD-0004] " + verify.Message);
-        if (_self?.HasUpdate == true)
-            AddActions(Primary("立即更新", RunSelfUpdateAsync), Quiet("回滚上一版本", RunSelfRollbackAsync, danger: true));
+
+        var offline = LauncherState.OfflineMode;
+        AddHero("Laplacehub",
+            offline ? new StatusChip("离线", StatusTone.Muted) : new StatusChip(chip.Item1, ToneOf(chip.Item2)),
+            offline ? "离线模式已开启，未联网检查。"
+                : _self is null ? "尚未检查。"
+                : _self.HasUpdate ? $"有新版本 v{_self.LatestVersion}，可下载后自动替换并重启。"
+                : "已是最新版本，无需更新。",
+            SelfMeta(_self?.CurrentVersion ?? SelfUpdateChecker.CurrentVersion));
+
+        var stats = AddSection("关键数据", "L2 · 判据");
+        AddStats(stats,
+            ("当前", SelfUpdateChecker.CurrentVersion, true),
+            ("目标", _self?.LatestVersion ?? "—", true),
+            ("安装方式", "便携 / 单文件", false),
+            ("更新源", "GitHub Release", false));
+
+        var act = AddSection("操作", "≤1 主 + ≤2 描边 + 更多");
+        var busy = TryBusy(Comp.Self, out var busyReason);
+        if (offline)
+            AddActions(act, busy, busy ? busyReason : null,
+                Primary("关闭离线模式", DisableOfflineAsync),
+                Quiet("回滚上一版本", RunSelfRollbackAsync, danger: true));
+        else if (_self?.HasUpdate == true)
+            AddActions(act, busy, busy ? busyReason : null,
+                Primary("立即更新", RunSelfUpdateAsync),
+                Quiet("回滚上一版本", RunSelfRollbackAsync, danger: true));
         else
-            AddActions(Primary("重新检查", CheckSelfAsync), Quiet("回滚上一版本", RunSelfRollbackAsync, danger: true));
+            AddActions(act, busy, busy ? busyReason : null,
+                Primary("重新检查", CheckSelfAsync),
+                Quiet("回滚上一版本", RunSelfRollbackAsync, danger: true));
+
+        var det = AddSection("详情", "L3 · 排查时才看");
+        AddPathRow(det, AppContext.BaseDirectory);
+        AddDetailLine(det, "包内清单", localManifest is null ? "无" : "v" + localManifest.Version);
+        AddDetailLine(det, "自检", verify.Message, verify.Ok);
+
+        StartLogBlock(det);
+        AddLogLine(_self is null ? "[UPD-7001] 等待检查" : $"[UPD-0000] 工作台当前 {_self.CurrentVersion}，最新 {_self.LatestVersion}");
+        if (!verify.Ok) AddLogLine("[UPD-0004] " + verify.Message);
+        AddLogFooter(det);
     }
 
     /// <summary>B11-P3：安装版（Velopack）的状态卡。</summary>
@@ -98,42 +125,106 @@ public sealed partial class UpdatePage
             : s.Error is not null ? ("检查失败", Color.FromRgb(214, 84, 84))
             : ("已是最新", Color.FromRgb(76, 200, 120));
 
-        AddTitle("Laplacehub", chip.Item1, chip.Item2);
-        AddLabel("安装位置");
-        AddPath(AppContext.BaseDirectory);
-        AddLabel("状态");
-        AddKv(("安装方式", "Velopack（安装版）"),
-              ("当前", s?.Current ?? SelfUpdateChecker.CurrentVersion),
-              ("目标", s?.Latest ?? "—"),
-              ("更新源", VelopackUpdateService.Repo));
-        AddLogLine(s?.Error is { } err ? "[UPD-7002] " + err
-            : s is null ? "[UPD-7001] 等待检查"
-            : $"[UPD-0000] 安装版 {s.Current}，最新 {s.Latest} · 出口 {VelopackUpdateService.Channel}");
+        var offline = LauncherState.OfflineMode;
+        AddHero("Laplacehub",
+            offline ? new StatusChip("离线", StatusTone.Muted) : new StatusChip(chip.Item1, ToneOf(chip.Item2)),
+            offline ? "离线模式已开启，未联网检查。"
+                : s is null ? "尚未检查。"
+                : s.Error is { } err ? "检查失败：" + err
+                : s.HasUpdate ? $"有新版本 {s.Current} → {s.Latest}，下载完成后会自动重启。"
+                : "已是最新版本，无需更新。",
+            SelfMeta(s?.Current ?? SelfUpdateChecker.CurrentVersion));
+
+        var stats = AddSection("关键数据", "L2 · 判据");
+        AddStats(stats,
+            ("当前", s?.Current ?? SelfUpdateChecker.CurrentVersion, true),
+            ("目标", s?.Latest ?? "—", true),
+            ("安装方式", "Velopack", false),
+            ("更新源", VelopackUpdateService.RepoShort, false));
+
+        var act = AddSection("操作", "≤1 主 + ≤2 描边 + 更多");
+        var busy = TryBusy(Comp.Self, out var busyReason);
+        if (offline)
+            AddActions(act, busy, busy ? busyReason : null,
+                Primary("关闭离线模式", DisableOfflineAsync));
+        else if (s is { Error: not null })
+        {
+            AddActions(act, busy, busy ? busyReason : null,
+                Primary("重新检查", CheckSelfAsync),
+                Ghost("复制诊断", () => CopyDiagnosis(s)));
+        }
+        else if (s?.HasUpdate == true)
+            AddActions(act, busy, busy ? busyReason : null,
+                Primary("安装更新", RunVelopackUpdateAsync),
+                Repair("重新检查", CheckSelfAsync));
+        else
+            AddActions(act, busy, busy ? busyReason : null,
+                Primary("重新检查", CheckSelfAsync));
+
+        var det = AddSection("详情", "L3 · 排查时才看");
+        AddPathRow(det, AppContext.BaseDirectory);
+        AddDetailLine(det, "更新源", VelopackUpdateService.Repo);
+        AddDetailLine(det, "出口", VelopackUpdateService.Channel);
 
         // UP-02：失败时给「哪条通道不通 + 下一步」。成功路径不出现这块——不要把正常页变成网络面板。
         if (s is { Error: not null })
         {
-            AddLabel("网络通道");
-            foreach (var line in s.Channels) AddLogLine(line);
-            if (!string.IsNullOrWhiteSpace(s.Advice))
+            var diagLabel = new TextBlock
             {
-                _right.Children.Add(new TextBlock
-                {
-                    Text = "下一步：" + s.Advice,
-                    FontSize = UiMetrics.F11, TextWrapping = TextWrapping.Wrap,
-                    Margin = new Thickness(0, 8, 0, 0)
-                });
-            }
-            AddActions(Primary("重新检查", CheckSelfAsync),
-                       Quiet("复制诊断", () => CopyDiagnosis(s)));
-            return;
+                Text = "网络通道（失败时才出现，每行只回答「通不通」）",
+                FontSize = UiMetrics.F11, Opacity = 0.7, Margin = new Thickness(0, 12, 0, 4),
+                TextWrapping = TextWrapping.Wrap
+            };
+            diagLabel.SetResourceReference(TextBlock.ForegroundProperty, "TextTertiaryBrush");
+            det.Body.Children.Add(diagLabel);
+            foreach (var line in s.Channels) AddChannelLine(det, line);
+            if (!string.IsNullOrWhiteSpace(s.Advice)) AddAdvice(det, "下一步：" + s.Advice);
         }
 
-        if (s?.HasUpdate == true)
-            AddActions(Primary("安装更新", RunVelopackUpdateAsync), Quiet("重新检查", CheckSelfAsync));
-        else
-            AddActions(Primary("重新检查", CheckSelfAsync));
+        StartLogBlock(det);
+        AddLogLine(s?.Error is { } err2 ? "[UPD-7002] " + err2
+            : s is null ? "[UPD-7001] 等待检查"
+            : $"[UPD-0000] 安装版 {s.Current}，最新 {s.Latest} · 出口 {VelopackUpdateService.Channel}");
+        AddLogFooter(det);
     }
+
+    /// <summary>逐通道一行：文案里自带 ✔/✘，这里只按符号上色（绿 / 红），不加第二套判断。</summary>
+    void AddChannelLine(SectionBox sec, string line)
+    {
+        var tb = new TextBlock
+        {
+            Text = line, FontFamily = new FontFamily("Consolas"), FontSize = UiMetrics.F11_5,
+            TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 1, 0, 1)
+        };
+        if (line.Contains('✘')) tb.Foreground = StatusBrush(C(StatusTone.Bad));
+        else if (line.Contains('✔')) tb.Foreground = StatusBrush(C(StatusTone.Ok));
+        else tb.Opacity = 0.75;
+        sec.Body.Children.Add(tb);
+    }
+
+    /// <summary>失败时的「下一步」：黄底一条，永远只有一句、可执行。</summary>
+    void AddAdvice(SectionBox sec, string text)
+    {
+        var tb = new TextBlock { Text = text, FontSize = UiMetrics.F11_5, TextWrapping = TextWrapping.Wrap };
+        var b = new Border
+        {
+            CornerRadius = new CornerRadius(UiMetrics.R6), BorderThickness = new Thickness(1),
+            Padding = new Thickness(10, 7, 10, 7), Margin = new Thickness(0, 10, 0, 0),
+            Background = new SolidColorBrush(Color.FromArgb(0x1C, 0xE2, 0xB8, 0x56)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x55, 0xE2, 0xB8, 0x56)),
+            Child = tb
+        };
+        sec.Body.Children.Add(b);
+    }
+
+    string SelfMeta(string current)
+    {
+        var parts = new List<string> { "当前 " + current };
+        if (_lastCheckAt is { } at) parts.Add($"上次检测 {at:HH:mm:ss}");
+        return string.Join(" · ", parts);
+    }
+
+    static StatusTone ToneOf(Color c) => new(c.R, c.G, c.B);
 
     /// <summary>把失败结论与逐通道结果一起复制走，方便贴给维护者；剪贴板被占用时不吵。</summary>
     Task CopyDiagnosis(VelopackStatus status)

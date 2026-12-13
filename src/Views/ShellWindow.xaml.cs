@@ -44,6 +44,7 @@ public partial class ShellWindow : FluentWindow
         {
             RefreshSessionUi();
             ApplyGates();
+            ChkOffline.IsChecked = LauncherState.OfflineMode;
             // 服务端就绪且还没登录 → 用已存的账密自动连一次（用户先登录了客户端也能接上）
             if (!LauncherState.ServerReady) _autoConnectTried = false;
             else if (!_autoConnectTried && !AppServices.Session.IsLoggedIn) _ = AutoConnectOnStartupAsync();
@@ -571,6 +572,12 @@ public partial class ShellWindow : FluentWindow
         new CheckReportWindow(ConfigStore.Load() ?? new AppConfig()) { Owner = this }.ShowDialog();
         RefreshEnvUi();
     }
+
+    /// <summary>
+    /// 设置页改了离线开关后回灌标题栏那枚按钮（两处是同一个配置，不能各显示各的）。
+    /// 只赋 IsChecked 不会触发 Click，不会反过来再写一次配置。
+    /// </summary>
+    public void SyncOfflineToggle(bool offline) => ChkOffline.IsChecked = offline;
 
     private void ChkOffline_Click(object sender, RoutedEventArgs e)
     {

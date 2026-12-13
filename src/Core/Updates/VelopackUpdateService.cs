@@ -121,6 +121,9 @@ public static class VelopackUpdateService
 
     public static string Repo => RepoUrl;
 
+    /// <summary>§2 关键数据只放得下 repo 短名（owner/name），全 URL 进 §4 详情。</summary>
+    public static string RepoShort => RepoUrl.Replace("https://github.com/", "");
+
     /// <summary>当前检查用的出口（面板上显示「更新源 … · 直连 / 代理 127.0.0.1:7897」）。</summary>
     public static string Channel => NetProxy.Describe();
 }

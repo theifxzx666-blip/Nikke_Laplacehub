@@ -18,88 +18,127 @@ public sealed partial class UpdatePage
         _patch = _client.Manifest is null ? null : await ClientPatcher.CheckAsync(_cfg, _client.Manifest, CancellationToken.None);
         var item = StatusPresenter.ClientListItem(_client.Status);
         SetItemStatus(Comp.Client, item.Text, C(item.Tone));
-        SetItemSub(Comp.Client, _client.LocalVersion ?? (_client.Status == ClientStatus.Unknown ? "未知" : "未安装"));
+        SetItemSub(Comp.Client, ClientVersionLine(_client));
         _lastCheckAt = DateTime.Now;
         RefreshPanel();
+    }
+
+    /// <summary>列表第二行：只有一个版本时只写当前；有目标版本时写成「当前 → 目标」。</summary>
+    static string ClientVersionLine(ClientState st)
+    {
+        var local = st.LocalVersion ?? (st.Status == ClientStatus.Unknown ? "检查失败" : "未安装");
+        if (st.Status is not (ClientStatus.UpdateAvailable or ClientStatus.ClientNewer)) return local;
+        return $"{local} → {st.TargetVersion}";
     }
 
     void BuildClient()
     {
         var st = _client;
-        var chip = StatusPresenter.ClientPanelChip(st?.Status);
-        AddTitle("客户端", chip.Text, C(chip.Tone));
-        AddLabel("安装位置");
-        AddPath(ClientManager.Root(_cfg));
-        AddLabel("状态");
-        AddKv(("当前", st?.LocalVersion ?? "—"),
-              ("目标", st?.TargetVersion ?? "—"),
-              ("清单", st is null ? "—" : st.Files is null ? "未校验" : $"{st.TotalFiles - st.IssueCount}/{st.TotalFiles}"),
-              ("启动器", LauncherVersion()));
+        var offline = LauncherState.OfflineMode;
+        var chip = offline ? new StatusChip("离线", StatusTone.Muted) : StatusPresenter.ClientPanelChip(st?.Status);
+        AddHero("私服客户端", chip,
+            offline
+                ? "离线模式已开启，未联网检查。" + (st is null ? "" : "下面是上次结论：" + ClientConclusion(st))
+                : ClientConclusion(st),
+            ClientMeta(st));
 
-        // OPT-02：把「比的是哪一版、什么时候比的」摊开写。以前只显示版本号，
-        // 资源传完却检不到更新时，用户没有任何线索判断是本地旧了还是远端没变。
-        var remote = st?.Manifest?.Remote;
-        var stampParts = new List<string>();
-        if (_lastCheckAt is { } at) stampParts.Add($"上次检测 {at:HH:mm:ss}");
-        if (st?.TargetVersion is { Length: > 0 } tv) stampParts.Add($"清单 v{tv}");
-        if (remote?.LastModified is { } lm) stampParts.Add($"清单生成 {lm.ToLocalTime():MM-dd HH:mm}");
-        if (remote is { FromCache: true }) stampParts.Add("命中 60 秒缓存");
-        if (stampParts.Count > 0)
-            _right.Children.Add(new TextBlock
-            {
-                Text = string.Join(" · ", stampParts),
-                FontSize = UiMetrics.F10_5, Opacity = 0.6, Margin = new Thickness(0, 6, 0, 0),
-                TextWrapping = TextWrapping.Wrap
-            });
+        var stats = AddSection("关键数据", "L2 · 判据");
+        AddStats(stats,
+            ("当前", st?.LocalVersion ?? "—", true),
+            ("目标", st?.TargetVersion ?? "—", true),
+            ("清单完整度", st is null ? "—" : st.Files is null ? "未校验" : $"{st.TotalFiles - st.IssueCount}/{st.TotalFiles}", false),
+            ("启动器", LauncherVersion(), true));
 
-        AddLogLine(StatusPresenter.ClientLogLine(st));
-
-        if (st is not null)
-            AddActions(StatusPresenter.ClientActions(st.Status, st.IssueCount, st.TargetVersion)
+        var act = AddSection("操作", "≤1 主 + ≤2 描边 + 更多");
+        var busy = TryBusy(Comp.Client, out var busyReason);
+        if (offline)
+        {
+            AddActions(act, busy, busy ? busyReason : null,
+                Primary("关闭离线模式", DisableOfflineAsync));
+        }
+        else if (st is not null)
+        {
+            var specs = StatusPresenter.ClientActions(st.Status, st.IssueCount, st.TargetVersion)
                 .Select(a => new ActionSpec(a.Text, a.Kind, a.Key == StatusPresenter.KeyRetry
                     ? (Func<Task>)(() => CheckClientAsync(false, force: true))
                     : () => RunClientAsync(a.Key), false))
-                .ToArray());
-
-        _right.Children.Add(new Border { Height = 1, Margin = new Thickness(0, 18, 0, 10), Background = (Brush)Application.Current.Resources["GlassBorder"], Opacity = 0.5 });
-        var head = new Grid();
-        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        head.Children.Add(new TextBlock { Text = "客户端补丁", FontSize = UiMetrics.F14, FontWeight = FontWeights.SemiBold });
-        var installed = st is not null && StatusPresenter.IsClientInstalled(st.Status);
-        var status = new TextBlock { Text = installed ? (_patch is null ? "待检查" : "可操作") : "客户端未安装，无法打补丁", FontSize = UiMetrics.F11, Opacity = 0.55, VerticalAlignment = VerticalAlignment.Center };
-        Grid.SetColumn(status, 1);
-        head.Children.Add(status);
-        _right.Children.Add(head);
-
-        if (!installed)
-        {
-            var panel = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 10, 0, 0) };
-            foreach (var text in new[] { "一键打补丁", "还原原文件" })
-            {
-                panel.Children.Add(new Wpf.Ui.Controls.Button { Content = text, Height = 30, Padding = new Thickness(12, 0, 12, 0), Margin = new Thickness(0, 0, 8, 0), IsEnabled = false, Opacity = 0.45 });
-            }
-            _right.Children.Add(panel);
-            return;
-        }
-
-        if (_patch is null)
-        {
-            AddLogLine("[UPD-5000] 补丁状态未加载");
+                .ToList();
+            if (st.Status == ClientStatus.NotInstalled)
+                specs.Add(Ghost("指定安装位置…", () => { LauncherState.RequestPage("settings"); return Task.CompletedTask; }));
+            AddActions(act, busy, busy ? busyReason : null, specs.ToArray());
         }
         else
         {
-            AddPatchLine("证书 CA（游戏 + 启动器）", _patch, _patch.CaApplied ? "已应用" : "未应用", _patch.CaApplied);
-            AddPatchLine("启动器 0.0.6.841", _patch, _patch.LauncherApplied ? "已应用" : "未应用", _patch.LauncherApplied);
-            var sodium = ClientPatcher.DescribeSodium(_patch.SodiumSize);
-            AddPatchLine("sodium 加密库（必需）", _patch, _patch.SodiumApplied ? "已应用" : sodium + " · 未配对", _patch.SodiumApplied);
-            if (!_patch.SodiumApplied)
-                AddLogLine("[UPD-6003] sodium 未配对：客户端能握手，但登录后第一批加密包会全部 500。点「一键打补丁」即可");
-            if (_patch.Error is { Length: > 0 } pe) AddLogLine("[UPD-5000] 补丁包：" + pe);
+            AddActions(act, busy, busy ? busyReason : null,
+                Primary("开始检查", () => CheckClientAsync(false, force: true)));
         }
-        // 补丁是「修复类」动作，不是页面的主操作：主位留给状态动作（更新/修复/安装），
-        // 这里用描边按钮，避免同一屏出现两个实心主色按钮抢注意力。
-        AddActions(Repair("一键打补丁", RunPatchAsync), Quiet("还原原文件", RestorePatchAsync, danger: true));
+
+        var det = AddSection("详情", "L3 · 排查时才看");
+        var root = ClientManager.Root(_cfg);
+        var rootOk = !string.IsNullOrWhiteSpace(root) && Directory.Exists(root);
+        AddPathRow(det, root,
+            rootOk ? "" : "点右上「全部检查」可自动检测；也可在设置里指定 NIKKEGame 所在目录",
+            rootOk);
+
+        // 补丁是「修复类」动作，不占 §3 主位：拆到详情里，看得见但不跟状态动作抢注意力。
+        var installed = st is not null && StatusPresenter.IsClientInstalled(st.Status);
+        if (offline)
+        {
+            AddDetailLine(det, "客户端补丁", "离线未检查");
+        }
+        else if (!installed)
+        {
+            AddDetailLine(det, "客户端补丁", "客户端未安装，无法打补丁");
+        }
+        else if (_patch is null)
+        {
+            AddDetailLine(det, "客户端补丁", "待检查");
+        }
+        else
+        {
+            AddDetailLine(det, "证书 CA（含启动器）", _patch.CaApplied ? "已应用" : "未应用", _patch.CaApplied);
+            AddDetailLine(det, "启动器 0.0.6.841", _patch.LauncherApplied ? "已应用" : "未应用", _patch.LauncherApplied);
+            var sodium = ClientPatcher.DescribeSodium(_patch.SodiumSize);
+            AddDetailLine(det, "sodium 库（必需）", _patch.SodiumApplied ? "已应用" : sodium + " · 未配对", _patch.SodiumApplied);
+
+            var patchRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(118, 6, 0, 0) };
+            patchRow.Children.Add(MakeGhostButton("一键打补丁", RunPatchAsync));
+            patchRow.Children.Add(MakeGhostButton("还原原文件", RestorePatchAsync, danger: true));
+            det.Body.Children.Add(patchRow);
+        }
+
+        StartLogBlock(det);
+        AddLogLine(offline ? "[UPD-0000] 离线模式：跳过联网检查（清单与上游版本都不请求）"
+            : StatusPresenter.ClientLogLine(st));
+        if (installed && _patch is { SodiumApplied: false })
+            AddLogLine("[UPD-6003] sodium 未配对：客户端能握手，但登录后第一批加密包会全部 500。点「一键打补丁」即可");
+        if (installed && _patch?.Error is { Length: > 0 } pe) AddLogLine("[UPD-5000] 补丁包：" + pe);
+        AddLogFooter(det);
+    }
+
+    /// <summary>§1 的一句话结论：只说「现在怎么样、差什么」，不重复 §2 的数字。</summary>
+    static string ClientConclusion(ClientState? st)
+    {
+        if (st is null) return "尚未检查。";
+        if (st.Error is { Length: > 0 } err) return "检查失败：" + err;
+        return st.Status switch
+        {
+            ClientStatus.UpdateAvailable => $"本地 {st.LocalVersion ?? "?"}，目标 {st.TargetVersion}：需要更新。",
+            ClientStatus.NeedsRepair => $"校验发现 {st.IssueCount} 个缺/坏文件，点「修复」补齐即可。",
+            ClientStatus.ClientNewer => $"本地 {st.LocalVersion} 比私服 {st.TargetVersion} 新，多半是官服启动器带上来的；不回滚进不去。",
+            ClientStatus.NotInstalled => "还没有安装私服客户端，装完才能进游戏。",
+            _ => "文件与清单一致，无需更新。"
+        };
+    }
+
+    string ClientMeta(ClientState? st)
+    {
+        var parts = new List<string>();
+        if (_lastCheckAt is { } at) parts.Add($"上次检测 {at:HH:mm:ss}");
+        if (st?.TargetVersion is { Length: > 0 } tv) parts.Add($"清单 v{tv}");
+        if (st?.Manifest?.Remote?.LastModified is { } lm) parts.Add($"清单生成 {lm.ToLocalTime():MM-dd HH:mm}");
+        if (st?.Manifest?.Remote is { FromCache: true }) parts.Add("命中 60 秒缓存");
+        return string.Join(" · ", parts);
     }
 
     string LauncherVersion()
@@ -191,24 +230,6 @@ public sealed partial class UpdatePage
         {
             job.Dispose();
         }
-    }
-
-    void AddPatchLine(string label, ClientPatchStatus? patch, string status, bool? ok = null)
-    {
-        var row = new Grid { Margin = new Thickness(0, 3, 0, 3) };
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var left = new TextBlock { Text = label, FontSize = UiMetrics.F12, VerticalAlignment = VerticalAlignment.Center };
-        var color = ok == true ? Color.FromRgb(76, 200, 120) : ok == false ? Color.FromRgb(226, 184, 86) : Color.FromRgb(138, 143, 152);
-        var icon = new TextBlock { Text = ok == true ? "✔ " : ok == false ? "○ " : "○ ", Foreground = StatusBrush(color), FontSize = UiMetrics.F12, VerticalAlignment = VerticalAlignment.Center };
-        var text = new StackPanel { Orientation = Orientation.Horizontal };
-        text.Children.Add(icon);
-        text.Children.Add(left);
-        row.Children.Add(text);
-        var right = new TextBlock { Text = status, FontSize = UiMetrics.F11, Opacity = 0.7, VerticalAlignment = VerticalAlignment.Center };
-        Grid.SetColumn(right, 1);
-        row.Children.Add(right);
-        _right.Children.Add(row);
     }
 
     async Task RefreshPatchAsync()

@@ -19,7 +19,14 @@ public readonly record struct StatusChip(string Text, StatusTone Tone);
 ///   <see cref="Repair"/>  校验 / 修复 / 回滚（次样式描边按钮）
 ///   <see cref="Quiet"/>   重装 / 清缓存 / 导入这类低频或破坏性动作（文字按钮，不抢视线）
 /// </summary>
-public enum StatusActionKind { Primary, Repair, Quiet }
+public enum StatusActionKind
+{
+    Primary,
+    Repair,
+    Quiet,
+    /// <summary>内联文字按钮：只给失败现场必须看得见的那一两个（如「复制诊断」）。</summary>
+    Ghost
+}
 
 /// <summary>状态对应的可执行动作。<see cref="Key"/> 由页面派发到具体执行函数。</summary>
 public readonly record struct StatusAction(string Text, StatusActionKind Kind, string Key)
@@ -80,21 +87,34 @@ public static class StatusPresenter
                 new("更新 · 约 36 MB", StatusActionKind.Primary, "update"),
                 new("校验并修复", StatusActionKind.Repair, "verify")
             ],
+            // 需修复：只留一个入口（「修复」本身就会先校验），不再同时摆「校验并修复」。
             ClientStatus.NeedsRepair =>
             [
-                new($"修复 · {issueCount} 个文件", StatusActionKind.Primary, "repair"),
-                new("校验并修复", StatusActionKind.Repair, "verify")
+                new($"修复 · {issueCount} 个文件", StatusActionKind.Primary, "repair")
             ],
             ClientStatus.ClientNewer => [new($"回滚到 {targetVersion} · 整包", StatusActionKind.Primary, "rollback")],
 
-            // 已同步：没有「该做的动作」，主位留给校验（它同时是唯一能确认文件完好的入口），
-            // 重新检查降为低频文字按钮，避免一屏两个同级按钮。
+            // 已同步：没有「该做的动作」，主位故意空着；校验与重新检查都是描边（≤2 描边），
+            // 低频与危险动作（回滚 / 重装 / 清缓存）才进「更多」菜单。
             _ =>
             [
                 new("校验并修复", StatusActionKind.Repair, "verify"),
-                new("重新检查", StatusActionKind.Quiet, KeyRetry)
+                new("重新检查", StatusActionKind.Repair, KeyRetry)
             ]
         };
+
+    /// <summary>
+    /// 左列表用的短文案：260 宽的列表放不下「外部安装（可接管）」，会把组件名挤成「EpinelP…」。
+    /// 只压超过 4 个字的固定文案，不做截断（截断会切掉语义）；面板 §1 仍用全称。
+    /// </summary>
+    public static string ShortChip(string text) => text switch
+    {
+        "外部安装（可接管）" => "可接管",
+        "由工作台安装（已自动接管）" => "已安装",
+        "尚未发布新版本" => "未发布",
+        "客户端过新" => "过新",
+        _ => text
+    };
 
     /// <summary>右面板首行日志文案。</summary>
     public static string ClientLogLine(ClientState? st)
