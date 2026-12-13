@@ -322,8 +322,13 @@ public sealed class AppConfig
         var current = PrivateHosts ?? Array.Empty<string>();
         var have = new HashSet<string>(current.Where(h => !string.IsNullOrWhiteSpace(h)), StringComparer.OrdinalIgnoreCase);
         var added = DefaultHosts().Where(d => !have.Contains(d)).ToArray();
-        if (added.Length == 0) return;
-        PrivateHosts = current.Concat(added).ToArray();
+        if (added.Length > 0)
+            PrivateHosts = current.Concat(added).ToArray();
+
+        // CDN 候选同样是「存过空数组就永远空」的坑（JsonSerializer 只在缺键时才用默认值）。
+        // 空了就没有可钉的地址 → 1.40.12 会静默少写 cloud 行 → 客户端拿不到 pck 清单。
+        if (CloudCdnCandidates is null || CloudCdnCandidates.All(string.IsNullOrWhiteSpace))
+            CloudCdnCandidates = DefaultCloudCdnCandidates();
     }
 
     static bool HasSource(string[]? urls)

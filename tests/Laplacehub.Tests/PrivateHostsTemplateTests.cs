@@ -231,6 +231,26 @@ public class CloudCdnTests
         Assert.Equal("hosts", pin!.Source);
         Assert.Equal(0, probed);
     }
+
+    [Fact]
+    public void HealPrivateHosts_FillsEmptyCdnCandidates()
+    {
+        // 「存过空数组就永远空」——候选被清空时 Resolve 只能返回 null，于是 hosts 里没有 cloud 行。
+        var cfg = new AppConfig { PrivateHosts = new[] { "global-lobby.nikke-kr.com" }, CloudCdnCandidates = Array.Empty<string>() };
+        cfg.HealPrivateHosts();
+
+        Assert.NotEmpty(cfg.CloudCdnCandidates!);
+        Assert.Contains("43.174.108.150", cfg.CloudCdnCandidates!);
+    }
+
+    [Fact]
+    public void HealPrivateHosts_KeepsUserCdnCandidates()
+    {
+        var cfg = new AppConfig { CloudCdnCandidates = new[] { "203.0.113.9" } };
+        cfg.HealPrivateHosts();
+
+        Assert.Equal(new[] { "203.0.113.9" }, cfg.CloudCdnCandidates);
+    }
 }
 
 /// <summary>首次安装的补丁库判据（27.7 GB 那件事）。</summary>

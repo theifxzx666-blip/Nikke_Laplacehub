@@ -121,6 +121,11 @@ function Get-ChangelogNotes {
         if ($l.Length -gt 0) { $lead += $l }
     }
 
+    # 「验证 / 测试 / 回归」这类小标题是给写代码的人看的，不该出现在用户的更新说明里。
+    if ($heads.Count -gt 0) {
+        $heads = @($heads | Where-Object { $_ -notmatch '^(验证|测试|回归|备注)' })
+    }
+
     $text = if ($heads.Count -gt 0) { $heads -join '；' } else { $lead -join ' ' }
     if ([string]::IsNullOrWhiteSpace($text)) { return $null }
 
