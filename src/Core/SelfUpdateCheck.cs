@@ -61,7 +61,8 @@ public static class SelfUpdateChecker
     public const string DefaultManifestUrl =
         "https://github.com/theifxzx666-blip/Nikke_Laplacehub/releases/latest/download/manifest.json";
 
-    static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(30) };
+    // 出口走 NetProxy：便携版的自更新清单同样在 GitHub 上，直连必超时（见 NetProxy 注释）。
+    static readonly HttpClient Http = new(NetProxy.Handler()) { Timeout = TimeSpan.FromSeconds(30) };
 
     /// <summary>
     /// 包内清单：发布脚本会把 manifest.json 一起打进 zip，装好后就躺在 exe 旁边。

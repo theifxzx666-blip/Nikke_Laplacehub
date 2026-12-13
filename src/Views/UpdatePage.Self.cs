@@ -108,11 +108,50 @@ public sealed partial class UpdatePage
               ("更新源", VelopackUpdateService.Repo));
         AddLogLine(s?.Error is { } err ? "[UPD-7002] " + err
             : s is null ? "[UPD-7001] 等待检查"
-            : $"[UPD-0000] 安装版 {s.Current}，最新 {s.Latest}");
+            : $"[UPD-0000] 安装版 {s.Current}，最新 {s.Latest} · 出口 {VelopackUpdateService.Channel}");
+
+        // UP-02：失败时给「哪条通道不通 + 下一步」。成功路径不出现这块——不要把正常页变成网络面板。
+        if (s is { Error: not null })
+        {
+            AddLabel("网络通道");
+            foreach (var line in s.Channels) AddLogLine(line);
+            if (!string.IsNullOrWhiteSpace(s.Advice))
+            {
+                _right.Children.Add(new TextBlock
+                {
+                    Text = "下一步：" + s.Advice,
+                    FontSize = UiMetrics.F11, TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(0, 8, 0, 0)
+                });
+            }
+            AddActions(Primary("重新检查", CheckSelfAsync),
+                       Quiet("复制诊断", () => CopyDiagnosis(s)));
+            return;
+        }
+
         if (s?.HasUpdate == true)
             AddActions(Primary("安装更新", RunVelopackUpdateAsync), Quiet("重新检查", CheckSelfAsync));
         else
             AddActions(Primary("重新检查", CheckSelfAsync));
+    }
+
+    /// <summary>把失败结论与逐通道结果一起复制走，方便贴给维护者；剪贴板被占用时不吵。</summary>
+    Task CopyDiagnosis(VelopackStatus status)
+    {
+        var text = new List<string> { "[UPD-7002] " + (status.Error ?? "检查失败") };
+        text.AddRange(status.Channels);
+        if (!string.IsNullOrWhiteSpace(status.Advice)) text.Add("下一步：" + status.Advice);
+        try
+        {
+            Clipboard.SetText(string.Join("\r\n", text));
+            AppServices.Toast.Show("诊断已复制", "逐通道结论已写入剪贴板");
+        }
+        catch (Exception ex)
+        {
+            AppServices.Log.Warn("复制诊断失败：" + ex.Message, "UI-0102", "copy diagnosis failed");
+            AppServices.Toast.Show("复制失败", "剪贴板不可用，请打开日志查看");
+        }
+        return Task.CompletedTask;
     }
 
     /// <summary>B11-P3：下载并应用 Velopack 更新，完成后自动重启。</summary>

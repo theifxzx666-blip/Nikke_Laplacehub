@@ -156,6 +156,13 @@ public sealed class AppConfig
     public int WindowX { get; set; }
     public int WindowY { get; set; }
     public bool OfflineMode { get; set; }
+
+    /// <summary>
+    /// 更新与清单请求的 HTTP 代理，例如 <c>http://127.0.0.1:7897</c>。留空 = 自动：
+    /// 先看环境变量 HTTPS_PROXY / HTTP_PROXY，再看本机 127.0.0.1 常见端口是否在监听（见 NetProxy）。
+    /// 只作用于更新检查，不接管系统代理，也不影响本机管理接口（回环地址一律绕过）。
+    /// </summary>
+    public string ProxyUrl { get; set; } = "";
     public string GmUser { get; set; } = "";
     public string GmPassword { get; set; } = "";
     public bool GmRemember { get; set; } = true;

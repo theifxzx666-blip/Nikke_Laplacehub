@@ -538,6 +538,7 @@ WinForms 那版仍留在 `02_工位\50_客户端运维\双服切换\`，作为�
 | CHG-20261213-44 | 客户端体验整改 批 3（版更页重排 + 检测性能） | UpdatePage / ClientManager / JobManager | P1 | **已完成（04:45）· 已上线 v1.40.8** |
 | CHG-20261213-45 | 客户端体验整改 批 4（深色可读 + 官服目录判据 + 细滑块） | ShellWindow / PlayerDataPage / GachaPage / ServerLogPage / EnvCheck / App.xaml | P0 | **已完成（11:20）** | 切主题重建页面 + 刷子全部改资源引用（深色不再「一片发白」）；侧栏分组/子项文字走 `TextPrimaryBrush`、子项右移 12px 显层级；`MenuRowButton` 模板补 `TextElement.Foreground`；`SmallButton` 改 WPF-UI Secondary；全局 Slider 样式 3px 轨道 / 14px 拇指；`EnvCheck` 官服路径改 `OfficialPaths.IsValid`（与体检同源）；150 测试绿、gate 通过 | 回退点：`RebuildPagesForTheme` 调用改回不调用、`EnvCheck` 恢复手拼路径、`App.xaml` 删 Slider 样式 | UI-03：按钮按主/修/危三组、进度区独立成单任务下载管理器（阶段/速率/剩余/取消，空闲只留一行摘要）；OPT-02：清单 60s 内存缓存 + 时间戳绕 CDN + ETag 条件请求，面板显式列出「清单版本/清单生成时间/上次检测」，服务端静态缓存加文件数与大小校验；146 测试绿、gate 通过、真机起窗正常 | 回退点：`UpdatePage.Downloads.cs` 整文件删除、`AddActions` 退回 `AddButtons`、`ClientManager.LoadManifestAsync` 去掉缓存参数 |
 | CHG-20261213-46 | 批 5/6 部分（体检窗口主题化 + 设置页重排） | CheckReportWindow / SettingsView / ThemeService / App.xaml | P1 | **已完成（11:25）** | 新增 `WindowBg` 令牌（独立窗口实色底）；体检窗口底色/表格/按钮全改资源引用 + 标题加图标 + WPF-UI Secondary；设置页顺序改为 路径→缓存→外观→账号→关于，`浏览`→`选取`，路径单击复制 | 回退点：`WindowBg` 令牌删除、`SettingsView.xaml` 分组顺序恢复、`RedetectPaths` 文案 |
+| CHG-20261213-47 | 更新检查容错（UP-01/02）+ 版更看板改版方案 | Core/NetProxy · NetDiagnostics · Updates/ProxiedFileDownloader · UpdatePage.Self · App | P0 | **已完成（12:10）** | 根因是 Velopack 的 `GithubSource` 自建 HttpClient 不吃代理，本机直连 github.com:443 必超时；新增 NetProxy（配置→环境变量→本机 7897/7890/10809/1080）+ 代理感知 IFileDownloader + 失败时 5 条通道实测与一句下一步 + `UnobservedTaskException.SetObserved()`；新增 `--net-check` 诊断入口；161 测试绿、gate 通过、安装布局实测 installed=True latest=1.40.8 | 回退点：VelopackUpdateService 恢复裸 GithubSource、App 恢复 WriteCrash("Task")、删 NetProxy/NetDiagnostics |
 
 ### 普查方法备忘（下次直接复用）
 
@@ -1330,3 +1331,52 @@ DSH 侧把剩余待办收到只剩 B13（MVVM 切片）与 B14（签名/arm64）
 `，用 `\n` 拼的多行字符串永远匹配不上；正确姿势是 `io.open(p, encoding='utf-8')` 读成通用换行、写完再用 `newline='\r\n'` 落盘。这轮两次踩到同一个坑（`SettingsView.xaml.cs`、`CHANGELOG.md`），靠 `CRLF/LF` 计数复核才发现。
 
 **验证**：`build -warnaserror` 0/0、150 测试绿、gate 通过；离屏核对设置页首屏与体检窗口浅/深两张。
+
+---
+
+## 2026-12-13 12:10 · 更新检查容错 + 版更看板改版方案（CHG-20261213-47）
+
+### 「每次都报错」到底是什么错
+
+`error.log` 里只有两条线索，凑起来才是全貌：
+
+1. `UPD-5011 … 由于连接方在一段时间后没有正确答复…(github.com:443)` —— 直连超时；
+2. `crash-*-Task.json` 里的 `AggregateException: A Task's exception(s) were not observed … rethrown by the finalizer thread`，栈是 `Velopack.Sources.HttpClientFileDownloader.TryDownloadThenLowercase` 套两层。
+
+也就是说：**Velopack 自建 HttpClient，不吃系统代理也不吃环境变量**，本机 `github.com:443` 直连必挂；挂掉之后它内部某条 fire-and-forget 的 Task 没人 await，被 finalizer 重抛，落成 crash 文件——用户看到「每次报错」，同时以为工作台在崩。原来的 `CheckAsync` 只把 `ex.Message` 塞进 `VelopackStatus.Error`，面板就一句「检查失败」，没有任何可行动信息。
+
+### 做了什么
+
+| 项 | 落点 | 结果 |
+| :--- | :--- | :--- |
+| 代理出口 | `Core/NetProxy` | 配置 `ProxyUrl` → `HTTPS_PROXY`/`HTTP_PROXY` → 本机 127.0.0.1:7897/7890/10809/1080 在监听；回环一律绕过；`DynamicWebProxy` 每请求现查，换代理不用重启 |
+| 认代理的下载器 | `Core/Updates/ProxiedFileDownloader` | 实现 `IFileDownloader`（`DownloadFile`/`DownloadBytes`/`DownloadString`），`GithubSource` 第 4 个参数注入；出口变化自动重建 `UpdateManager` |
+| 分通道结论 | `Core/NetDiagnostics` | 5 条并行实测（直连 github / 直连 api / 代理 / ghfast / gh-proxy），每条给「通不通 + 原因」，`Advice()` 按最可能修好的动作给一句 |
+| 面板展示 | `UpdatePage.Self.BuildSelfVelopack` | 失败时多出「网络通道」5 行 + 「下一步：…」+「复制诊断」；成功路径完全不出现 |
+| 未观察异常 | `App.xaml.cs` | `args.SetObserved()` + 只记日志（`LOG-TASK`），不再写 crash 文件 |
+| 验证入口 | `App.xaml.cs` `--net-check [文件]` | 打印出口、5 条通道、一次真实 Velopack 检查，20 秒内出结论 |
+
+### 踩坑
+
+- **`AppServices.Log` 在 `OnStartup` 早期是 `null!`**：`--net-check` 路径先跑检查、后建容器，`Manager()` 里写 `AppServices.Log.Info(...)` 直接 NRE。Core 里一律用 `LogService.Current?.`，别用 `AppServices.Log`。
+- **`HttpClientHandler` 没有 `BypassProxyOnLocal`**（那是 `WebProxy` 的属性）：handler 侧要换 `SocketsHttpHandler`，回环放行交给 `IWebProxy.IsBypassed`。
+- **`App.xaml.cs` 里 `async void OnStartup` 内联 `await` 是允许的**，CLI 分支照抄 `--diag-export` 的写法（写文件 + `Environment.Exit`），不要往 `Main` 里塞。
+- **`io.open(p, newline='')` 读 CRLF 文本后 `.replace` 匹配不到 `\n` 拼的行**——这轮撞了两次，最后改用「按 `\r\n` split 再 join」改 `agent.md`，写完复核 CRLF 计数。
+
+### 验证
+
+- **安装布局实测**（把 `%LOCALAPPDATA%\Laplacehub` 整树拷到 `临时车间\vcheck`，换新 dll）：`env -u HTTPS_PROXY …` 跑 `--net-check` → `proxy=代理 127.0.0.1:7897（本机代理）`、`velopack installed=True hasUpdate=False current=1.40.8 latest=1.40.8`、`ok=true`，退出码 0。
+- **失败路径实测**（`HTTPS_PROXY=http://127.0.0.1:9` 造死代理）：`velopack.error=GitHub 源连接失败：连接被拒绝` + 5 条通道（直连 ✔ / 代理 ✘）+ `advice=代理地址连不上（连接被拒绝）…`，退出码 0，不崩。
+- **离屏两张**：失败态（`临时车间\shot-self-fail.png`，红 pill + 5 行通道 + 下一步 + 重新检查/复制诊断）、成功态（`shot-self-ok2.png`，绿 pill + `[UPD-0000] 安装版 1.40.8，最新 1.40.8 · 出口 代理 127.0.0.1:7897（本机代理）`）。
+- `build -warnaserror` 0/0；`dotnet test` **161 通过**（新增 `NetProxyTests` 11 条）；`架构体检 --gate` 通过，`ui_hex`/`ui_font_size`/`ui_corner_radius` 仍 0。
+- 清理：`临时车间\vcheck`（235 MB）验完即删。
+
+### 版更看板改版方案
+
+`核心目录\方案_版更看板改版_v1_20261213.md` 已出，作为原型图依据。几处与 12-11 方案不同的判断写在文档里：
+
+- **推翻「一张表四条线」**：三条线字段差异太大（客户端有清单完整度与补丁三件套、服务端有静态缓存与补丁集、自身有安装方式与回滚），同表要么全是「—」，要么列宽被最长那条拖死。改「左列表 64px 卡行（谁、什么状态）+ 右面板四节（结论 / 关键数据 / 操作 / 详情）」。
+- **「已是最新」故意没有主操作**：主位让给「校验并修复」，因为该状态下唯一的真动作就是确认文件没坏。
+- **离线开关搬去设置页**，本页只在离线时出现一条 `InfoBar`；「打开更新日志」降到 §4 详情与 dock 空闲行。
+- **诊断块只在失败时出现**，正常页不变成「网络面板」。
+- 实施切 S1–S6：S1（容错，本次已做）→ S2 Header 降噪 → S3 列表卡行 → S4 四节面板 → S5 按钮整合 → S6 离线开关迁移。

@@ -71,6 +71,38 @@ public partial class App : Application
             }
             return;
         }
+        // 更新检查自检（UP-02 的验证入口）：解析代理出口 → 逐通道实测 → 跑一次真实检查 → 写文件后退出。
+        // 不开界面、不联网（除非 --net-check 就是来联网的），排查「为什么更新检查报错」时一条命令出结论。
+        if (e.Args.Length >= 1 && e.Args[0].Equals("--net-check", StringComparison.OrdinalIgnoreCase))
+        {
+            var outPath = e.Args.Length >= 2 && !e.Args[1].StartsWith("--", StringComparison.Ordinal)
+                ? e.Args[1]
+                : Path.Combine(Path.GetTempPath(), "laplacehub-netcheck.log");
+            var lines = new List<string> { $"time={DateTime.Now:O}", "proxy=" + NetProxy.Describe() };
+            var code = 0;
+            try
+            {
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+                foreach (var channel in await NetDiagnostics.ProbeAsync(cts.Token))
+                    lines.Add($"channel {channel.Name} {(channel.Ok ? "OK" : "FAIL")} {channel.Detail}");
+                var status = await VelopackUpdateService.CheckAsync(cts.Token);
+                lines.Add($"velopack installed={status.Installed} hasUpdate={status.HasUpdate} current={status.Current} latest={status.Latest}");
+                if (status.Error is { } err) lines.Add("velopack.error=" + err);
+                foreach (var line in status.Channels) lines.Add("velopack.channel " + line);
+                if (status.Advice is { } advice) lines.Add("velopack.advice=" + advice);
+                lines.Add("ok=true");
+            }
+            catch (Exception ex)
+            {
+                lines.Add("ok=false");
+                lines.Add(ex.ToString());
+                code = 1;
+            }
+            try { File.WriteAllLines(outPath, lines); } catch (Exception ex) { Console.WriteLine(ex); }
+            Environment.Exit(code);
+            return;
+        }
+
         // 提权后重跑「玩官服」：UAC 进程里摘 hosts / 卸证书 / 拉起官方启动器，然后退出。
         // 主进程拿到 0 就当已切完；非 0 读 laplacehub-goofficial.log 里的正文再报错。
         if (Array.Exists(e.Args, a => a.Equals("--elevated-go-official", StringComparison.OrdinalIgnoreCase)))
@@ -171,8 +203,21 @@ public partial class App : Application
         };
         TaskScheduler.UnobservedTaskException += (_, args) =>
         {
+            // UP-01：未观察的 Task 异常以前会被 finalizer 重抛，落成 crash-*-Task.json，
+            // 看起来像「工作台崩了」，实际只是某次网络请求的 Task 没人 await（Velopack 内部就有一条）。
+            // 这里统一记日志并标记已观察：真正的崩溃仍由 Dispatcher / AppDomain 两条路兜。
             TryLog("Task", args.Exception);
-            DiagnosticsService.WriteCrash("Task", args.Exception);
+            args.SetObserved();
+            try
+            {
+                LogService.Current?.Warn("未观察的 Task 异常（已忽略，不影响界面）：" + args.Exception?.Message,
+                    "LOG-TASK", "unobserved task exception");
+            }
+            catch (Exception ex)
+            {
+                // 日志本身失败时只能放弃：这条已经在异常处理路径里，再抛会打断进程。
+                System.Diagnostics.Debug.WriteLine(ex);
+            }
         };
 
         // 离线自检：不开界面、不联网，验证核心逻辑并写报告

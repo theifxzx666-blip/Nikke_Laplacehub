@@ -40,7 +40,9 @@ public static class UpdateChecker
     public const string GameConfigUrl = "https://raw.githubusercontent.com/EpinelPS/EpinelPS/main/EpinelPS/gameconfig.json";
     public const string GameConfigApiUrl = "https://api.github.com/repos/EpinelPS/EpinelPS/contents/EpinelPS/gameconfig.json?ref=main";
 
-    static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(25) };
+    // 出口走 NetProxy（UP-02）：国内直连 api.github.com / raw.githubusercontent.com 常年超时，
+    // 用户开了代理软件却检查不到更新，就是因为这里原来是一台裸 HttpClient。
+    static readonly HttpClient Http = new(NetProxy.Handler()) { Timeout = TimeSpan.FromSeconds(25) };
 
     static readonly JsonDocumentOptions JsonOptions = new()
     {
