@@ -2,7 +2,8 @@
     [string]$Version = "",
     [switch]$Upload,
     [string]$Notes = "",
-    [string]$MinVersion = "1.16.0"
+    [string]$MinVersion = "1.16.0",
+    [string]$PatchDir = ""
 )
 
 # 打包发布：publish → 包内 manifest.json → zip → 发布用 manifest.json → （可选）gh release
@@ -47,9 +48,42 @@ if ($LASTEXITCODE -ne 0) { throw "dotnet publish 失败" }
 
 $exe = Join-Path $publishDir 'Laplacehub.exe'
 if (-not (Test-Path -LiteralPath $exe)) { throw "publish 里没有 Laplacehub.exe" }
-if (-not (Test-Path -LiteralPath (Join-Path $publishDir '补丁'))) {
-    New-Item -ItemType Directory -Force -Path (Join-Path $publishDir '补丁') | Out-Null
+
+# ── 补丁集：服务端源码补丁（01~NN *.patch + apply-patches.ps1）必须随包下发 ──
+# 2026-12-13 之前的写法只是 New-Item 一个空 补丁\ 目录，于是
+#   ① 「版更管理 · EpinelPS」的补丁集在任何机器上都显示「未找到」；
+#   ② T2 一键更新在 UPD-2002「找不到 补丁\apply-patches.ps1」处直接失败。
+# 空目录还会被 Compress-Archive 静默跳过，连「包里有这个目录」都看不到。
+# 现在真复制，缺件当场报错 —— 宁可发版失败，也不要发一个没有补丁的包。
+$patchSrc = $PatchDir
+if ([string]::IsNullOrWhiteSpace($patchSrc)) {
+    # 默认候选：① 项目自带 补丁\；② 工位里的权威副本 <工位>\双服切换\补丁
+    #（$root 是 src，所以「工位」要往上两级）
+    $wsRoot = Split-Path (Split-Path $root -Parent) -Parent
+    foreach ($cand in @((Join-Path $root '补丁'), (Join-Path $wsRoot '双服切换\补丁'))) {
+        if (Test-Path -LiteralPath (Join-Path $cand 'apply-patches.ps1')) { $patchSrc = $cand; break }
+    }
 }
+if ([string]::IsNullOrWhiteSpace($patchSrc)) {
+    throw "找不到补丁集（含 apply-patches.ps1 的目录）；用 -PatchDir 指定。期望之一：$root\补丁 或 $(Split-Path (Split-Path $root -Parent) -Parent)\双服切换\补丁"
+}
+if (-not (Test-Path -LiteralPath $patchSrc)) {
+    throw "找不到补丁集目录：$patchSrc（可用 -PatchDir 指定）"
+}
+$patchFiles = @(Get-ChildItem -LiteralPath $patchSrc -Filter *.patch -File | Sort-Object Name)
+if ($patchFiles.Count -eq 0) { throw "补丁集为空：$patchSrc 下没有 .patch" }
+if (-not (Test-Path -LiteralPath (Join-Path $patchSrc 'apply-patches.ps1'))) {
+    throw "补丁集缺 apply-patches.ps1：$patchSrc"
+}
+
+$patchDst = Join-Path $publishDir '补丁'
+New-Item -ItemType Directory -Force -Path $patchDst | Out-Null
+Get-ChildItem -LiteralPath $patchSrc -File | Copy-Item -Destination $patchDst -Force
+$copied = @(Get-ChildItem -LiteralPath $patchDst -Filter *.patch -File)
+if ($copied.Count -ne $patchFiles.Count) {
+    throw "补丁复制不完整：源 $($patchFiles.Count) 个，落到 publish $($copied.Count) 个"
+}
+Write-Host "补丁集：$($copied.Count) 个 .patch + apply-patches.ps1 ← $patchSrc" -ForegroundColor DarkGray
 
 $docsSrc = Join-Path $root 'docs'
 if (Test-Path -LiteralPath $docsSrc) {
@@ -82,6 +116,7 @@ $packageManifest = [ordered]@{
     minVersion  = $MinVersion
     publishedAt = $publishedAt
     notes       = $Notes
+    patches     = $copied.Count
     assets      = @(
         [ordered]@{
             os     = 'win-x64'
@@ -101,6 +136,21 @@ $packageManifestPath = Join-Path $publishDir 'manifest.json'
 Compress-Archive -Path (Join-Path $publishDir '*') -DestinationPath $zipPath -Force
 $zip = Get-Item -LiteralPath $zipPath
 $zipSha = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+
+# 打完必须回读一遍：Compress-Archive 会把「空目录」静默丢掉，只看 publish 目录会误判成功。
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$za = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
+try {
+    $inZip = @($za.Entries | ForEach-Object { $_.FullName } |
+        Where-Object { $_ -like '补丁/*' -or $_ -like '补丁\*' })
+    $zipPatchCount = @($inZip | Where-Object { $_.EndsWith('.patch', [StringComparison]::OrdinalIgnoreCase) }).Count
+    $hasApply = @($inZip | Where-Object { $_.EndsWith('apply-patches.ps1', [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0
+} finally { $za.Dispose() }
+
+if ($zipPatchCount -ne $copied.Count -or -not $hasApply) {
+    throw "包内补丁不完整：期望 $($copied.Count) 个 .patch + apply-patches.ps1，实际 $zipPatchCount 个 + apply=$(if ($hasApply) {'有'} else {'无'})"
+}
+Write-Host "包内补丁校验通过：$zipPatchCount 个 .patch + apply-patches.ps1" -ForegroundColor DarkGray
 
 # ── ③ 发布清单：记 zip 的 size/sha256，自更新下载后按这个校验 ──
 $manifest = [ordered]@{

@@ -39,7 +39,8 @@ public enum LogLevel { Info, Success, Warning, Error, Debug }
 /// </summary>
 public sealed record LogEntry(DateTime Time, LogLevel Level, string Text, string? Code = null, string? TextEn = null)
 {
-    public string TimeText => Time.ToString("HH:mm:ss");
+    /// <summary>表格里的时间列。default = 这一行没有时间戳（服务端 stdout 的响应体续行），显示空。</summary>
+    public string TimeText => Time == default ? "" : Time.ToString("HH:mm:ss");
 
     public string CodeText => string.IsNullOrWhiteSpace(Code) ? "—" : Code;
 

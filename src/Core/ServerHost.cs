@@ -170,9 +170,17 @@ public sealed class ServerHost
 
         try { writer?.Dispose(); } catch { /* ignore: 清理/探测失败不影响主流程（I2 统一标注） */ }
 
-        LogService.Current?.Warn(
-            code is null ? "SRV-0002 服务端已退出（未拿到退出码）" : $"SRV-0002 服务端已退出（exit {code}）",
-            "SRV-0002", "server exited");
+        // 主动结束（「一键结束」/ 装包前停服 / 关工作台）也会让 ExitCode = -1。
+        // 以前一律 Warn，日志里就变成「服务端已退出（exit -1）」满天飞，真正的崩溃反而看不见。
+        var byUs = (DateTime.Now - ServerProcess.LastStopAt).TotalSeconds < 10;
+
+        if (byUs)
+            LogService.Current?.Info(
+                $"服务端已停止（按请求结束，exit {code?.ToString() ?? "?"}）", "server stopped on request");
+        else
+            LogService.Current?.Warn(
+                code is null ? "SRV-0002 服务端已退出（未拿到退出码）" : $"SRV-0002 服务端已退出（exit {code}）",
+                "SRV-0002", "server exited");
         Exited?.Invoke(code);
         StateChanged?.Invoke();
     }
@@ -186,7 +194,11 @@ public sealed class ServerHost
 
         try
         {
-            if (!p.HasExited) p.Kill(entireProcessTree: true);
+            if (!p.HasExited)
+            {
+                ServerProcess.MarkStopRequested();
+                p.Kill(entireProcessTree: true);
+            }
             p.WaitForExit(timeoutMs);
         }
         catch { /* ignore: 清理/探测失败不影响主流程（I2 统一标注） */ }

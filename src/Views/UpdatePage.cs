@@ -51,6 +51,12 @@ public sealed partial class UpdatePage : UserControl
     SelfUpdateCheckResult? _self;
     VelopackStatus? _velo;
     UpdateCheckResult? _server;
+
+    /// <summary>
+    /// 上游（GitHub API）没读到时的一句话原因。与「包状态」分开存：上游读不到只说明
+    /// 「最新提交/最新版本」这条信息缺了，不代表本机安装与服务端包检查失败。
+    /// </summary>
+    string? _serverUpstreamNote;
     TextBlock _bottomLog = null!;
     Border _offlineBar = null!;
     TextBlock _offlineText = null!;

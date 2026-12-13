@@ -193,15 +193,20 @@ public sealed class LogPanel : UserControl
 
     static DateTime ExtractTime(string line)
     {
-        // 常见写法：[19:34:16] / 2026-12-10 19:34:16 / 19:34:16.123
-        var m = System.Text.RegularExpressions.Regex.Match(line, @"(\d{1,2}):(\d{2}):(\d{2})");
+        // 常见写法：[19:34:16] / 2026-10 19:34:16 / 19:34:16.123
+        //
+        // 只在行首 24 个字符里找：console.log 是原样接 stdout，JSON 响应体也单独占一行，
+        // 体里到处是时间（"2026-12-03T00:00:00Z"）。以前的整行匹配会把 00:00:00 当成行时间，
+        // 找不到时又退回 DateTime.Now —— 导出的日志每行都显示「导出那一刻」，时间线全错。
+        var head = line.Length <= 24 ? line : line[..24];
+        var m = System.Text.RegularExpressions.Regex.Match(head, @"(\d{1,2}):(\d{2}):(\d{2})");
         if (m.Success
             && int.TryParse(m.Groups[1].Value, out var h)
             && int.TryParse(m.Groups[2].Value, out var mi)
             && int.TryParse(m.Groups[3].Value, out var s)
             && h < 24 && mi < 60 && s < 60)
             return DateTime.Today.AddHours(h).AddMinutes(mi).AddSeconds(s);
-        return DateTime.Now;
+        return default;   // 没有时间戳就是没有，不编一个
     }
 
     static void ScrollToEnd(LogTable table)

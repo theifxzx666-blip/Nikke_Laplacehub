@@ -215,7 +215,10 @@ public partial class App : Application
             args.SetObserved();
             try
             {
-                LogService.Current?.Warn("未观察的 Task 异常（已忽略，不影响界面）：" + args.Exception?.Message,
+                // AggregateException.Message 永远是那句「A Task's exception(s) were not observed…」，
+                // 一个字都不说哪个 Task 炸了 —— 12-13 的日志里有 10 条这种，等于白记。
+                // 取 Flatten 后的第一条真实异常 + 栈顶，才能定位。
+                LogService.Current?.Warn("未观察的 Task 异常（已忽略，不影响界面）：" + DescribeTaskException(args.Exception),
                     "LOG-TASK", "unobserved task exception");
             }
             catch (Exception ex)
@@ -536,6 +539,24 @@ public partial class App : Application
         };
         w.Content = card;
         return w;
+    }
+
+    /// <summary>
+    /// 把 AggregateException 拆成一条能定位的说明：真实异常类型 + 消息 + 栈顶一行。
+    /// 直接打 AggregateException.Message 只会得到「A Task's exception(s) were not observed…」。
+    /// </summary>
+    private static string DescribeTaskException(AggregateException? ex)
+    {
+        var inner = ex?.Flatten().InnerExceptions.FirstOrDefault() ?? (Exception?)ex;
+        if (inner is null) return "未知异常";
+
+        var line = (inner.StackTrace ?? "")
+            .Split('\n')
+            .Select(x => x.Trim())
+            .FirstOrDefault(x => x.Length > 0) ?? "";
+
+        var text = $"{inner.GetType().Name}: {inner.Message}";
+        return line.Length > 0 ? text + " @" + line : text;
     }
 
     private static void TryLog(string source, Exception? ex)

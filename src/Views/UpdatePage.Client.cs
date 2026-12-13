@@ -275,14 +275,22 @@ public sealed partial class UpdatePage
 
     (string Text, string Dir) LocalPatchSet()
     {
+        // 查找顺序必须与 UpdatePipeline.FindPatchScript 一致：补丁由发布包带到
+        // 「程序目录\补丁」，旧布局才是 <私服根>\双服切换\补丁。
+        // 以前只找后者，于是包里明明带着 9 个补丁，版更管理仍报「未找到」，
+        // 用户以为「补丁资源没下发」，实际是这里找错了地方。
         var candidates = new List<string>();
+        candidates.Add(Path.Combine(AppContext.BaseDirectory, "补丁"));
         if (_cfg.PrivateRoot is not null) candidates.Add(Path.Combine(_cfg.PrivateRoot, "双服切换", "补丁"));
         if (_cfg.ServerDir is not null) candidates.Add(Path.Combine(_cfg.ServerDir, "..", "双服切换", "补丁"));
-        var dir = candidates.FirstOrDefault(Directory.Exists) ?? (candidates.Count > 0 ? candidates[0] : "");
+        var dir = candidates.FirstOrDefault(Directory.Exists) ?? candidates[0];
         if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir)) return ("未找到", dir);
+
         var patches = Directory.GetFiles(dir, "*.patch").OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToList();
-        if (patches.Count == 0) return ("0 个", dir);
+        // 只有 .patch 没有脚本 = 一键更新仍然跑不了（UPD-2002）。状态里必须说出来，不能报「9 个」就完事。
+        var apply = File.Exists(Path.Combine(dir, "apply-patches.ps1")) ? "" : " · 缺 apply-patches.ps1";
+        if (patches.Count == 0) return ("0 个" + apply, dir);
         var last = Path.GetFileName(patches[^1]);
-        return ($"01~{patches.Count:00} · {patches.Count} 个（最后：{last}）", dir);
+        return ($"01~{patches.Count:00} · {patches.Count} 个（最后：{last}）" + apply, dir);
     }
 }

@@ -126,7 +126,9 @@ public sealed class LogService
     public static string FormatLine(LogEntry e)
     {
         var sb = new StringBuilder();
-        sb.Append(e.Time.ToString("yyyy-MM-dd HH:mm:ss"));
+        // Time 为 default = 这一行本来没有时间戳（console.log 里的响应体续行）。
+        // 留空列宽而不是填 DateTime.Now —— 导出件是拿去对时间线的，编一个时间比缺更糟。
+        sb.Append(e.Time == default ? "                   " : e.Time.ToString("yyyy-MM-dd HH:mm:ss"));
         sb.Append(" [").Append(e.LevelText).Append(']');
         if (!string.IsNullOrWhiteSpace(e.Code)) sb.Append(" [").Append(e.Code).Append(']');
         sb.Append(' ').Append(e.Text);
@@ -152,7 +154,7 @@ public sealed class LogService
         var sb = new StringBuilder();
         sb.AppendLine("时间,级别,错误码,说明,English");
         foreach (var e in entries)
-            sb.AppendLine(string.Join(",", Csv(e.Time.ToString("yyyy-MM-dd HH:mm:ss")), Csv(e.LevelText),
+            sb.AppendLine(string.Join(",", Csv(e.Time == default ? "" : e.Time.ToString("yyyy-MM-dd HH:mm:ss")), Csv(e.LevelText),
                 Csv(e.CodeText), Csv(e.Text), Csv(e.TextEnText)));
         return sb.ToString();
     }

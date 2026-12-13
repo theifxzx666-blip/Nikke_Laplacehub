@@ -121,14 +121,27 @@ public sealed partial class UpdatePage
                 catch when (attempt == 0) { await Task.Delay(2000); }
             }
             if (_server is null) throw new TimeoutException("25 秒未返回");
+            _serverUpstreamNote = null;
             var upstream = StatusPresenter.ServerUpstream(_server.HasUpdate);
             SetItemStatus(Comp.Server, upstream.Text, C(upstream.Tone));
             SetItemSub(Comp.Server, _server?.CurrentVersion ?? VersionService.ReadServer(_cfg).Version ?? "—");
         }
         catch (Exception ex)
         {
-            SetItemStatus(Comp.Server, "检查失败", Color.FromRgb(214, 84, 84));
-            AppServices.Log.Info("上游版本读取超时（可点检查重试）：" + ex.Message, "UPD-0001");
+            // 上游是 GitHub 的匿名接口（按出口 IP 限流）。它挂了只说明「最新提交/新版本号」
+            // 这条信息缺了 —— 本机装没装、服务端包是哪个版本，Gitee 清单已经给了答案。
+            // 以前这里无条件把整行改成「检查失败」，于是限流时用户看到的是「服务端检查失败」，
+            // 自然也不会去点更新。现在：包状态未知才标红，否则只记一句「上游暂缓」。
+            var limited = (ex as UpdateCheckException)?.Code == "UPD-0003" ||
+                          ex.Message.Contains("403", StringComparison.Ordinal);
+            _serverUpstreamNote = limited
+                ? "上游暂缓 · GitHub 限流，10 分钟后自动重试"
+                : "上游未读到 · " + ex.Message;
+            if (_serverPkg?.Status is null or ServerPackageStatus.Unknown)
+                SetItemStatus(Comp.Server, "检查失败", Color.FromRgb(214, 84, 84));
+            AppServices.Log.Info(
+                (limited ? "上游版本检查暂缓（GitHub 限流，已进入冷却）" : "上游版本读取失败（可点检查重试）") + "：" + ex.Message,
+                limited ? "UPD-0003" : "UPD-0001");
         }
         RefreshPanel();
     }
@@ -184,7 +197,7 @@ public sealed partial class UpdatePage
         else if (!installed)
         {
             AddActions(act, busy, busy ? busyReason : null,
-                Primary("安装服务端 · 约 216 MB", () => RunServerPackageAsync("install")),
+                Primary($"安装服务端 · {PackageSizeText()}", () => RunServerPackageAsync("install")),
                 Quiet("导入服务端文件…", ImportServerFilesAsync));
         }
         else if (!managed)
@@ -228,13 +241,23 @@ public sealed partial class UpdatePage
         AddLogFooter(det);
     }
 
+    /// <summary>
+    /// 整包体积。以前三个地方写死「约 216 MB」，包一换就变成谎报 ——
+    /// 清单里有 totalSize 就按它算，没有才退回一句「整包」。
+    /// </summary>
+    string PackageSizeText()
+    {
+        var size = _serverPkg?.Manifest?.TotalSize ?? 0;
+        return size > 0 ? $"约 {size / 1048576.0:0} MB" : "整包";
+    }
+
     /// <summary>§1 一句话结论：三种安装形态 + 上游是否有更新，各一句，不堆条件。</summary>
-    static string ServerConclusion(bool installed, bool managed, bool hasUpdate,
+    string ServerConclusion(bool installed, bool managed, bool hasUpdate,
         ServerPackageState? pkg, string local, string upstream)
     {
         if (pkg?.Status == ServerPackageStatus.Unknown)
             return "服务端包信息读取失败：" + (pkg.Error ?? "检查没返回") + "。上游版本读不到只影响这一项，不影响已安装结论。";
-        if (!installed) return "本机还没有服务端程序。安装约 216 MB，会先备份现有目录，db.json 不覆盖。";
+        if (!installed) return $"本机还没有服务端程序。安装{PackageSizeText()}，会先备份现有目录，db.json 不覆盖。";
         if (!managed) return "检测到外部安装，还没交给工作台管理。接管只写一个标记文件，不下载、不改动文件。";
         return hasUpdate
             ? $"本机 {local}，上游 {upstream}：可更新（会先备份现有部署）。"
@@ -245,7 +268,9 @@ public sealed partial class UpdatePage
     {
         var parts = new List<string>();
         if (_lastCheckAt is { } at) parts.Add($"上次检测 {at:HH:mm:ss}");
-        parts.Add(_server is null ? "上游版本未读到" : "上游来自 GitHub Release");
+        parts.Add(_serverUpstreamNote is { Length: > 0 }
+            ? _serverUpstreamNote
+            : _server is null ? "上游版本未读到" : "上游来自 GitHub Release");
         return string.Join(" · ", parts);
     }
 

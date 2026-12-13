@@ -410,7 +410,9 @@ public sealed class UpdatePipeline
         if (!File.Exists(Path.Combine(_sourceRoot, "EpinelPS", "Utils", "ForceReloginTracker.cs")))
             throw new UpdateStepException("UPD-2002", "补丁没有落盘：缺少 ForceReloginTracker.cs");
 
-        Log(LauncherLogLevel.Success, "UPD-2001", "OK", "8 个本地补丁已按序应用");
+        // 不写死数字：补丁集从 08 长到 09，日志还在说「8 个」
+        var applied = Directory.GetFiles(Path.GetDirectoryName(script)!, "*.patch").Length;
+        Log(LauncherLogLevel.Success, "UPD-2001", "OK", $"{applied} 个本地补丁已按序应用");
         ReportStep(1, "补丁完成");
         return Task.CompletedTask;
     }
