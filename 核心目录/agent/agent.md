@@ -2,6 +2,17 @@
 
 > 形态 B（工具开发）｜上位契约 `..\..\..\AGENTS.md` ｜ 工位契约 `..\..\AGENTS.md`
 
+## 零、接手先读（2026-12-13 整理）
+
+> 交接全文：`核心目录\方案_接手交接_v1_20261213.md`（会话 ID / 文件地图 / 门禁 / 待裁决 / 第一小时清单）
+
+- **版本**：csproj `<Version>` = **1.40.9**（未发布）；`<FileVersion>` 仍是 1.40.8.0，**发版前必须同步**。
+- **最新已发布**：v1.40.8（2026-12-13 05:35，Release 已上线）。
+- **HEAD**：工位仓 `93cf5d9`（版更看板改版落地 UV-01~04）；根仓 `aa83a08`。
+- **门禁**：`dotnet build src\Laplacehub.sln -c Release -warnaserror`（0/0）→ `dotnet test`（182）→ `python 核心目录\工具\架构体检.py --gate`（[GATE] 通过）。
+- **还剩什么**：路线图 P0/P1/P2 全结项；只剩「发 v1.40.9」与「大包下载实测」，都不是开发任务。
+- **两条会话分工**：本会话只碰 `Nikke_Laplacehub`，EpinelPS 侧交 DSH（`session-fb7d5ab2-…`），别越界。
+
 ## 一、来历（2026-12-10）
 
 一天之内换了三次底座，过程值得记住：
@@ -39,27 +50,34 @@ WinForms 那版仍留在 `02_工位\50_客户端运维\双服切换\`，作为�
 
 ## 四、待办（明细见 `核心目录\待办与路线图_v2_20261212.md`）
 
+> **2026-12-13 13:30 收口**：路线图 P0/P1/P2 全部结项。下表保留编号用于对账；「未结」两条不是开发任务，是发布与实测。
+
 **P0 · 发布阻断**
-- [x] B1 版本收尾与发布 1.38.0（zip + manifest + sha；Release 已上传；干净目录与中文方括号路径向导正常）
-- [x] B2 源码入库（独立仓 `Nikke_Laplacehub`，仓库根=工位根；提交 f1d2622 / tag pre-release-20261212）
-- [x] B3 I5.1 弹窗与提示统一（ContentDialog + Snackbar 已接；MessageBox 43→0；InfoBar 横幅延后到 B6）
-- [x] B4 配置双源合并（settings.json → config v5；BackgroundMode 统一为 system/image/solid，填充拆到 BackgroundFit）
+- [x] B1 版本收尾与发布 v1.38.0（zip 64,383,406B / sha `ee8a9b36…`；干净目录与中文方括号路径向导正常）
+- [x] B2 源码入库（独立仓 `Nikke_Laplacehub`，仓库根=工位根；`f1d2622` / tag `pre-release-20261212`）
+- [x] B3 I5.1 弹窗与提示统一（ContentDialog + Snackbar；MessageBox 43→0）
+- [x] B4 配置双源合并（settings.json → config v5）
+- [x] B16 服务端必需文件预检 + `gamecommon.json` 导入（服务端包 r2 已补全并更新 Release）
 
 **P1 · 体验与工程化**
-- [x] B5 冷启动优化（R2R：干净目录 2.78s；部署路径 3.6s）→ **v1.39.0 已发布**
-- [x] B6 UI 漂移清理（hex 27→0 / 圆角 29→0 / 字号 249→0；全部 Token 化 + InfoBar）
-- [x] B7 空 catch 32 → 0（全部改为带日志的 catch；门禁新增 `empty_catch` 指标）
-- [x] B8 任务模型覆盖体检/扫描（JobManager + 可取消；体检窗口关闭即取消）
-- [x] B9 服务端日志增量读（LogTail：只读新增，首次回看 256KB；CPU 1.61%→0.05%）
-- [x] B10 集成测试 + FlaUI 冒烟（79 用例；冒烟用 LH_SMOKE_EXE 显式触发）
+- [x] B5 冷启动优化（R2R 4.34→2.78s）→ v1.39.0
+- [x] B6 UI 漂移归零（hex / 圆角 / 字号全 0）+ InfoBar
+- [x] B7 空 catch 32→0（门禁 `empty_catch`）
+- [x] B8 体检 / 扫描接 JobManager（可取消）
+- [x] B9 服务端日志增量读（LogTail，CPU 1.61%→0.05%）
+- [x] B10 集成测试 + FlaUI 冒烟（79 用例）
+- [x] B12 GitHub Actions CI（build / test / gate）
+- [x] B15 诊断指标与 Job 历史（metrics.jsonl + 运行指标页 + 诊断包）
 
 **P2 · 长期**
-- [ ] B11 Velopack 更新链（**提案已出**：`核心目录\提案_Velopack更新链_20261212.md`，待裁决安装版方向）
-- [x] **B16** 服务端必需文件预检 + `gamecommon.json` 导入（已完成；服务端包 r2 已补全并更新 Release）
-- [x] B12 CI（build/test/gate 已绿；tag/手动触发打包 artifact）
-- [ ] B13 MVVM 切片迁移（UpdatePage / ShellWindow / GearsView）
-- [ ] B14 arm64 / 代码签名 / 安装包
-- [x] B15 诊断指标与 Job 历史（metrics.jsonl + 运行指标页 + 诊断包）
+- [x] B11 Velopack 更新链（P1 配置迁 `%APPDATA%` → P2 试点 → P3 应用内 UpdateManager；v1.39.1 起）
+- [x] B13 MVVM 切片 → **降级为「按需小手术」**（12-13 02:40 执行完：`Core/StatusPresenter` + `UpdatePage` 拆 4 partial + 页面门面收编，见 CHG-41）
+- [x] B14 arm64 / 代码签名 / 安装包 → **关闭**（12-13 裁决：签名无主体资格、arm64 无用户且 vpk 有 bug，依据见路线图 P2 表）
+- [x] B17 故障可观测性（Laplacehub 侧 v1.40.8 已落地；EpinelPS 侧 `[CRY-0001/0002]` 属 DSH 范围，待其裁决）
+
+**未结（不是开发任务）**
+- [ ] 发 **v1.40.9**：先补 `<FileVersion>` 1.40.9.0 → `发布.ps1` → Release → 部署 → 验 latest manifest（等用户点头）
+- [ ] 大包下载实测：客户端 830 MB / 服务端 216 MB 分流后真下一次，核对「出口」日志行与速率
 
 ---
 
@@ -541,6 +559,7 @@ WinForms 那版仍留在 `02_工位\50_客户端运维\双服切换\`，作为�
 | CHG-20261213-47 | 更新检查容错（UP-01/02）+ 版更看板改版方案 | Core/NetProxy · NetDiagnostics · Updates/ProxiedFileDownloader · UpdatePage.Self · App | P0 | **已完成（12:10）** | 根因是 Velopack 的 `GithubSource` 自建 HttpClient 不吃代理，本机直连 github.com:443 必超时；新增 NetProxy（配置→环境变量→本机 7897/7890/10809/1080）+ 代理感知 IFileDownloader + 失败时 5 条通道实测与一句下一步 + `UnobservedTaskException.SetObserved()`；新增 `--net-check` 诊断入口；161 测试绿、gate 通过、安装布局实测 installed=True latest=1.40.8 | 回退点：VelopackUpdateService 恢复裸 GithubSource、App 恢复 WriteCrash("Task")、删 NetProxy/NetDiagnostics |
 | CHG-20261213-48 | 版更看板原型 + 大包下载通道分流 + 未登记目录归档 | Core/NetProxy · ClientManager · ServerPackageManager · UpdatePipeline · SelfUpdater · SelfUpdateMirrors · AppConfig · 核心目录/原型_版更看板_v1_20261213.html | P0 | **已完成（12:35）** | ① 原型：单文件 HTML 出 A~F 六图 + 深/浅 + L1/L2/L3 标注层 + 1280/1100 两档，`?s=C&t=light&a=1&w=1100` 可直达；② 大包：五处裸 HttpClient 改 `NetProxy.Handler()`，`DynamicWebProxy` 按宿主分流（github 走代理、ghfast/gh-proxy/ghproxy/gitee/jsdelivr 直连），新增 `AppConfig.ProxyBypassHosts`、下载日志多一行「出口 …」，177 测试绿；③ 归档：`EpinelPS-Dev`/`EpinelPS-Patched`（893 MB 上游克隆）与域级 `临时车间`（107 MB）移入 `03_归档`，`EpinelPS-运维` 迁到 `单机版处理\核心目录\方案文档\EpinelPS运维\`，`校验工位结构.py` 由 FATAL 转为通过 | 回退点：五处 HttpClient 恢复裸构造（回到只吃系统代理）、删 `ProxyBypassHosts`、原型文件可直接删；归档目录 `mv` 回原位即还原 |
 | CHG-20261213-49 | 版更看板改版落地（UV-01~04 = S2–S6） | Views/UpdatePage.cs · UpdatePage.Ui.cs · UpdatePage.Client.cs · UpdatePage.Self.cs · UpdatePage.Server.cs · Core/StatusPresenter.cs · Views/SettingsView.xaml(.cs) · Views/ShellWindow.xaml.cs · Core/Updates/VelopackUpdateService.cs | P0 | **已完成（13:30）** | ① S6 离线开关迁设置页「数据与缓存」（前置，否则 header 删不掉）；② S2 header 降噪 + 离线 InfoBar；③ S3 左列表 64px 卡行 + 描边淡底选中；④ S4 右面板四节（结论/关键数据/操作/详情）+ PathRow 单行；⑤ S5 按钮「≤1 主 + ≤2 描边 + 更多▾」，新增 `Ghost` 分组与 `ShortChip` 短文案；182 测试绿（+5）、gate 通过 | 回退点：`UpdatePage.Ui` 单文件可整体回旧版；S6 只删设置页那行 + 恢复本页勾选框 |
+| CHG-20261213-50 | 交接整理：契约 / 记忆 / 台账对齐 | AGENTS.md · agent.md · PROJECT_STATUS.md · 新建 `方案_接手交接_v1_20261213.md` | P1 | **已完成（13:40）** | ① 交接文档给出两条会话 ID 与文件路径（本会话 `259d44ab-…` jsonl；DSH `session-fb7d5ab2-…` zstd + 解压命令）、职责边界、文件地图、门禁、六条坑、待裁决 6 项、第一小时清单；② `AGENTS.md` 新增「协作分工」「交接入口」，版本行改 1.40.9 并标注 `FileVersion` 未跟上；③ `agent.md` 顶部加「零、接手先读」，§四待办按路线图改真；④ 根台账 Laplacehub 行记到 12-13、§六·B 条数 2→0、合计 55→53 | 纯文档，回退=删交接文档 + 还原四处文字；无代码依赖 |
 
 ### 普查方法备忘（下次直接复用）
 
@@ -1482,3 +1501,29 @@ DSH 侧把剩余待办收到只剩 B13（MVVM 切片）与 B14（签名/arm64）
 - `dotnet build -warnaserror` 0/0；`dotnet test` **182 通过**（新增 `ShortChip` 5 条；改 2 条旧用例反映去重与 Repair 分组）；`架构体检 --gate` 通过。
 - 离屏六张：`临时车间\uv3-client-dark.png`（深色客户端）、`uv3-self-dark.png`（深色自身）、`uv3-offline.png`（离线 InfoBar + 灰 pill + 关闭离线模式）、`uv3-busy-server.png`（客户端下载中 → 服务端禁用 + dock）、`uv5-client-light.png`（浅色、标签不换行）、`uv5-settings.png`（设置页离线卡片）。
 - 本机 `ThemeMode` 已还原为 `light`、`OfflineMode=false`（验证时临时改过 `%APPDATA%\Laplacehub\Laplacehub.json`）。
+
+---
+
+## 2026-12-13 13:40 · 交接整理：契约与记忆对齐（CHG-20261213-50）
+
+用户要求「通读对话 → 更新 agent 配置与职责说明 → 同步进度 → 出一份可交接的方案」。这一轮**不改代码**，只把「谁改什么、现在到哪儿、怎么接手」写成文。
+
+### 做了什么
+
+| 文件 | 改法 |
+| :--- | :--- |
+| `核心目录\方案_接手交接_v1_20261213.md` | **新建**。§1 会话与来源（本会话 `259d44ab-621c-47f3-bdaf-2d70941009fc` 的 jsonl；DSH `session-fb7d5ab2-b620-45aa-9c24-d29cda3e2bf7` 的 zstd + 一行解压命令）；§2 项目是什么；§3 进度快照；§4 职责边界；§5 文件地图；§6 门禁；§7 六条坑；§8 待裁决 6 项；§9 第一小时清单 |
+| `AGENTS.md` | 版本行 1.40.8→1.40.9 并标注 `FileVersion` 未跟上；新增「协作分工」「交接入口」两节；硬规矩② 补「Version / FileVersion 必须成对改」 |
+| `核心目录\agent\agent.md` | 顶部新增「零、接手先读」；§四待办按路线图改真（B1–B17 全结项 + 两条未结）；变更登记补 CHG-50；本节 |
+| 根 `PROJECT_STATUS.md` | Laplacehub 行「最近改动」12-12→12-13 并补 12-13 进展；§六·B 索引 2→0；合计 55→53 |
+
+### 下一任必须知道的三条
+
+1. **版本号是当前唯一的不一致**：`<Version>`=1.40.9、`<FileVersion>`=1.40.8.0，来自批 4 那次只改了一半。发版脚本读 `Version`，exe 文件属性读 `FileVersion`，体检与自更新判定会打架——发版前先补齐。
+2. **两条会话分工写死了**：本会话只碰 `Nikke_Laplacehub`，EpinelPS 侧一律交 DSH。判据在交接文档 §4，别再靠记忆判断。
+3. **待办三处归口不变**：项目级 → 根 `PROJECT_STATUS.md` §六；工位内 → 本文 §四；路线图仍以 `待办与路线图_v2_20261212.md` 为准。同一件事禁两处都记。
+
+### 验证
+
+- 文档改动不进 `dotnet` 门禁；跑 `校验工位结构.py`（退出 0）与 `架构体检 --gate`（通过）确认没引入路径/结构问题。
+- 行尾：四处文档全 CRLF，`git diff --numstat` 只报真实行数，无整文件改写（脚本收尾统一 `\n → \r\n` 并自检双 CR）。
