@@ -99,6 +99,10 @@ public static class ThemeService
         // 应用内弹窗（AppDialog / 标题卡）：深色是深玻璃，浅色是实白卡
         res["DialogBg"] = Brush(dark ? "#F21A1D23" : "#FFFFFF");
 
+        // 独立窗口的整窗底色（一键体检 / 首次运行）：必须实色——这些窗口没有 Mica，
+        // 半透明会直接透出桌面或黑底，看起来像另一个软件。
+        res["WindowBg"] = Brush(dark ? "#1B1D24" : "#F2F4F7");
+
         // 警示横幅（环境检查未通过）：深色下用低饱和暖色叠层，浅色下必须给实色浅黄，
         // 半透明黄压在白底上会糊成脏灰
         res["WarnBannerBg"] = Brush(dark ? "#33E2B856" : "#FFF8E6");

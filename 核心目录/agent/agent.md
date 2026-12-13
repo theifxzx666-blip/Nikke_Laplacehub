@@ -537,6 +537,7 @@ WinForms 那版仍留在 `02_工位\50_客户端运维\双服切换\`，作为�
 
 | CHG-20261213-44 | 客户端体验整改 批 3（版更页重排 + 检测性能） | UpdatePage / ClientManager / JobManager | P1 | **已完成（04:45）· 已上线 v1.40.8** |
 | CHG-20261213-45 | 客户端体验整改 批 4（深色可读 + 官服目录判据 + 细滑块） | ShellWindow / PlayerDataPage / GachaPage / ServerLogPage / EnvCheck / App.xaml | P0 | **已完成（11:20）** | 切主题重建页面 + 刷子全部改资源引用（深色不再「一片发白」）；侧栏分组/子项文字走 `TextPrimaryBrush`、子项右移 12px 显层级；`MenuRowButton` 模板补 `TextElement.Foreground`；`SmallButton` 改 WPF-UI Secondary；全局 Slider 样式 3px 轨道 / 14px 拇指；`EnvCheck` 官服路径改 `OfficialPaths.IsValid`（与体检同源）；150 测试绿、gate 通过 | 回退点：`RebuildPagesForTheme` 调用改回不调用、`EnvCheck` 恢复手拼路径、`App.xaml` 删 Slider 样式 | UI-03：按钮按主/修/危三组、进度区独立成单任务下载管理器（阶段/速率/剩余/取消，空闲只留一行摘要）；OPT-02：清单 60s 内存缓存 + 时间戳绕 CDN + ETag 条件请求，面板显式列出「清单版本/清单生成时间/上次检测」，服务端静态缓存加文件数与大小校验；146 测试绿、gate 通过、真机起窗正常 | 回退点：`UpdatePage.Downloads.cs` 整文件删除、`AddActions` 退回 `AddButtons`、`ClientManager.LoadManifestAsync` 去掉缓存参数 |
+| CHG-20261213-46 | 批 5/6 部分（体检窗口主题化 + 设置页重排） | CheckReportWindow / SettingsView / ThemeService / App.xaml | P1 | **已完成（11:25）** | 新增 `WindowBg` 令牌（独立窗口实色底）；体检窗口底色/表格/按钮全改资源引用 + 标题加图标 + WPF-UI Secondary；设置页顺序改为 路径→缓存→外观→账号→关于，`浏览`→`选取`，路径单击复制 | 回退点：`WindowBg` 令牌删除、`SettingsView.xaml` 分组顺序恢复、`RedetectPaths` 文案 |
 
 ### 普查方法备忘（下次直接复用）
 
@@ -1314,3 +1315,18 @@ DSH 侧把剩余待办收到只剩 B13（MVVM 切片）与 B14（签名/arm64）
 - `build -warnaserror` 0/0；`dotnet test` **150 通过**（新增 `OfficialPathsTests` 4 条，把「两种填法都认」钉住）；`架构体检 --gate` 通过，UI 漂移指标仍 0。
 - 离屏：深色 × 启动 / 玩家数据 / 设置，浅色 × 玩家数据 / 设置。深色下卡片深底浅字、按钮文字可读、侧栏分组与子项分层清楚；滑块明显变细。
 - 真机日志：`env.check END ok=True elapsed=1.0s`；启动页「待处理 无」，无黄色横幅。
+
+---
+
+## 2026-12-13 11:25 · 批 5/6 中的两块先落地（CHG-20261213-46）
+
+版更看板重排（UV-01~04）与更新检查容错（UP-01/02）没动，先把「不涉及重排版」的两块做完：
+
+- **一键体检窗口**：原来写死 `ApplicationBackgroundBrush` + 深色兜底、按钮手写描边前景 → 浅色主题下是「深色孤岛」，切主题也不跟。改为新令牌 `WindowBg`（深 `#1B1D24` / 浅 `#F2F4F7`，**实色**：这些窗口没有 Mica，半透明直接透桌面）+ 全部 `SetResourceReference` + WPF-UI `Secondary` 按钮；标题区加 30px 图标，和侧栏铭牌同一套。
+- **设置页**：`文件与路径` 提到第一组（用户原话「重点项如文件夹管理、路径管理优先排在前面」），顺序改为 路径 → 数据与缓存 → 外观与背景 → 账号 → 关于；`浏览` 改 `选取`（4 按钮 + 1 说明）；路径行单击复制（手型 + Tooltip 写明）。
+- **ST-02 只做了一半**：「重新扫描」留在卡片头部而不是组标题右侧——组标题那行右侧放按钮会把标题挤成「标题 + 一排按钮」，反而更乱。
+
+**踩坑**：`python io.open(p, newline='')` 读 CRLF 文件时保留 `
+`，用 `\n` 拼的多行字符串永远匹配不上；正确姿势是 `io.open(p, encoding='utf-8')` 读成通用换行、写完再用 `newline='\r\n'` 落盘。这轮两次踩到同一个坑（`SettingsView.xaml.cs`、`CHANGELOG.md`），靠 `CRLF/LF` 计数复核才发现。
+
+**验证**：`build -warnaserror` 0/0、150 测试绿、gate 通过；离屏核对设置页首屏与体检窗口浅/深两张。

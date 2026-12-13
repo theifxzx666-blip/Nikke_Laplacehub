@@ -11,6 +11,8 @@
 - **下拉菜单文字**：`MenuRowButton` 模板的 `ContentPresenter` 补 `TextElement.Foreground="{TemplateBinding Foreground}"` —— 少了这句，`Button.Foreground` 传不到内容，WPF 退回系统默认黑字。
 - **官服目录判据统一**：`EnvCheck` 原来手拼「配置根\NIKKE\sail_files\sail_version.dat」，用户把官服根填到 `…\NIKKE` 这一层（目录里直接有 `sail_files`）就被判无效 —— 而一键体检走 `OfficialPaths.Normalize`，同一目录判正常。两边现在同源，新增 4 条回归测试钉住。
 - **滑块变细**：补全局 `Slider` 样式（轨道 3px、拇指 14px、行高 22、`IsMoveToPointEnabled`），替掉 WPF-UI 那套「轨道 4px / 拇指 20px / 控件高 32」。
+- **设置页重排**：`文件与路径` 提到第一组（它最容易出事：工作台去哪读写全看这里），其后是数据与缓存、外观与背景、账号与凭据、关于。路径行文案 `浏览` → `选取`（4 处按钮 + 1 处说明），路径本身单击即可复制，光标变手型、Tooltip 写明「点击复制路径」。
+- **一键体检窗口不再是「深色孤岛」**：窗口底色改用新令牌 `WindowBg`（深浅两套实色，独立窗口没有 Mica，半透明会透出桌面），表格 / 修复条 / 按钮全部改资源引用；标题区补 30px 图标，与侧栏铭牌同一套视觉；按钮从手写描边改为 WPF-UI `Secondary`。
 
 ## 1.40.8 — 2026-12-13（已发布）
 

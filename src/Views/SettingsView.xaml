@@ -39,8 +39,62 @@
         <StackPanel Margin="{StaticResource PagePadding}">
 
             <TextBlock Text="设置" FontSize="{StaticResource F22}" FontWeight="SemiBold" />
-            <TextBlock Text="外观、缓存、路径、账号都在这一页；改动即时生效并自动保存到本机配置"
+            <TextBlock Text="路径、缓存、外观、账号都在这一页；改动即时生效并自动保存到本机配置"
                        Style="{StaticResource SectionSub}" Margin="0,4,0,0" />
+
+            <!-- ══════════ 文件与路径 ══════════ -->
+            <StackPanel Style="{StaticResource Group}">
+                <TextBlock Text="文件与路径" Style="{StaticResource SectionTitle}" />
+                <TextBlock Text="排第一是因为它最容易出事：工作台去哪读写全看这里。装错盘或改过名时先「重新扫描」，再点「选取」手动补"
+                           Style="{StaticResource SectionSub}" />
+
+                <Border Style="{StaticResource SetCard}">
+                    <StackPanel>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Margin="0,0,12,0">
+                                <TextBlock Text="目录与存档" Style="{StaticResource CardTitle}" />
+                                <TextBlock Text="行尾 ⚠ 表示这一项没对上；每条右边都能直接打开所在目录"
+                                           Style="{StaticResource SectionSub}" />
+                            </StackPanel>
+                            <ui:Button Grid.Column="1" Content="重新扫描" Height="32" Padding="14,0"
+                                       VerticalAlignment="Center" Click="BtnRedetect_Click"
+                                       ToolTip="扫描各盘常见位置，自动补全客户端 / 服务端 / 官服目录" />
+                        </Grid>
+
+                        <StackPanel x:Name="PathSection" Margin="0,10,0,0" />
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+
+            <!-- ══════════ 数据与缓存 ══════════ -->
+            <StackPanel Style="{StaticResource Group}">
+                <TextBlock Text="数据与缓存" Style="{StaticResource SectionTitle}" />
+                <TextBlock Text="命中缓存时启动不请求服务端；清理后首次进入页面会重新拉取" Style="{StaticResource SectionSub}" />
+
+                <Border Style="{StaticResource SetCard}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Grid.Column="0" Margin="0,0,12,0">
+                            <TextBlock Text="数据预载入" Style="{StaticResource CardTitle}" />
+                            <TextBlock x:Name="CacheText" Style="{StaticResource SectionSub}" Margin="0,4,0,0" />
+                        </StackPanel>
+
+                        <ui:Button Grid.Column="1" Content="刷新缓存" Height="32" Padding="14,0"
+                                   Margin="0,0,8,0" VerticalAlignment="Center" Click="BtnRefreshCache_Click" />
+                        <ui:Button Grid.Column="2" Content="清空缓存" Height="32" Padding="14,0"
+                                   VerticalAlignment="Center" Click="BtnClearCache_Click" />
+                    </Grid>
+                </Border>
+            </StackPanel>
 
             <!-- ══════════ 外观与背景 ══════════ -->
             <StackPanel Style="{StaticResource Group}">
@@ -129,60 +183,6 @@
                         <ui:Button Content="恢复默认外观" Height="30" Padding="14,0" Margin="0,16,0,0"
                                    HorizontalAlignment="Left" Click="BtnReset_Click"
                                    ToolTip="背景回到「系统 Mica」、模糊 18、暗化 45" />
-                    </StackPanel>
-                </Border>
-            </StackPanel>
-
-            <!-- ══════════ 数据与缓存 ══════════ -->
-            <StackPanel Style="{StaticResource Group}">
-                <TextBlock Text="数据与缓存" Style="{StaticResource SectionTitle}" />
-                <TextBlock Text="命中缓存时启动不请求服务端；清理后首次进入页面会重新拉取" Style="{StaticResource SectionSub}" />
-
-                <Border Style="{StaticResource SetCard}">
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-
-                        <StackPanel Grid.Column="0" Margin="0,0,12,0">
-                            <TextBlock Text="数据预载入" Style="{StaticResource CardTitle}" />
-                            <TextBlock x:Name="CacheText" Style="{StaticResource SectionSub}" Margin="0,4,0,0" />
-                        </StackPanel>
-
-                        <ui:Button Grid.Column="1" Content="刷新缓存" Height="32" Padding="14,0"
-                                   Margin="0,0,8,0" VerticalAlignment="Center" Click="BtnRefreshCache_Click" />
-                        <ui:Button Grid.Column="2" Content="清空缓存" Height="32" Padding="14,0"
-                                   VerticalAlignment="Center" Click="BtnClearCache_Click" />
-                    </Grid>
-                </Border>
-            </StackPanel>
-
-            <!-- ══════════ 文件与路径 ══════════ -->
-            <StackPanel Style="{StaticResource Group}">
-                <TextBlock Text="文件与路径" Style="{StaticResource SectionTitle}" />
-                <TextBlock Text="这一页决定工作台去哪读写：客户端、服务端、存档、日志。装错盘或改过名时先「重新扫描」，再手动补"
-                           Style="{StaticResource SectionSub}" />
-
-                <Border Style="{StaticResource SetCard}">
-                    <StackPanel>
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <StackPanel Grid.Column="0" Margin="0,0,12,0">
-                                <TextBlock Text="目录与存档" Style="{StaticResource CardTitle}" />
-                                <TextBlock Text="行尾 ⚠ 表示这一项没对上；每条右边都能直接打开所在目录"
-                                           Style="{StaticResource SectionSub}" />
-                            </StackPanel>
-                            <ui:Button Grid.Column="1" Content="重新扫描" Height="32" Padding="14,0"
-                                       VerticalAlignment="Center" Click="BtnRedetect_Click"
-                                       ToolTip="扫描各盘常见位置，自动补全客户端 / 服务端 / 官服目录" />
-                        </Grid>
-
-                        <StackPanel x:Name="PathSection" Margin="0,10,0,0" />
                     </StackPanel>
                 </Border>
             </StackPanel>

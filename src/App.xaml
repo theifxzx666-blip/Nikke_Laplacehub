@@ -23,6 +23,8 @@
             <SolidColorBrush x:Key="CardBg" Color="#F0242831" />
             <SolidColorBrush x:Key="CardBorder" Color="#33FFFFFF" />
             <SolidColorBrush x:Key="DialogBg" Color="#F21A1D23" />
+            <!-- 独立窗口（一键体检 / 首次运行）的整窗底色：不用半透明，否则没有 Mica 会透成黑 -->
+            <SolidColorBrush x:Key="WindowBg" Color="#1B1D24" />
             <SolidColorBrush x:Key="TitleBarBg" Color="#00000000" />
             <SolidColorBrush x:Key="TextPrimaryBrush" Color="#D6D9DE" />
             <SolidColorBrush x:Key="TextSecondaryBrush" Color="#9AA1AA" />

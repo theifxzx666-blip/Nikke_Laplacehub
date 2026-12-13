@@ -285,10 +285,10 @@ public partial class SettingsView : UserControl
         PathSection.Children.Clear();
         var cfg = ConfigStore.Load() ?? new AppConfig();
 
-        AddPathRow(PathSection, "工作目录", cfg.Root, "浏览", () => BrowseRoot(false), WarnPrivate(cfg));
-        AddPathRow(PathSection, "私服客户端", cfg.ClientRoot, "浏览", () => BrowseDir(true), WarnClient(cfg));
-        AddPathRow(PathSection, "服务端目录", cfg.ServerDir, "浏览", () => BrowseDir(false), WarnServer(cfg));
-        AddPathRow(PathSection, "官服客户端", cfg.OfficialRoot, "浏览", () => BrowseRoot(true), WarnOfficial(cfg));
+        AddPathRow(PathSection, "工作目录", cfg.Root, "选取", () => BrowseRoot(false), WarnPrivate(cfg));
+        AddPathRow(PathSection, "私服客户端", cfg.ClientRoot, "选取", () => BrowseDir(true), WarnClient(cfg));
+        AddPathRow(PathSection, "服务端目录", cfg.ServerDir, "选取", () => BrowseDir(false), WarnServer(cfg));
+        AddPathRow(PathSection, "官服客户端", cfg.OfficialRoot, "选取", () => BrowseRoot(true), WarnOfficial(cfg));
         AddArchiveRow(PathSection);
         AddPathRow(PathSection, "日志目录", ConfigStore.LogDir, null, null, null);
     }
@@ -299,11 +299,29 @@ public partial class SettingsView : UserControl
         var row = PathRow(name, out var pathText, out var actions);
 
         pathText.Text = (string.IsNullOrWhiteSpace(path) ? "未设置" : path) + (warn is null ? "" : "  ⚠");
-        pathText.ToolTip = warn is null
-            ? (string.IsNullOrWhiteSpace(path) ? "未设置" : path)
-            : warn + "\r\n" + path;
+        pathText.ToolTip = (warn is null ? "" : warn + "\r\n")
+                           + (string.IsNullOrWhiteSpace(path) ? "未设置" : path)
+                           + "\r\n点击复制路径";
         if (warn is not null)
             pathText.SetResourceReference(System.Windows.Controls.Control.ForegroundProperty, "StatusWarnBrush");
+
+        // 路径行单击即复制：要贴给别人看时不用先选中再 Ctrl+C（长路径还容易选歪）
+        if (!string.IsNullOrWhiteSpace(path))
+        {
+            pathText.Cursor = System.Windows.Input.Cursors.Hand;
+            pathText.MouseLeftButtonUp += (_, _) =>
+            {
+                try
+                {
+                    Clipboard.SetText(path);
+                    AppServices.Toast.Show("已复制", name + " 路径已复制到剪贴板");
+                }
+                catch (Exception ex)
+                {
+                    AppServices.Log.Warn("复制路径失败：" + ex.Message);
+                }
+            };
+        }
 
         if (browseText is not null && browseAction is not null)
         {
@@ -512,7 +530,7 @@ public partial class SettingsView : UserControl
 
         AppServices.Dialog.Info(Window.GetWindow(this), "重新扫描", changed.Count > 0
                 ? "已更新：\r\n" + string.Join("\r\n", changed)
-                : "没扫到客户端或 EpinelPS。旧包如果装在别的盘或被改名，用行尾的「浏览」手动选一次。");
+                : "没扫到客户端或 EpinelPS。旧包如果装在别的盘或被改名，用行尾的「选取」手动选一次。");
         }
         catch (OperationCanceledException) { /* ignore: 用户取消扫描 */ }
         catch (Exception ex) { LogService.Current?.Warn("重新扫描失败：" + ex.Message); }
