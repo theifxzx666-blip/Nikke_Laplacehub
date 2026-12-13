@@ -45,6 +45,12 @@ public sealed class ClientManifest
     public List<string> Mirrors { get; set; } = new();
 
     /// <summary>
+    /// 下载源改写规则（主源 → 备用源）。主源写 Gitee，规则里指回 GitHub；
+    /// base / files / patches / 每一个分卷都按它展开候选源，见 <see cref="MirrorRules"/>。
+    /// </summary>
+    public List<MirrorRule> MirrorRules { get; set; } = new();
+
+    /// <summary>
     /// 这份清单是怎么取到的（ETag / 远端修改时间 / 是否命中缓存）。
     /// 不进 JSON：它是读取过程的副产物，不是清单内容。
     /// 界面拿它回答「你看的是哪一版、什么时候的」，比只显示版本号更能定位「传了但看不到」。
@@ -114,14 +120,37 @@ public static class ClientManager
 
     public static async Task<ClientManifest> LoadManifestAsync(AppConfig cfg, CancellationToken ct, bool force = false)
     {
-        var url = cfg.ClientManifestUrl;
-        if (string.IsNullOrWhiteSpace(url)) throw new InvalidOperationException("ClientManifestUrl 未配置");
-        var remote = await RemoteTextLoader.FetchAsync(Http, url, TextCache, force, ct).ConfigureAwait(false);
-        var m = JsonSerializer.Deserialize<ClientManifest>(remote.Text, JsonOpt)
-                ?? throw new InvalidOperationException("client-manifest.json 解析失败");
-        m.Remote = remote;
-        ResolveRelative(m, url);
-        return m;
+        var urls = MirrorRules.Urls(cfg.ClientManifestUrl, cfg.ClientManifestUrls);
+        if (urls.Count == 0) throw new InvalidOperationException("ClientManifestUrl 未配置");
+
+        Exception? last = null;
+        ClientManifest? best = null;
+        var sources = 0;
+        foreach (var url in urls)
+        {
+            try
+            {
+                var remote = await RemoteTextLoader.FetchAsync(Http, url, TextCache, force, ct).ConfigureAwait(false);
+                var m = JsonSerializer.Deserialize<ClientManifest>(RemoteTextLoader.StripBom(remote.Text), JsonOpt)
+                        ?? throw new InvalidOperationException("client-manifest.json 解析失败");
+                m.Remote = remote;
+                ResolveRelative(m, url);
+                sources++;
+
+                // 「先成功即返回」会踩一个坑：Gitee 副本没跟着发版更新时，界面会信旧版本说「已是最新」。
+                // 所以多源都取，按版本号取最高的那份；同版本保留先拿到的那份。
+                if (best is null || Compare(m.Version, best.Version) > 0) best = m;
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                // 一个源 404（清单还没推到这个镜像）或超时，都只该换下一条，不该让整页「检查失败」
+                last = ex;
+            }
+        }
+
+        if (best is not null) return best;
+        throw new InvalidOperationException($"清单获取失败（{urls.Count} 个源都不可用）：{last?.Message}", last);
     }
 
     static void ResolveRelative(ClientManifest m, string baseUrl)
@@ -138,7 +167,7 @@ public static class ClientManager
     public static async Task<ClientFilesDoc> LoadFilesAsync(ClientManifest m, CancellationToken ct, bool force = false)
     {
         var remote = await RemoteTextLoader.FetchAsync(Http, m.Files.Url, TextCache, force, ct).ConfigureAwait(false);
-        return JsonSerializer.Deserialize<ClientFilesDoc>(remote.Text, JsonOpt)
+        return JsonSerializer.Deserialize<ClientFilesDoc>(RemoteTextLoader.StripBom(remote.Text), JsonOpt)
                ?? throw new InvalidOperationException("client-files.json 解析失败");
     }
 
@@ -502,10 +531,11 @@ public static class ClientManager
             Size = artifact.Size,
             Sha256 = artifact.Sha256
         };
-        foreach (var prefix in m.Mirrors)
+        // 候选源 = 主源（Gitee）→ 规则展开（GitHub）→ 前缀镜像（ghfast / gh-proxy）；主源不重复塞进 Mirrors
+        foreach (var url in MirrorRules.Candidates(artifact.Url, m.MirrorRules, m.Mirrors))
         {
-            if (string.IsNullOrWhiteSpace(prefix)) continue;
-            asset.Mirrors.Add(prefix.TrimEnd('/') + "/" + artifact.Url);
+            if (string.Equals(url, artifact.Url, StringComparison.OrdinalIgnoreCase)) continue;
+            asset.Mirrors.Add(url);
         }
         return await SelfUpdateDownloader.DownloadAsync(asset, "client-" + tag, progress, log, ct);
     }
@@ -513,7 +543,8 @@ public static class ClientManager
 
     public static async Task<string> DownloadPartsAsync(ClientArtifact artifact, string tag,
         Action<LauncherLogLevel, string, string, string>? log,
-        IProgress<SelfUpdateProgress>? progress, CancellationToken ct)
+        IProgress<SelfUpdateProgress>? progress, CancellationToken ct,
+        IReadOnlyList<MirrorRule>? rules = null)
     {
         var dir = Path.Combine(Path.GetTempPath(), "Laplacehub-update", "client-" + tag);
         Directory.CreateDirectory(dir);
@@ -534,6 +565,13 @@ public static class ClientManager
 
                 log?.Invoke(LauncherLogLevel.Normal, "UPD-7002", "..", $"第 {i + 1}/{artifact.Parts.Count} 卷 · {part.Size / 1048576.0:0.0} MB");
                 var asset = new SelfUpdateAsset { Os = "win-x64", Url = part.Url, Size = part.Size, Sha256 = part.Sha256 };
+                // 分卷同样要能吃备用源：Gitee 单仓附件 1 GB + 单文件 100 MB，主力必然在 Gitee，
+                // 而 Gitee 挂掉/限流时只能靠规则展开的 GitHub 卷兜底（此前这里只传 Url，等于单点）
+                foreach (var url in MirrorRules.Candidates(part.Url, rules))
+                {
+                    if (string.Equals(url, part.Url, StringComparison.OrdinalIgnoreCase)) continue;
+                    asset.Mirrors.Add(url);
+                }
                 await SelfUpdateDownloader.DownloadAsync(asset, $"client-{tag}-p{index:D3}",
                     new Progress<SelfUpdateProgress>(p =>
                     {

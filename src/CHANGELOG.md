@@ -3,6 +3,19 @@
 ## 1.40.9 — 未发布
 
 > 起因：12-13 用户反馈 8 类问题（深色模式不可读、官服目录判据打架、侧栏分组看不清、滑块太粗、体检窗口风格不一、版更看板凌乱、设置页未重构、更新检查每次报错）。批 4 先修「看一眼就知道是 bug」的那七项，批 5/6 再动版式与容错。
+### Gitee 三源直连（CHG-20261213-51）
+
+- **三个资源统一「Gitee 主源 + GitHub 兜底」**：客户端 830 MB → `kabosu666/nikke-client`（9 卷，每卷 95 MB）；服务端 216 MB → `kabosu666/nikke_-epine-ips`（3 卷，78/78/69 MB）；工作台自身 72 MB → `kabosu666/nikke_laplacehub`（整包 + manifest）。分卷尺寸是被 Gitee 的「单附件 100 MB」逼出来的，不是随便切。
+- **`MirrorRules`：一条规则让所有条目都能换源**。清单里写 `{from: gitee 前缀, to: github 前缀}`，`base` / `files` / `patches` / **每一个分卷**都按它展开候选源。此前 `DownloadPartsAsync` 只把 `part.Url` 塞进 `SelfUpdateAsset`，分卷等于单点——Gitee 一挂整包就失败；`ServerManifest.Mirrors` 更是声明了从未被读过（服务端安装只传 `Parts`）。
+- **清单也能国内直连**：`ClientManifestUrls` / `ServerManifestUrls` 指向 Gitee raw 的 `manifests/`（不占附件配额、可原子更新），顺序「国内优先、GitHub 兜底」，404/超时不致命。取法改为**多源都取、按版本取最高**——「先成功即返回」会让 Gitee 副本滞后时误判「已是最新」。`file://` 沙箱不掺网络源。
+- **出口归属补一个域**：`DomesticHosts` 加 `giteeusercontent.com`（Gitee raw 302 后的 `raw.giteeusercontent.com` 签名域）；发行版附件 302 的 `foruda.gitee.com` 已被 `gitee.com` 子域规则覆盖。少了它，配了代理的机器会「首页直连、真正下数据又被代理接管」。通道名新增「gitee 直连」。
+- **脚本同批改，防止下次重打包回退**：`打包客户端.ps1` 在打包时切分卷并直接写 `parts` + `mirrorRules`（清单与分卷同批生成，sha 不会错位）；`上传Gitee.ps1` 加 `-Include` / `-ExtraFiles`，并在上传前校验单附件 100 MB 与单仓 900 MB；`发布.ps1` 的 `mirrors` 首位插入 Gitee 直链。
+- **实测约束**：Gitee 发行版附件**不支持 Range**（要 206 返回 200 全量），`SelfUpdater` 已有「非 206 则删档从头写」的处理，所以分卷在 Gitee 上不续传但不会写坏；raw 支持 Range。Gitee 配额：单附件 100 MB、单仓附件 1 GB、账号总仓库 5 GB（附件与代码分开算）。
+
+- **自更新清单也改了取法，而且必须改**：`SelfUpdateManifestUrl` 指向 `releases/latest/download/manifest.json`——路径随版本变，国内无代理用户连「检查更新」都点不动，而自更新页只给 15 秒总预算，直连卡死时代理根本轮不上，界面只剩「检查失败」。新增 `AppConfig.SelfManifestUrls`（默认 Gitee raw 的 `manifests/manifest.json`，固定路径、覆盖内容），`LoadAsync` 分两阶段：先在国内副本与 GitHub 之间取**版本更高**的那份，两个都挂才轮到 ghfast / gh-proxy。单源 5 秒超时；已有可用清单后再向权威源探一次只给 4 秒，探不到就作罢——否则国内机器每次检查白等一轮。
+- **清单解析统一去 BOM**：本地交付的 `client-manifest.json` 带 UTF-8 BOM，`JsonSerializer` 见到 U+FEFF 直接抛 `JsonException`（`HttpContent.ReadAsStringAsync` 吃不吃 BOM 随运行时版本变，不能赌）。新增 `RemoteTextLoader.StripBom`，客户端 / 服务端 / 自更新三处解析前统一调用。
+- **发布流程补上「清单同步」这一步**：新增 `src\scripts\上传清单.ps1`（contents API 建/改，推前自检 JSON 合法性，推后回读 raw 比字节数）；`发布.ps1 -Upload` 在 `gh release` 之后自动调它和 `上传Gitee.ps1` 传包，缺 `GITEE_TOKEN` 时明确黄字提示补发命令。清单不放 release 附件是有原因的：附件地址带 tag、每版都变，客户端得先知道新地址才能下，而拿地址这一步本身就要走 GitHub。
+- **端到端实测（2026-12-13）**：三份清单里 15 条 Gitee 直链逐条 HEAD 全部 200，且 `Content-Length` 与清单 `size` 逐字节一致——客户端 9 卷（8×99,614,720 + 73,056,860）+ files + patches、服务端 3 卷（78,643,200 / 78,643,200 / 69,215,717）、工作台 72,475,023。清单 raw 回读 3,729 B / 1,606 B / 1,736 B 与本地一致。
 
 - **切主题后页面不再「一片发白」**：玩家数据 / 版更 / 卡池 / 服务端日志这些纯 C# 搭的页面，构造时 `FindResource("GlassPanel")` 拿到的是刷子**对象引用**，`ThemeService.Apply` 换掉的是资源字典里的新对象，页面手里的旧对象不变 —— 于是卡片还是浅色、文字已经变亮，深底浅字全糊。改法两层：① 这类底色/描边一律改 `SetResourceReference`（跟着资源走）；② 切主题时由 `ShellWindow.RebuildPagesForTheme()` 整页重建一次（有任务在跑时跳过，靠第①层兜底）。设置页是 XAML + `DynamicResource`，不参与重建。
 - **玩家数据页按钮深色下黑字**：`SmallButton` 原先用裸 `Button` + 手写 `Foreground`，既是刷子快照，又会被 WPF-UI 模板重设；改走 `Wpf.Ui.Controls.Button` + `Secondary`，主按钮仍钉品牌蓝。

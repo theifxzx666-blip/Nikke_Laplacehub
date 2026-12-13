@@ -65,7 +65,10 @@ if ([string]::IsNullOrWhiteSpace($Notes)) {
 
 $publishedAt = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
 $assetUrl = "https://github.com/theifxzx666-blip/Nikke_Laplacehub/releases/download/v$Version/$zipName"
-$mirrors = @("https://ghfast.top/$assetUrl", "https://gh-proxy.com/$assetUrl")
+# Gitee 直连放第一位（国内主力，免代理）；资产名与 GitHub 同名，需用 上传Gitee.ps1 同步。
+# 未上传时探测拿不到字节，自更新会按 0 KB/s 跳过，不影响其它通道。
+$giteeAssetUrl = "https://gitee.com/kabosu666/nikke_laplacehub/releases/download/v$Version/$zipName"
+$mirrors = @($giteeAssetUrl, "https://ghfast.top/$assetUrl", "https://gh-proxy.com/$assetUrl")
 
 # ── ① 包内清单：记 exe 的 sha256，用于「这个包有没有被换过」自检 ──
 $exeItem = Get-Item -LiteralPath $exe
@@ -137,6 +140,22 @@ if ((Get-FileHash -LiteralPath $verify -Algorithm SHA256).Hash.ToLowerInvariant(
 
 if ($Upload) {
     gh release create "v$Version" $zipPath $manifestPath --title "Laplacehub v$Version" --notes $Notes
+
+    # ── Gitee 同步：包 + 清单，国内直连的两件事，缺一件都白搭 ──
+    # 包不传 → manifest 里的 gitee 直链 404，自更新退到 ghfast/gh-proxy；
+    # 清单不传 → 国内无代理用户连「检查更新」都点不动（主地址在 GitHub），连兜底都走不到。
+    if ($env:GITEE_TOKEN) {
+        try {
+            & (Join-Path $PSScriptRoot '上传Gitee.ps1') -Version $Version -Repo 'nikke_laplacehub' `
+                -PartsDir $releaseRoot -Include 'Laplacehub-v*.zip' -Tag "v$Version"
+        } catch {
+            Write-Host "⚠ Gitee 包上传失败（清单仍会推，只是国内会退到 ghfast/gh-proxy）：$($_.Exception.Message)" -ForegroundColor Yellow
+        }
+        & (Join-Path $PSScriptRoot '上传清单.ps1') -File $manifestPath -Repo 'nikke_laplacehub'
+    } else {
+        Write-Host '⚠ 未设置 GITEE_TOKEN：这一次只发了 GitHub，国内用户要走 ghfast/gh-proxy 兜底。' -ForegroundColor Yellow
+        Write-Host "   补发：`$env:GITEE_TOKEN='<令牌>'; pwsh -File src\scripts\上传清单.ps1 -File `"$manifestPath`""
+    }
 } else {
     Write-Host "未上传；加 -Upload 用 gh 创建 release（zip + 发布清单两份资产）。" -ForegroundColor Yellow
 }

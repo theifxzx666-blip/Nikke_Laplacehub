@@ -15,6 +15,9 @@ param(
     [string]$OutDir = '',
     [string]$WorkDir = '',
     [string]$ReleaseBaseUrl = '',
+    [string]$GiteeRepo = 'nikke-client',
+    [string]$GiteeTag = '',
+    [int]$GiteePartMB = 95,
     [switch]$KeepStage
 )
 
@@ -114,6 +117,54 @@ Log "压缩客户端包（这一步最慢）…"
 $baseItem = Get-Item -LiteralPath $baseZip
 Log ("客户端包：{0}（{1} MB，sha256 {2}）" -f $baseZip, [math]::Round($baseItem.Length / 1MB, 1), (Get-FileHash -LiteralPath $baseZip -Algorithm SHA256).Hash.Substring(0, 16))
 
+# ---------- 7.5 Gitee 分卷（单附件 ≤100 MB、单仓附件 ≤1 GB）----------
+# 为什么在打包时切：Gitee 直链是国内用户的主力源，830 MB 整包传不上去；切卷必须与清单同批生成，
+# 否则清单里的 sha256 和实际分卷对不上，安装会在「拼接后整包校验」才失败。
+$parts = @()
+$giteeBase = ''
+if ($GiteeRepo) {
+    if (-not $GiteeTag) { $GiteeTag = $Version }
+    $giteeDir = Join-Path $OutDir 'gitee'
+    New-Item -ItemType Directory -Path $giteeDir -Force | Out-Null
+    $partSize = [int64]$GiteePartMB * 1MB
+    $expect = [int][math]::Ceiling($baseItem.Length / $partSize)
+    $existing = @(Get-ChildItem -LiteralPath $giteeDir -Filter "client-base-$Version.zip.0*" -ErrorAction SilentlyContinue | Sort-Object Name)
+    if ($existing.Count -ne $expect) {
+        Get-ChildItem -LiteralPath $giteeDir -Filter "client-base-*.zip.0*" -ErrorAction SilentlyContinue | Remove-Item -Force
+        $in = [System.IO.File]::OpenRead($baseZip)
+        try {
+            $buf = New-Object byte[] $partSize
+            for ($i = 0; $i -lt $expect; $i++) {
+                $name = "client-base-$Version.zip.{0:D3}" -f ($i + 1)
+                $dst = Join-Path $giteeDir $name
+                $out = [System.IO.File]::Create($dst)
+                try {
+                    $remain = [math]::Min($partSize, $baseItem.Length - $i * $partSize)
+                    while ($remain -gt 0) {
+                        $read = $in.Read($buf, 0, [int][math]::Min([int64]$buf.Length, $remain))
+                        if ($read -le 0) { break }
+                        $out.Write($buf, 0, $read)
+                        $remain -= $read
+                    }
+                } finally { $out.Dispose() }
+                Log ("分卷 {0}（{1} MB）" -f $name, [math]::Round((Get-Item -LiteralPath $dst).Length / 1MB, 1))
+            }
+        } finally { $in.Dispose() }
+    } else {
+        Log ("复用已切好的 {0} 个分卷：{1}" -f $existing.Count, $giteeDir)
+    }
+
+    $parts = @(Get-ChildItem -LiteralPath $giteeDir -Filter "client-base-$Version.zip.0*" | Sort-Object Name | ForEach-Object {
+        [pscustomobject]@{
+            url    = "https://gitee.com/kabosu666/$GiteeRepo/releases/download/$GiteeTag/$($_.Name)"
+            size   = $_.Length
+            sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+        }
+    })
+    $giteeBase = "https://gitee.com/kabosu666/$GiteeRepo/releases/download/$GiteeTag/client-base-$Version.zip.001"
+    Log ("Gitee 直链基址：{0}（{1} 卷）" -f $giteeBase, $parts.Count)
+}
+
 # ---------- 6. 适配补丁包 ----------
 $patchStage = Join-Path $WorkDir "patches-$Version"
 if (Test-Path -LiteralPath $patchStage) { Remove-Item -LiteralPath $patchStage -Recurse -Force }
@@ -192,27 +243,35 @@ if ($prevJson) {
 }
 
 # ---------- 8. 客户端 manifest ----------
+# 主源写 Gitee（国内直连、免代理），GitHub 由 mirrorRules 兜底；base/files/patches 三处共用一条规则。
+$giteeReleaseRoot = "https://gitee.com/kabosu666/$GiteeRepo/releases/download/$GiteeTag"
+$primaryRoot = $(if ($giteeBase) { $giteeReleaseRoot } else { $ReleaseBaseUrl })
+$mirrorRules = @()
+if ($giteeBase) { $mirrorRules = @([pscustomobject]@{ from = "$giteeReleaseRoot/"; to = "$ReleaseBaseUrl/" }) }
+
 $manifestObj = [pscustomobject]@{
     schema   = 1
     product  = 'laplacehub-client'
     version  = $Version
     root     = 'NIKKE'
     base     = [pscustomobject]@{
-        url    = "$ReleaseBaseUrl/client-base-$Version.zip"
+        url    = $(if ($giteeBase) { $giteeBase } else { "$ReleaseBaseUrl/client-base-$Version.zip" })
         size   = $baseItem.Length
         sha256 = (Get-FileHash -LiteralPath $baseZip -Algorithm SHA256).Hash.ToLowerInvariant()
+        parts  = $parts
     }
     files    = [pscustomobject]@{
-        url    = "$ReleaseBaseUrl/client-files-$Version.json"
+        url    = "$primaryRoot/client-files-$Version.json"
         sha256 = (Get-FileHash -LiteralPath $filesJson -Algorithm SHA256).Hash.ToLowerInvariant()
     }
     patches  = [pscustomobject]@{
-        url    = "$ReleaseBaseUrl/client-patches-$Version.zip"
+        url    = "$primaryRoot/client-patches-$Version.zip"
         size   = (Get-Item -LiteralPath $patchZip).Length
         sha256 = (Get-FileHash -LiteralPath $patchZip -Algorithm SHA256).Hash.ToLowerInvariant()
     }
-    deltas   = $deltas
-    mirrors  = @('https://ghfast.top/', 'https://gh-proxy.com/')
+    deltas      = $deltas
+    mirrors     = @('https://ghfast.top/', 'https://gh-proxy.com/')
+    mirrorRules = $mirrorRules
 }
 $manifestPath = Join-Path $OutDir 'client-manifest.json'
 [System.IO.File]::WriteAllText($manifestPath, ($manifestObj | ConvertTo-Json -Depth 6), (New-Object System.Text.UTF8Encoding($false)))

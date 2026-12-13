@@ -33,7 +33,11 @@ public static class NetProxy
     [
         "ghfast.top", "gh-proxy.com", "ghproxy.net", "hub.gitmirror.com",
         "mirror.ghproxy.com", "gh.api.99988866.xyz", "gitclone.com",
-        "gitee.com", "gitee.io", "jsdelivr.net"
+        "gitee.com", "gitee.io", "jsdelivr.net",
+        // Gitee 的 raw 会 302 到 raw.giteeusercontent.com（带签名、短时效），
+        // 发行版附件会 302 到 foruda.gitee.com（已被上面的 gitee.com 子域规则覆盖）。
+        // 少了这条，配了代理的机器就是「首页直连、真正下数据又被代理接管」。
+        "giteeusercontent.com"
     ];
 
     static readonly TimeSpan CacheTtl = TimeSpan.FromSeconds(60);

@@ -19,6 +19,12 @@ public sealed class ServerManifest
     public List<string> KeepExisting { get; set; } = new();
     public List<ClientPart> Parts { get; set; } = new();
     public List<string> Mirrors { get; set; } = new();
+
+    /// <summary>
+    /// 下载源改写规则（主源 → 备用源）。此前 <see cref="Mirrors"/> 是死字段——分卷安装只传 Parts，
+    /// 从不读镜像；现在由 <see cref="MirrorRules"/> 展开，逐卷生效。
+    /// </summary>
+    public List<MirrorRule> MirrorRules { get; set; } = new();
 }
 
 public enum ServerPackageStatus { NotInstalled, Installed, UpdateAvailable, Unknown }
@@ -51,18 +57,39 @@ public static class ServerPackageManager
 
     public static async Task<ServerManifest> LoadManifestAsync(AppConfig cfg, CancellationToken ct)
     {
-        var url = cfg.ServerManifestUrl;
-        if (string.IsNullOrWhiteSpace(url)) throw new InvalidOperationException("ServerManifestUrl 未配置");
-        string text;
-        if (SelfUpdateChecker.TryLocalPath(url, out var path)) text = await File.ReadAllTextAsync(path, ct);
-        else
+        var urls = MirrorRules.Urls(cfg.ServerManifestUrl, cfg.ServerManifestUrls);
+        if (urls.Count == 0) throw new InvalidOperationException("ServerManifestUrl 未配置");
+
+        // 多个源逐个试：Gitee raw 副本在前，GitHub 兜底。任何一个 404/超时都只换下一条，
+        // 不能像以前那样一条源失败就把整页判成「服务端状态未知」。
+        Exception? last = null;
+        ServerManifest? best = null;
+        foreach (var url in urls)
         {
-            using var resp = await Http.GetAsync(url, ct);
-            resp.EnsureSuccessStatusCode();
-            text = await resp.Content.ReadAsStringAsync(ct);
+            string text;
+            try
+            {
+                if (SelfUpdateChecker.TryLocalPath(url, out var path)) text = await System.IO.File.ReadAllTextAsync(path, ct);
+                else
+                {
+                    using var resp = await Http.GetAsync(url, ct);
+                    resp.EnsureSuccessStatusCode();
+                    text = await resp.Content.ReadAsStringAsync(ct);
+                }
+
+                // Gitee raw 副本可能带 BOM；JsonSerializer 见到 U+FEFF 会直接报错
+                var m = JsonSerializer.Deserialize<ServerManifest>(RemoteTextLoader.StripBom(text), JsonOpt)
+                        ?? throw new InvalidOperationException("server-manifest.json 解析失败");
+
+                // 同客户端：镜像副本可能滞后，取版本高的那份，避免「Gitee 副本没更新 → 显示已装最新」
+                if (best is null || CompareVersion(m.Version, best.Version) > 0) best = m;
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex) { last = ex; }
         }
-        return JsonSerializer.Deserialize<ServerManifest>(text, JsonOpt)
-               ?? throw new InvalidOperationException("server-manifest.json 解析失败");
+
+        if (best is not null) return best;
+        throw new InvalidOperationException($"server-manifest.json 获取失败（{urls.Count} 个源都不可用）：{last?.Message}", last);
     }
 
     public static async Task<ServerPackageState> CheckAsync(AppConfig cfg, CancellationToken ct)
@@ -192,7 +219,7 @@ public static class ServerPackageManager
             Size = m.TotalSize,
             Sha256 = m.Sha256,
             Parts = m.Parts
-        }, "server-" + m.Version, log, progress, ct);
+        }, "server-" + m.Version, log, progress, ct, m.MirrorRules);
 
         var stage = Path.Combine(Path.GetTempPath(), "Laplacehub-update", "server-extract-" + m.Version);
         if (Directory.Exists(stage)) Directory.Delete(stage, true);
@@ -288,6 +315,13 @@ public static class ServerPackageManager
             Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
             File.Copy(file, dest, true);
         }
+    }
+
+    /// <summary>清单版本比较：能解析成 Version 就按版本，否则退回字符串比较（"?" 等异常值不会抛）。</summary>
+    static int CompareVersion(string a, string b)
+    {
+        if (Version.TryParse(a, out var va) && Version.TryParse(b, out var vb)) return va.CompareTo(vb);
+        return string.Compare(a, b, StringComparison.OrdinalIgnoreCase);
     }
 
     static void WriteStamp(string target, ServerManifest m)

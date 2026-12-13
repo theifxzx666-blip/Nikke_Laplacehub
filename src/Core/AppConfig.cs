@@ -59,6 +59,18 @@ public sealed class AppConfig
     /// <summary>工作台自身更新的 manifest 地址；支持 https 和 file:// 本地测试。</summary>
     public string SelfUpdateManifestUrl { get; set; } = SelfUpdateChecker.DefaultManifestUrl;
 
+    /// <summary>
+    /// 自更新清单的国内副本（Gitee raw）。语义同 <see cref="ClientManifestUrls"/>：这里列的在先。
+    ///
+    /// 与另两个资源不同，自更新清单的主地址是 <c>releases/latest/download/manifest.json</c>——
+    /// 它随每个发行版变路径，国内 raw 副本没法用固定路径偷偷落后（发布脚本每次覆盖同一个 manifests/manifest.json），
+    /// 所以副本可以放第一顺位；拿到副本后仍会向主地址探一次，版本更高的那份才算数。
+    /// </summary>
+    public string[] SelfManifestUrls { get; set; } = new[]
+    {
+        "https://gitee.com/kabosu666/nikke_laplacehub/raw/master/manifests/manifest.json"
+    };
+
     /// <summary>启动时自动检查工作台更新。</summary>
     public bool SelfUpdateAutoCheck { get; set; } = true;
 
@@ -82,6 +94,21 @@ public sealed class AppConfig
     /// <summary>私服客户端分发包 manifest；支持 file:// 沙箱。</summary>
     public string ClientManifestUrl { get; set; } =
         "https://github.com/theifxzx666-blip/Nikke_Laplacehub/releases/download/client-154.8.6/client-manifest.json";
+
+    /// <summary>
+    /// 客户端清单的优先镜像（放 Gitee raw 副本）。顺序：这里列的在先，<see cref="ClientManifestUrl"/> 兜底。
+    /// 404/超时自动换下一条；主地址是 file:// 沙箱时不掺镜像。
+    /// </summary>
+    public string[] ClientManifestUrls { get; set; } = new[]
+    {
+        "https://gitee.com/kabosu666/nikke-client/raw/master/manifests/client-manifest.json"
+    };
+
+    /// <summary>服务端清单的优先镜像；语义同 <see cref="ClientManifestUrls"/>。</summary>
+    public string[] ServerManifestUrls { get; set; } = new[]
+    {
+        "https://gitee.com/kabosu666/nikke_-epine-ips/raw/master/manifests/server-manifest.json"
+    };
 
     public string[] PrivateHosts { get; set; } = DefaultHosts();
 

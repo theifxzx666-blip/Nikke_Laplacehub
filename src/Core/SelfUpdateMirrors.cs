@@ -32,6 +32,8 @@ public static class SelfUpdateMirrors
                 "ghfast.top" => "ghfast",
                 "gh-proxy.com" => "gh-proxy",
                 "ghproxy.net" => "ghproxy",
+                "gitee.com" => "gitee 直连",
+                "raw.giteeusercontent.com" => "gitee 直连",
                 _ => host
             };
         }
