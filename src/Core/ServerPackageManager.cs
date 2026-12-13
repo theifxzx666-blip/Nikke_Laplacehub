@@ -207,6 +207,16 @@ public static class ServerPackageManager
 
         ServerProcess.Stop(target);
         string? bak = null;
+
+        // 0 字节的 epinelps.db 不是存档，是服务端启动崩过、SQLite 在「库不存在」时开出来的空壳。
+        // 它在 BuiltInKeep 里，若照常保留，新包带的种子库永远进不来 —— 崩过的机器点「修复」也起不来。
+        // 判据只认「文件在且长度 0」：真有内容的库（启动成功过）一律保留。
+        var emptyDb = Path.Combine(target, "epinelps.db");
+        var dropEmptyDb = IsEmptyDbFile(emptyDb);
+        if (dropEmptyDb)
+            log?.Invoke(LauncherLogLevel.Warn, "UPD-5010", "WRN",
+                "现有 epinelps.db 是 0 字节空壳（上次启动失败留下的），将换成包内的种子库");
+
         if (Directory.Exists(target))
         {
             bak = target + ".bak-" + stamp;
@@ -233,10 +243,7 @@ public static class ServerPackageManager
 
         // 备份是把整个目录移走的，移完之后 target 里已经什么都没有了。
         // 所以保留文件必须在覆盖前从备份里放回来，否则名单形同虚设 —— 存档/密钥会被包里的空档覆盖。
-        var keep = m.KeepExisting
-            .Concat(BuiltInKeep)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
+        var keep = EffectiveKeep(m.KeepExisting.Concat(BuiltInKeep), dropEmptyDb);
         if (bak is not null && keep.Count > 0)
             await Task.Run(() => RestoreKept(bak, target, keep), ct);
 
@@ -245,6 +252,23 @@ public static class ServerPackageManager
         try { Directory.Delete(stage, true); } catch (Exception ex) { LogService.Current?.Warn("清理暂存目录失败：" + ex.Message); }
     }
 
+
+    /// <summary>0 字节 = 只被 SQLite 摸过、没建过表的空壳（启动失败会留下这种东西）。</summary>
+    public static bool IsEmptyDbFile(string path) =>
+        File.Exists(path) && new FileInfo(path).Length == 0;
+
+    /// <summary>
+    /// 重装时要从备份里拿回来的文件名。去重后按需剔掉 epinelps.db ——
+    /// 空壳留着会让包内种子库复制不进去（CopyDirOverlay 见目标已存在且名单里有它就跳过）。
+    /// </summary>
+    public static List<string> EffectiveKeep(IEnumerable<string> names, bool dropEmptyDb)
+    {
+        return names
+            .Where(n => !string.IsNullOrWhiteSpace(n))
+            .Where(n => !(dropEmptyDb && string.Equals(n, "epinelps.db", StringComparison.OrdinalIgnoreCase)))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
     /// <summary>按文件名把备份里要保留的文件放回目标目录（保持相对层级）。</summary>
     static void RestoreKept(string backup, string target, List<string> keep)
     {
