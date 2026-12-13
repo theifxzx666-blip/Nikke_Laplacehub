@@ -1573,3 +1573,50 @@ DSH 侧把剩余待办收到只剩 B13（MVVM 切片）与 B14（签名/arm64）
 - `dotnet build -warnaserror` 0/0；`dotnet test` **247** 通过（原 223 + 24）；`架构体检 --gate` 通过。
 - 本机实跑 `Laplacehub.exe --env-fix hosts`：区块 15 条 + `43.174.108.150 cloud.nikke-kr.com`，注释为纯 ASCII；`cloud` 的证书实测 `CN=DigiCert Secure Site OV G5 ...`（不是 EpinelPS）。
 - 处置包重建：`20_交付\NIKKE私服连线-对面处置包-20261213.zip`（4 文件 20 KB，回读校验通过）。
+
+
+## 2026-12-13 21:50 · hosts 从「钉一个 IP」改成「按本机网络逐域名选优」（1.40.14）
+
+用户给了社区工具 `beijie318/nikke-hosts-tool`，要求「按设备网络分配最优 host，同时适配私服与国际服」。读源码对照后，我们原来的做法有两个硬伤：**所有 lobby 共用一个 IP**、**只测 TCP 通不通**。社区工具的两个数据点是决定性的 ——「延迟 64 ms 的节点只有 819 KB/s，170 ms 的反而 6.7 MB/s」、「18.65.x 那批证书 2023-07 就过期了，选了会能启动、能选服、登录时 TLS 直接抛错」。
+
+### 判据（三样，缺一不可）
+
+| 判据 | 做法 | 为什么 |
+| :--- | :--- | :--- |
+| 延迟 | TCP 443 **预热 1 次**再测 4 次取最优 | 不预热含路由/缓存未命中，实测虚高 50%~100% |
+| 证书 | SAN 匹配 + 严格链 + 有效期，**并排除签发者 EpinelPS** | 我们装了私服根证书，私服那张链是验得过的；不排除就会把私服地址当 CDN 选出来 → 500 空包 |
+| 吞吐 | 2 MB 采样两次取最好，**只对资源域名** | 延迟低 ≠ 下得动；两次取最好是为了挡瞬时卡顿 |
+
+排序：证书过关才算候选 → 有吞吐按吞吐降序 → 否则按延迟升序。**不能加权**（加权还会选 64ms/819KB 那个）。
+
+### 私服特有的三个坑（这一版全踩了）
+
+1. **`Enable` 必须连官服区块一起摘**。官服区块里是 `*-match.nikke-kr.com`，它不在 `PrivateHosts` 里，`ShadowConflicts` 的「同名」判据管不到。留着就是「lobby→127.0.0.1、match→公网」，表现是登录后立刻断线，而 hosts 看着全绿。
+2. **检测到代理就不钉 cloud 行**。钉了域名在本地就解析完，请求根本不进代理：同机同文件直连 0.3 MB/s、走代理 4.9 MB/s（16 倍）。所以 `CloudCdn.Resolve` 返回 `Source="proxy"`、`Ip=""`（不写行），`EnvCheck` 与 `envReady` 必须同步认这个状态 —— 否则体检天天报「没指向真 CDN」，用户会去乱改。
+3. **私服的 cloud 不测吞吐**。它只用来拿 pck 清单 / catalogue（几百字节到几十 MB）；**真正 28 GB 资源走 `sg-gamenative*.file.myqcloud.com`（腾讯云），那个域名由游戏自己解析，hosts 改不到**。在 cloud 上测吞吐是测一条用不上的链路，还要多等 20~70 秒。私服的 cloud 走 `withSpeed:false`，点「玩私服」仍是秒级。
+
+### 代码落点
+
+| 文件 | 改法 |
+| :--- | :--- |
+| `src/Core/HostCatalog.cs` | **新建**。按域名分组的候选池（内置 17 条 + `HostSeeds` 用户追加 + DNS + hosts 现有）；`IntlTargets` 标 role（cdn/gateway/main）；测速路径表（会失效，靠 Range 探活） |
+| `src/Core/HostPlan.cs` | **新建**。`LatencyAsync` / `TlsAsync` / `ThroughputAsync` / `Rank` / `Build` / 缓存（`host-plan.json`，12 小时 TTL，命中时仍做一次 TCP 连通验证） |
+| `src/Core/HostsManager.cs` | `Enable` 改成 `StripOfficial(StripBlock(...))`；新增 `BuildOfficialBlock`（每域名一行、ASCII-only）、`EnableOfficial(cfg, HostPlan)`、`OfficialDomains()`；`IsBlockCurrent` 排除官服区块（否则每次点都判「有变」重写） |
+| `src/Core/CloudCdn.cs` | `Resolve` 加两条：代理分支（`Source="proxy"`）、实测选优分支（`Source="picked"`）；`AutoPickCdn=false` 时仍走老的候选顺序 |
+| `src/Core/AppConfig.cs` | 新增 `HostSeeds` / `HostPlanCacheHours`(12) / `AutoPickCdn`(true) |
+| `src/Views/HostsWindow.cs` | 「测速选优」按钮 + 只读结果区（最优 IP/延迟/速度/证书 + 淘汰候选前三条 + 代理提示）；`LH_HOST_PLAN_AUTO` 配合截图验收 |
+| `src/App.xaml.cs` | 隐藏 CLI：`--host-plan [--intl]`（输出 `proxy=` / `resolve=` / 候选表）、`--ui hosts`（配 `LH_WINDOW_SHOT` 截图） |
+| `tests/.../HostPlanTests.cs` | **新建** 16 条：吞吐优先于延迟、证书不过关不选、官服区块每域名独立 IP、区块 ASCII-only、用户候选只追加不覆盖 |
+
+### 会新增的条目（用户会问）
+
+- **私服区块：不变**。仍是 13 条 `127.0.0.1` + `cloud`（代理模式下连 cloud 都不写 = 13 条）。
+- **官服区块：6 → 14 条**。原来只写 6 个 lobby，现在写 6 lobby + 6 match + cloud + cos-dev，每条各自的实测 IP。切回私服时整段摘掉，不留残留。
+
+### 验证
+
+- `dotnet build -warnaserror` 0/0；`dotnet test` **269**（原 253 + 16）；`架构体检 --gate` 通过。
+- 本机 `--host-plan --intl` 实跑：**17/17 域名选到可用 IP**；`cloud` 6 个候选全部证书 OK，当天直连都只有 0.2~0.6 MB/s。
+- 本机（有代理）`resolve=source=proxy ip=(不写)` —— 代理分支生效，hosts 不钉。
+- `--ui hosts` + `LH_HOST_PLAN_AUTO=1` 截图验收：工具栏 6 个按钮不挤、结果区正常滚动。
+- **「最优」只能是「当下最优」**：同一个 `43.174.12.42` 半小时内 96ms/0.2 → 48ms/0.6。缓存 12 小时就是要它过期。
