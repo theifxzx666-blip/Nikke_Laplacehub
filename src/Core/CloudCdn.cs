@@ -58,7 +58,18 @@ public static class CloudCdn
         if (string.IsNullOrWhiteSpace(ip)) return false;
         var v = ip.Trim();
         if (IsLoopback(v)) return false;
-        return !(v.StartsWith("0.", StringComparison.Ordinal) || v is "::" or "::0");
+        if (v.StartsWith("0.", StringComparison.Ordinal) || v is "::" or "::0") return false;
+
+        // IPv6 不可路由段：fe80::/10 链路本地（连公网要 scope id，写 hosts 必然废）、
+        // fc00::/7 ULA 私有网、::ffff:x.x.x.x 映射写法（语义混乱，让 v4 用它自己的写法）。
+        // DNS 的 AAAA 里混进这些时直接剔掉，别浪费一次探测。
+        if (v.Contains(':'))
+        {
+            var s = v.ToLowerInvariant();
+            if (s.StartsWith("fe8") || s.StartsWith("fe9") || s.StartsWith("fea") || s.StartsWith("feb") ||
+                s.StartsWith("fc") || s.StartsWith("fd") || s.StartsWith("::ffff:")) return false;
+        }
+        return true;
     }
 
     /// <summary>签发者是不是我们自己的私服 CA。是 → 这个地址不能当 CDN 用。</summary>

@@ -212,6 +212,48 @@ public class HostPlanTests
         Assert.Equal(2, filtered.Count);
     }
 
+    // ---------------------------------------------------------------- IPv6
+
+    [Fact]
+    public void IsUsable_IPv6_公网放行_私有与链路本地剔除()
+    {
+        // 公网 v6（GUA）必须放行 —— 选优要能选它
+        Assert.True(CloudCdn.IsUsable("240e:1234:abcd::16"));
+        Assert.True(CloudCdn.IsUsable("2606:4700:3037::6815:2ba9"));
+
+        // 回环 / 全零 / 链路本地 / ULA / v4 映射：全部剔除
+        Assert.False(CloudCdn.IsUsable("::1"));
+        Assert.False(CloudCdn.IsUsable("::"));
+        Assert.False(CloudCdn.IsUsable("fe80::1"));
+        Assert.False(CloudCdn.IsUsable("fd12:3456::1"));
+        Assert.False(CloudCdn.IsUsable("::ffff:43.174.12.42"));
+        Assert.False(CloudCdn.IsUsable(""));
+        Assert.False(CloudCdn.IsUsable(null));
+    }
+
+    [Fact]
+    public void NewTcp_按地址字面量选协议族()
+    {
+        using var v6 = HostPlanBuilder.NewTcp("240e:1234:abcd::16");
+        Assert.Equal(System.Net.Sockets.AddressFamily.InterNetworkV6, v6.Client.AddressFamily);
+
+        using var v4 = HostPlanBuilder.NewTcp("43.174.12.42");
+        Assert.Equal(System.Net.Sockets.AddressFamily.InterNetwork, v4.Client.AddressFamily);
+    }
+
+    [Fact]
+    public void BuildOfficialBlock_IPv6行也是合法hosts行()
+    {
+        var block = HostsManager.BuildOfficialBlock(
+            new[] { "jp-lobby.nikke-kr.com", "cloud.nikke-kr.com" },
+            d => d.Contains("cloud") ? "240e:1234:abcd::16" : "43.174.250.69");
+
+        Assert.Contains("240e:1234:abcd::16\tcloud.nikke-kr.com", block);
+        Assert.Contains("43.174.250.69\tjp-lobby.nikke-kr.com", block);
+        // hosts 用 Latin1 读写 —— v6 冒号也是 ASCII，天然安全
+        Assert.All(block, l => Assert.All(l, ch => Assert.True(ch < 128, $"非 ASCII：{l}")));
+    }
+
     // ---------------------------------------------------------------- 计划对象
 
     [Fact]

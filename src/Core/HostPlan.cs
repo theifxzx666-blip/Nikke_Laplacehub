@@ -321,6 +321,13 @@ public static class HostPlanBuilder
 
     // ------------------------------------------------------------------ 测量
 
+    /// <summary>
+    /// 按地址字面量建 socket：IPv6 字面量必须显式用 v6 协议族 ——
+    /// 无参 <see cref="TcpClient"/> 默认 v4，拿去连 v6 地址只会得到「地址族不匹配」。
+    /// </summary>
+    public static TcpClient NewTcp(string ip) => new(
+        ip.Contains(':') ? AddressFamily.InterNetworkV6 : AddressFamily.InterNetwork);
+
     /// <summary>TCP 443 建连耗时（毫秒，取最优）。预热 1 次丢弃，避免冷启动虚高。</summary>
     public static async Task<int?> LatencyAsync(string ip, int port = 443, CancellationToken ct = default)
     {
@@ -330,7 +337,7 @@ public static class HostPlanBuilder
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             cts.CancelAfter(ConnectTimeout);
 
-            using var tcp = new TcpClient();
+            using var tcp = NewTcp(ip);
             var sw = Stopwatch.StartNew();
             try
             {
@@ -367,7 +374,7 @@ public static class HostPlanBuilder
         X509Certificate2? cert = null;
         try
         {
-            using var tcp = new TcpClient();
+            using var tcp = NewTcp(ip);
             await tcp.ConnectAsync(ip, 443, cts.Token).ConfigureAwait(false);
 
             using var ssl = new SslStream(tcp.GetStream(), false, (_, c, _, _) =>
@@ -452,7 +459,7 @@ public static class HostPlanBuilder
 
         try
         {
-            using var tcp = new TcpClient();
+            using var tcp = NewTcp(ip);
             await tcp.ConnectAsync(ip, 443, cts.Token).ConfigureAwait(false);
 
             using var ssl = new SslStream(tcp.GetStream(), false, (_, _, _, _) => true);
@@ -556,7 +563,7 @@ public static class HostPlanBuilder
         try
         {
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(6));
-            using var tcp = new TcpClient();
+            using var tcp = NewTcp(ip);
             tcp.ConnectAsync(ip, 443, cts.Token).GetAwaiter().GetResult();
 
             using var ssl = new SslStream(tcp.GetStream(), false, (_, _, _, _) => true);
@@ -673,15 +680,21 @@ public static class HostPlanBuilder
         return dn.Length > 40 ? dn[..40] : dn;
     }
 
+    /// <summary>
+    /// 本机 DNS 给的地址也当候选（DNS 没被污染时它给的通常就是最近节点）。
+    /// 2026-12-13 起连 AAAA（IPv6）一起收 —— 但 v4 排前面：
+    /// 本机没有 v6 出口时（_tunnelled 网络很常见），拿 v6 去探测速路径只会白等 6 秒。
+    /// </summary>
     static string[] SafeDns(string domain)
     {
         try
         {
             return Dns.GetHostAddresses(domain)
-                .Where(a => a.AddressFamily == AddressFamily.InterNetwork)
+                .Where(a => a.AddressFamily is AddressFamily.InterNetwork or AddressFamily.InterNetworkV6)
                 .Select(a => a.ToString())
                 .Where(CloudCdn.IsUsable)
                 .Distinct()
+                .OrderBy(ip => ip.Contains(':') ? 1 : 0)   // v4 优先
                 .ToArray();
         }
         catch (Exception ex)

@@ -112,7 +112,9 @@ public partial class App : Application
                     ? $"source={pin.Source} ip={(pin.Ip.Length == 0 ? "(不写)" : pin.Ip)} {pin.Detail}"
                     : "null（探不到可用地址，只写 lobby 段）"));
 
-                var plan = HostPlanBuilder.Build(targets, cfg, s => lines.Add("log " + s), withSpeed: true);
+                // CLI 是排障入口：必须看到本机此刻的真实线路，不认 12 小时缓存。
+                var plan = HostPlanBuilder.Build(targets, cfg, s => lines.Add("log " + s), withSpeed: true,
+                    allowCache: false);
                 lines.Add("verdict=" + plan.Verdict);
                 foreach (var p in plan.Picks)
                 {

@@ -20,6 +20,7 @@ public sealed class HostsWindow : Window
 {
     readonly TextBox _editor = new();
     readonly TextBox _plan = new();
+    readonly ProgressBar _bar = new() { Height = 4, Minimum = 0, Maximum = 100, Visibility = Visibility.Collapsed };
     Button _planButton = new();
     readonly TextBlock _state = new() { FontSize = UiMetrics.F11_5, Opacity = 0.7, VerticalAlignment = VerticalAlignment.Center };
     readonly TextBlock _path = new() { FontSize = UiMetrics.F11, Opacity = 0.78, TextTrimming = TextTrimming.CharacterEllipsis };
@@ -143,7 +144,12 @@ public sealed class HostsWindow : Window
         _plan.Padding = new Thickness(8, 6, 8, 6);
         _plan.Margin = new Thickness(0, 10, 0, 0);
         _plan.Visibility = Visibility.Collapsed;
-        var planBox = new Border { CornerRadius = new CornerRadius(UiMetrics.R8), Child = _plan, ClipToBounds = true };
+        // 进度条贴在结果框上方：测速时按「已完成域名数」推进，完成一条亮一格
+        _bar.SetResourceReference(Control.ForegroundProperty, "AccentBrush");
+        _bar.SetResourceReference(Control.BackgroundProperty, "GlassStrong");
+        _bar.Margin = new Thickness(0, 10, 0, 6);
+        var planStack = new StackPanel { Children = { _bar, _plan } };
+        var planBox = new Border { CornerRadius = new CornerRadius(UiMetrics.R8), Child = planStack, ClipToBounds = true };
         Grid.SetRow(planBox, 3);
         root.Children.Add(planBox);
 
@@ -233,7 +239,7 @@ public sealed class HostsWindow : Window
         catch (Exception ex)
         {
             _state.Text = "读取失败：" + ex.Message;
-            AppServices.Log.Error("读取 hosts 失败：" + ex.Message, "HOST-1001", "failed to read hosts");
+            LogService.Current?.Error("读取 hosts 失败：" + ex.Message, "HOST-1001", "failed to read hosts");
         }
     }
 
@@ -242,13 +248,13 @@ public sealed class HostsWindow : Window
         try
         {
             var path = HostsManager.Backup("_ui");
-            AppServices.Log.Success("hosts 已备份：" + Path.GetFileName(path), "hosts backed up");
+            LogService.Current?.Success("hosts 已备份：" + Path.GetFileName(path), "hosts backed up");
             OpLog.Add("备份 hosts", true, Path.GetFileName(path));
             _state.Text = "已备份 → " + Path.GetFileName(path);
         }
         catch (Exception ex)
         {
-            AppServices.Log.Error("备份 hosts 失败：" + ex.Message, "HOST-1002", "hosts backup failed");
+            LogService.Current?.Error("备份 hosts 失败：" + ex.Message, "HOST-1002", "hosts backup failed");
             _state.Text = "备份失败：" + ex.Message;
         }
     }
@@ -267,14 +273,14 @@ public sealed class HostsWindow : Window
 
         if (ok)
         {
-            AppServices.Log.Success($"hosts 已保存（备份 {Path.GetFileName(msg)}）", "hosts saved");
+            LogService.Current?.Success($"hosts 已保存（备份 {Path.GetFileName(msg)}）", "hosts saved");
             OpLog.Add("保存 hosts", true, Path.GetFileName(msg));
             _state.Text = "已保存 · 备份 " + Path.GetFileName(msg) + " · DNS 已刷新";
             Reload();
         }
         else
         {
-            AppServices.Log.Error(msg, "HOST-1003", "hosts save failed");
+            LogService.Current?.Error(msg, "HOST-1003", "hosts save failed");
             OpLog.Add("保存 hosts", false, msg);
             _state.Text = msg;
         }
@@ -293,32 +299,65 @@ public sealed class HostsWindow : Window
     {
         _planButton.IsEnabled = false;
         _plan.Visibility = Visibility.Visible;
-        _plan.Text = "正在测速…\r\n\r\n每个候选都要做：1 次预热 + 4 次 TCP 延迟 + TLS 证书校验 + 2 次 2 MB 吞吐采样。\r\n首次约 10~30 秒，之后 12 小时内走缓存（1~2 秒）。测完直接写入 hosts。";
+        _bar.Visibility = Visibility.Visible;
+        _bar.Value = 0;
+        _plan.Text = "正在测速…\r\n\r\n每个候选都要做：1 次预热 + 4 次 TCP 延迟 + TLS 证书校验 + 2 次 2 MB 吞吐采样（仅资源域名）。\r\n本次为强制重测，不走 12 小时缓存；测完直接写入 hosts。";
+        _plan.ScrollToEnd();
         _state.Text = "测速中…";
 
         try
         {
             var cfg = ConfigStore.Load() ?? new AppConfig();
             var log = new List<string>();
+            var total = HostCatalog.IntlTargets.Count;
+            _bar.Maximum = total;
+
+            // 实时日志：log 回调来自后台线程，统一通过 Dispatcher 回 UI；
+            // 只保留尾部 40 行，文本框里往上滚会顶掉开头（完整日志在诊断包 host-plan.json）。
+            void AppendLive(string line)
+            {
+                _plan.Dispatcher.InvokeAsync(() =>
+                {
+                    _plan.AppendText(line.TrimEnd() + "\r\n");
+                    while (_plan.LineCount > 42) _plan.Text = _plan.Text[(_plan.Text.IndexOf('\n') + 1)..];
+                    _plan.ScrollToEnd();
+                });
+            }
+
+            // Progress 必须在 UI 线程构造 —— 写进 Task.Run 的 lambda 里构造时
+            // SyncContext.Current 为 null，回调会直接在线程池线程跑，一碰控件就是
+            // 「调用线程无法访问此对象」（2026-12-13 23:18 实测崩过一次）。
+            var progress = new Progress<string>(p =>
+            {
+                _bar.Value = Math.Min(_bar.Maximum, _bar.Value + 1);
+                AppendLive(p);
+            });
+
             var plan = await Task.Run(() => HostPlanBuilder.Build(
-                HostCatalog.IntlTargets, cfg, s => { lock (log) log.Add(s); }, withSpeed: true));
+                HostCatalog.IntlTargets, cfg,
+                s => { lock (log) log.Add(s); AppendLive(s); },
+                withSpeed: true,
+                allowCache: false,
+                progress: progress));
+
+            _bar.Value = _bar.Maximum;
 
             var sb = new StringBuilder();
-            sb.AppendLine($"选优结果 · {plan.At:MM-dd HH:mm} · {plan.Verdict}");
+            sb.AppendLine($"选优结果（强制重测）· {plan.At:MM-dd HH:mm} · {plan.Verdict}");
             sb.AppendLine();
-            sb.AppendLine($"{"域名",-30}{"最优 IP",-17}{"延迟",-8}{"速度",-11}{"证书"}");
+            sb.AppendLine($"{"域名",-30}{"最优 IP",-40}{"延迟",-8}{"速度",-11}{"证书"}");
             foreach (var p in plan.Picks)
             {
                 var best = p.Best;
                 var speed = best?.Kbps is { } k ? $"{k / 1024.0:N1} MB/s" : "-";
                 var ms = best?.LatencyMs is { } v ? v + "ms" : "-";
-                sb.AppendLine($"{p.Domain,-30}{best?.Ip ?? "无可用",-17}{ms,-8}{speed,-11}{best?.CertText ?? "-"}");
+                sb.AppendLine($"{p.Domain,-30}{best?.Ip ?? "无可用",-40}{ms,-8}{speed,-11}{best?.CertText ?? "-"}");
 
                 // 淘汰掉的也列出前三个 —— 「为什么没选它」比「选了谁」更能定位问题
                 foreach (var r in p.Rows.Where(r => !r.Usable).Take(3))
                 {
                     var rms = r.LatencyMs is { } m ? m + "ms" : "-";
-                    sb.AppendLine($"{"",-30}{r.Ip,-17}{rms,-8}{"-",-11}{r.CertText} {r.Note}");
+                    sb.AppendLine($"{"",-30}{r.Ip,-40}{rms,-8}{"-",-11}{r.CertText} {r.Note}");
                 }
             }
 
