@@ -57,6 +57,7 @@ public static class DiagnosticsService
         catch (Exception ex) { LogService.Current?.Warn("收指标失败：" + ex.Message); }
 
         AddServerLogs(zip);
+        AddConnectivity(zip);
         AddJson(zip, "jobs.json", JobManager.History);
         AddJson(zip, "config.redacted.json", RedactedConfig());
         AddJson(zip, "env.json", EnvironmentSnapshot());
@@ -73,11 +74,56 @@ public static class DiagnosticsService
             {
                 "client-patch.json 的 sodium.pubkeyHits=0 → 客户端用官方原版 libsodium，表现为「握手成功、登录后第一批加密包全 500」。",
                 "client-patch.json 与 server-crypto.json 的 sodium.sha16 不一致 → 两边不是同一把钥匙，同上。",
-                "版本问题看 versions.json；服务端退出原因看 server-logs/*.log；耗时看 metrics.jsonl。"
+                "版本问题看 versions.json；服务端退出原因看 server-logs/*.log；耗时看 metrics.jsonl。",
+                "游戏里弹「无法连线到服务器」先看 connectivity.json：域名没指向本机 → hosts 没写进去；指向本机但 TLS 失败 → 根证书或 443 没起来；两者都正常 → 看服务端有没有 Request starting 行。",
+                "server-logs 里若一条 Request starting 都没有，说明服务端请求行日志没开（appsettings 的 Microsoft.AspNetCore 压到 Warning 会连带压掉它）。"
             }
         });
 
         return target;
+    }
+
+    /// <summary>
+    /// 客户端 → 服务端这一层的快照：hosts 原文、每个私服域名的解析地址、443 的 TCP/TLS 实测、
+    /// 443 上实际出示的证书，以及服务端请求日志的开关状态。
+    ///
+    /// 「能启动私服、进游戏提示无法连线」这一类，服务端日志里往往一条请求都没有 ——
+    /// 光看日志分不清「客户端没发出去」还是「发出去了但没到本地」。这一份直接给答案。
+    /// </summary>
+    static void AddConnectivity(ZipArchive zip)
+    {
+        try
+        {
+            var cfg = ConfigStore.Load();
+            var hosts = cfg?.PrivateHosts ?? AppConfig.DefaultHosts();
+            var port = cfg?.ServerPort ?? 443;
+
+            var entry = zip.CreateEntry("hosts.txt", CompressionLevel.Optimal);
+            using (var writer = new StreamWriter(entry.Open(), new System.Text.UTF8Encoding(false)))
+                writer.Write(ConnectivityProbe.HostsText());
+
+            var probes = ConnectivityProbe.Probe(hosts, port);
+            AddJson(zip, "connectivity.json", new
+            {
+                port,
+                verdict = ConnectivityProbe.Verdict(probes),
+                hostsFile = ConnectivityProbe.HostsPath,
+                serverRequestLog = ServerPreflight.RequestLogState(cfg?.ServerDir),
+                hosts = probes.Select(p => new
+                {
+                    p.Host,
+                    addresses = p.Addresses,
+                    local = p.Local,
+                    tcp = p.Tcp,
+                    tcpMs = p.TcpMs,
+                    tlsError = p.TlsError,
+                    certSubject = p.CertSubject,
+                    certIssuer = p.CertIssuer,
+                    certExpires = p.CertExpires
+                })
+            });
+        }
+        catch (Exception ex) { LogService.Current?.Warn("收集连通性快照失败：" + ex.Message); }
     }
 
     /// <summary>把 EpinelPS 自己的日志与关键配置一起打进诊断包（默认只收 workbench 日志，排障时常缺服务端侧）。</summary>

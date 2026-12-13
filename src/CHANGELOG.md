@@ -1,5 +1,32 @@
 # 更新日志
 
+## 1.40.11 — 2026-12-13（未发布）
+
+> 起因：`E:\NIKKE` 那台设备（1.40.10）服务端终于能起，但进游戏弹「公告 · 无法连线到服务器」。
+> 诊断包里服务端日志只有账号密码校验 + `authtoken:` 一行，之后九十秒**一条 lobby 请求都没有**，
+> 而 `[LobbyHandler] No handler for:` 一条也没有 —— 既不是「客户端发了但没实现」，也不是
+> 「账号不对」。真正卡住定位的是两件事：**诊断包没有 hosts / 解析 / TLS 快照**，
+> **服务端把 Kestrel 的请求行日志压掉了**。
+
+### 服务端默认打开请求行日志（CHG-20261213-56）
+
+- **`Microsoft.AspNetCore: Warning` 连坐压掉了 `Request starting / Request finished`**：这两行来自
+  `Microsoft.AspNetCore.Hosting.Diagnostics`（Information 级）。包内 `appsettings.json` 把整个
+  `Microsoft.AspNetCore` 压到 Warning 后，`/v1/auth/intl`、`/v1/auth/enterserver` 这类**不打业务日志的接口**
+  就彻底隐形了 —— 现场只能看到「登录成功」，看不到「下一步请求有没有来、回了多少」。
+- **启动前只放开这一个分类**：`ServerPreflight.EnsureRequestLog()` 在「玩私服」启动服务端前，幂等写入
+  `"Microsoft.AspNetCore.Hosting.Diagnostics": "Information"`，其余 `Microsoft.AspNetCore` 仍保持 Warning。
+  一次进游戏多几百行、约几十 KB；坏 JSON 或写不进去都不拦启动。新增 5 条测试锁住「只动这一个键」「二次调用无副作用」。
+
+### 诊断包补连通性快照（CHG-20261213-57）
+
+- **新增 `hosts.txt` + `connectivity.json`**：`ConnectivityProbe` 并发探测配置里的 13 个私服域名，
+  每个记三件事 —— 解析到什么地址（是否全指本机）、443 的 TCP 通不通、TLS 握手成不成功、
+  以及 443 上**实际出示的证书**（主体 / 签发者 / 到期）。外加 `serverRequestLog` 报告请求行日志的当前级别。
+- **为什么不看日志也能定性**：域名没指本机 → 请求打到真实服务器；指本机但 TLS 失败 → 根证书或 443 没起来；
+  两者都正常 → 问题在接口层，直接看服务端 `Request starting`。以前这三种情况在包里长得一模一样。
+- **README 增两条判据**：把上面这三档写进 `README.txt`，下次拿到包不必再靠人回忆。
+
 ## 1.40.10 — 2026-12-13（未发布）
 
 > 起因：另一台设备（`E:\[3]Nikke`，1.40.9）实机日志 + 诊断包核对。主的结论是「EpinelPS 的补丁集从来没被下发」——

@@ -189,6 +189,11 @@ public static class EnvController
                 "gamecommon.json 内容不正确：" + gameCommonError + "\r\n\r\n" +
                 ServerPreflight.Guidance(serverDir));
 
+        // 「登录成功但进不去游戏」只有 Kestrel 的请求行能定位：客户端到底打了哪个接口、
+        // 服务端回了 200 还是 500。包内 appsettings 默认把它压掉了，启动前补一行开关。
+        var requestLog = ServerPreflight.EnsureRequestLog(serverDir);
+        if (requestLog.StartsWith("已开启", StringComparison.Ordinal)) log("  " + requestLog);
+
         // 不认死 NIKKEG：一键包里客户端目录可能叫 NIKKE，或被改名塞进自建目录
         var launcher = LauncherFinder.Resolve(cfg);
         if (launcher is null)
