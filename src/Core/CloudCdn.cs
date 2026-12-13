@@ -130,13 +130,26 @@ public static class CloudCdn
     /// <summary>
     /// 决定这次「玩私服」要把 cloud 钉到哪个 IP。
     /// 顺序：hosts 里已有的可用地址 → 配置里的候选列表（逐个 TLS 实测）→ 当前 DNS（几乎必然是空的）。
-    /// 全都拿不到就返回 null，调用方**不要**写回环顶上去 —— 那正是 500 的来源。
+    ///
+    /// 2026-12-13 晚第二起「无法连线」复盘：原来「全部探测失败 → 返回 null → hosts 里不写 cloud 行」，
+    /// 结果那台机器的区块只有 14 条 lobby、没有 cloud，客户端拿不到 pck 清单，症状和「hosts 没写」一模一样，
+    /// 而界面上只有一行日志提到过。探测失败有两种：**真的连不上**，和**当时网络忙/3 秒超时误判**。
+    /// 后者占多数 —— 一旦误判，这台机器就永久停在坏状态（用户不会为一个日志行去改高级设置）。
+    /// 所以现在：探测失败也要返回第一个候选，标 <c>unverified</c>，由调用方写进去并明确告警。
+    /// 仍然**绝不**写回环 —— 那会让 pck 请求打到私服空目录，变成更难认的 500「系统错误」。
     /// </summary>
-    public static CdnPin? Resolve(AppConfig cfg, Action<string>? log = null)
+    public static CdnPin? Resolve(AppConfig cfg, Action<string>? log = null,
+                                  Func<string, CdnPin?>? probe = null,
+                                  IEnumerable<string>? hostsLines = null)
     {
-        List<string>? lines = null;
-        try { lines = HostsManager.ReadLines(); }
-        catch (Exception ex) { log?.Invoke("  读取 hosts 失败（跳过沿用）：" + ex.Message); }
+        List<string>? lines;
+        if (hostsLines is not null) lines = hostsLines.ToList();
+        else
+        {
+            lines = null;
+            try { lines = HostsManager.ReadLines(); }
+            catch (Exception ex) { log?.Invoke("  读取 hosts 失败（跳过沿用）：" + ex.Message); }
+        }
 
         var existing = IpFromHostsLine(lines);
         if (IsUsable(existing))
@@ -145,12 +158,27 @@ public static class CloudCdn
         if (existing is not null)
             log?.Invoke($"  hosts 里的 {Host} 指向 {existing}（回环/黑洞），需要改写真地址");
 
-        foreach (var ip in cfg.CloudCdnCandidates ?? Array.Empty<string>())
+        var candidates = (cfg.CloudCdnCandidates ?? Array.Empty<string>())
+            .Where(IsUsable)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
+        var failures = new List<string>();
+        foreach (var ip in candidates)
         {
-            if (!IsUsable(ip)) continue;
-            var pin = ProbeAsync(ip).GetAwaiter().GetResult();
+            // 单次 3 秒、两个候选就可能 6 秒，而这时恰恰是网络忙的时候。
+            // 同一个 IP 重试一次，能挡掉「下载/代理占满带宽导致的假阴性」。
+            CdnPin? pin = null;
+            for (var attempt = 0; attempt < 2; attempt++)
+            {
+                pin = (probe ?? DefaultProbe)(ip);
+                if (pin is { Source: "probe" }) break;
+            }
+
+            if (pin is { Source: "probe" }) return pin;
             if (pin is null) continue;
-            if (pin.Source == "probe") return pin;
+
+            failures.Add($"{ip}：{pin.Detail}");
             log?.Invoke($"  候选 {ip} 不可用：{pin.Detail}");
         }
 
@@ -163,12 +191,22 @@ public static class CloudCdn
                 .ToArray();
             if (addrs.Length > 0)
             {
-                var pin = ProbeAsync(addrs[0]).GetAwaiter().GetResult();
+                var pin = (probe ?? DefaultProbe)(addrs[0]);
                 if (pin is { Source: "probe" }) return pin with { Source = "dns" };
             }
         }
         catch (Exception ex) { log?.Invoke($"  {Host} 的 DNS 也解析不出来（{NetDiagnostics.Explain(ex)}）"); }
 
+        // 候选有、但一个都没探通：仍然钉第一个。不写等于把「可能能用」变成「一定不能用」。
+        if (candidates.Length > 0)
+        {
+            var detail = failures.Count > 0 ? string.Join("；", failures) : "探测无结果";
+            return new CdnPin(candidates[0], "unverified",
+                $"本机没探通，按候选第一个写入（{detail}）");
+        }
+
         return null;
     }
+
+    static CdnPin? DefaultProbe(string ip) => ProbeAsync(ip).GetAwaiter().GetResult();
 }

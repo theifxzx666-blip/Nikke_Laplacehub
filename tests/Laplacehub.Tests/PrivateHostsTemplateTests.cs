@@ -178,6 +178,59 @@ public class CloudCdnTests
         Assert.False(CloudCdn.HostsPointsToLoopback(good));
         Assert.False(CloudCdn.HostsPointsToLoopback(Array.Empty<string>()));
     }
+
+    // ── 2026-12-13 第二起「无法连线」：探测失败被当成「没有 CDN」，hosts 里干脆不写 cloud ──
+    // 那台机器的区块只有 14 条 lobby、没有 cloud 行，客户端拿不到 pck 清单，
+    // 症状和「hosts 完全没写」一模一样。这三条锁住「探测失败也必须钉一个地址」。
+
+    static AppConfig CdnConfig(params string[] candidates) => new()
+    {
+        PrivateHosts = new[] { "global-lobby.nikke-kr.com" },
+        CloudCdnCandidates = candidates
+    };
+
+    static CdnPin Fail(string ip) => new(ip, "probe-failed", "TCP 连接超时");
+
+    [Fact]
+    public void Resolve_AllProbesFail_StillPinsFirstCandidateAsUnverified()
+    {
+        var pin = CloudCdn.Resolve(CdnConfig("43.174.108.150"), probe: Fail, hostsLines: Array.Empty<string>());
+
+        Assert.NotNull(pin);
+        Assert.Equal("43.174.108.150", pin!.Ip);
+        Assert.Equal("unverified", pin.Source);
+        Assert.Contains("没探通", pin.Detail);
+    }
+
+    [Fact]
+    public void Resolve_SecondCandidateWins_WhenFirstFails()
+    {
+        var pin = CloudCdn.Resolve(CdnConfig("43.174.108.150", "43.174.108.151"),
+            probe: ip => ip.EndsWith(".151") ? new CdnPin(ip, "probe", "TLS 通") : Fail(ip),
+            hostsLines: Array.Empty<string>());
+
+        Assert.Equal("43.174.108.151", pin!.Ip);
+        Assert.Equal("probe", pin.Source);
+    }
+
+    [Fact]
+    public void Resolve_NoCandidatesAtAll_StaysNull()
+    {
+        // 候选清单被清空是唯一的 null 分支：调用方据此只写 lobby 段并告警。
+        Assert.Null(CloudCdn.Resolve(CdnConfig(), probe: Fail, hostsLines: Array.Empty<string>()));
+    }
+
+    [Fact]
+    public void Resolve_ExistingHostsAddressIsReused_WithoutProbing()
+    {
+        var probed = 0;
+        var pin = CloudCdn.Resolve(CdnConfig("43.174.108.150"),
+            probe: ip => { probed++; return Fail(ip); },
+            hostsLines: new[] { "43.174.108.150\tcloud.nikke-kr.com # op_game" });
+
+        Assert.Equal("hosts", pin!.Source);
+        Assert.Equal(0, probed);
+    }
 }
 
 /// <summary>首次安装的补丁库判据（27.7 GB 那件事）。</summary>

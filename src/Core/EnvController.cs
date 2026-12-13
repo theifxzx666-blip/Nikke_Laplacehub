@@ -302,12 +302,16 @@ public static class EnvController
             // 那会让 client 的 pck 清单请求打到私服空目录，变成更难认的 500「系统错误」。
             HostsManager.Enable(cfg, cdn?.Ip);
             log(s.HostsBlock ? "  hosts 区块内容有变，已重写" : "  hosts 私服区块已写入");
-            if (cdn is not null)
-                log($"  {CloudCdn.Host} → {cdn.Ip}（{cdn.Source}，真 CDN）");
-            else
+            if (cdn is null)
                 log($"  [注意] 探不到 {CloudCdn.Host} 的可用地址：本次只写 lobby 段。" +
                     "首次进入客户端会在资源校验处失败（弹「无法连线」或「系统错误」），" +
                     "到「设置 → 高级」把 CloudCdnCandidates 填成能进服机器上解析出来的 IP 再点一次。");
+            else if (cdn.Source == "unverified")
+                log($"  [注意] {CloudCdn.Host} 仍写入 {cdn.Ip}，但本机此刻没探通（{cdn.Detail}）。" +
+                    "多数是网络忙导致的误判，先按这个地址试；若客户端仍报「无法连线」，" +
+                    "到「设置 → 高级」把 CloudCdnCandidates 换成能进服机器上解析出来的 IP 再点一次。");
+            else
+                log($"  {CloudCdn.Host} → {cdn.Ip}（{cdn.Source}，真 CDN）");
         }
 
         if (!s.CaInstalled)
