@@ -82,4 +82,47 @@ public class ManifestSourcesTests
         Assert.Contains("gitee.com", urls[0], StringComparison.OrdinalIgnoreCase);
         Assert.Equal(SelfUpdateChecker.DefaultManifestUrl, urls[^1]);
     }
+
+    /// <summary>
+    /// 升级上来的机器最容易踩：旧配置里存过空数组，之后无论代码默认值怎么改都读成空，
+    /// 于是「兜底」一条源都不试。冒烟实测把主地址指到死端口时，报的就是「1 个源都不可用」。
+    /// </summary>
+    [Fact]
+    public void HealMirrorSources_RestoresDefaults_WhenArraysAreEmpty()
+    {
+        var cfg = new AppConfig
+        {
+            ClientManifestUrls = Array.Empty<string>(),
+            ServerManifestUrls = Array.Empty<string>(),
+            SelfManifestUrls = Array.Empty<string>(),
+        };
+
+        cfg.HealMirrorSources();
+
+        Assert.Contains("gitee.com", cfg.ClientManifestUrls[0], StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("gitee.com", cfg.ServerManifestUrls[0], StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("gitee.com", cfg.SelfManifestUrls[0], StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void HealMirrorSources_TreatsBlankEntriesAsEmpty()
+    {
+        var cfg = new AppConfig { ClientManifestUrls = new[] { "", "  " } };
+
+        cfg.HealMirrorSources();
+
+        Assert.Contains("gitee.com", cfg.ClientManifestUrls[0], StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void HealMirrorSources_KeepsSelfHostedMirror()
+    {
+        var mine = new[] { "https://mirror.example.com/manifests/client.json" };
+        var cfg = new AppConfig { ClientManifestUrls = mine };
+
+        cfg.HealMirrorSources();
+
+        // 自建镜像不能被默认值挤掉——只有「空」才补，非空一律尊重
+        Assert.Same(mine, cfg.ClientManifestUrls);
+    }
 }

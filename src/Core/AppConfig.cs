@@ -66,7 +66,21 @@ public sealed class AppConfig
     /// 它随每个发行版变路径，国内 raw 副本没法用固定路径偷偷落后（发布脚本每次覆盖同一个 manifests/manifest.json），
     /// 所以副本可以放第一顺位；拿到副本后仍会向主地址探一次，版本更高的那份才算数。
     /// </summary>
-    public string[] SelfManifestUrls { get; set; } = new[]
+    public string[] SelfManifestUrls { get; set; } = DefaultSelfManifestUrls();
+
+    // 默认 Gitee raw 副本都放方法里返回新数组：属性初始值会被多个实例共享，
+    // 一旦调用方原地改数组，默认值就跟着被改掉了。
+    static string[] DefaultClientManifestUrls() => new[]
+    {
+        "https://gitee.com/kabosu666/nikke-client/raw/master/manifests/client-manifest.json"
+    };
+
+    static string[] DefaultServerManifestUrls() => new[]
+    {
+        "https://gitee.com/kabosu666/nikke_-epine-ips/raw/master/manifests/server-manifest.json"
+    };
+
+    static string[] DefaultSelfManifestUrls() => new[]
     {
         "https://gitee.com/kabosu666/nikke_laplacehub/raw/master/manifests/manifest.json"
     };
@@ -99,16 +113,10 @@ public sealed class AppConfig
     /// 客户端清单的优先镜像（放 Gitee raw 副本）。顺序：这里列的在先，<see cref="ClientManifestUrl"/> 兜底。
     /// 404/超时自动换下一条；主地址是 file:// 沙箱时不掺镜像。
     /// </summary>
-    public string[] ClientManifestUrls { get; set; } = new[]
-    {
-        "https://gitee.com/kabosu666/nikke-client/raw/master/manifests/client-manifest.json"
-    };
+    public string[] ClientManifestUrls { get; set; } = DefaultClientManifestUrls();
 
     /// <summary>服务端清单的优先镜像；语义同 <see cref="ClientManifestUrls"/>。</summary>
-    public string[] ServerManifestUrls { get; set; } = new[]
-    {
-        "https://gitee.com/kabosu666/nikke_-epine-ips/raw/master/manifests/server-manifest.json"
-    };
+    public string[] ServerManifestUrls { get; set; } = DefaultServerManifestUrls();
 
     public string[] PrivateHosts { get; set; } = DefaultHosts();
 
@@ -276,6 +284,28 @@ public sealed class AppConfig
         "www.jupiterlauncher.com"
     };
 
+    static bool HasSource(string[]? urls)
+    {
+        if (urls is null) return false;
+        foreach (var u in urls) if (!string.IsNullOrWhiteSpace(u)) return true;
+        return false;
+    }
+
+    /// <summary>
+    /// 镜像源列表为空时补回默认 Gitee 副本。
+    ///
+    /// <c>JsonSerializer</c> 只在「JSON 里没有这个键」时才用属性初始值——只要存过一次空数组，
+    /// 之后无论代码默认值改成什么，读出来永远是空。表现是「兜底看着写了，实际一条都不试」：
+    /// 12-13 冒烟把清单主地址指到死端口，报的是「1 个源都不可用」，就是踩了这个。
+    /// 想禁用国内副本请把主地址设成 <c>file://</c>（沙箱语义），不要靠清空数组。
+    /// </summary>
+    public void HealMirrorSources()
+    {
+        if (!HasSource(ClientManifestUrls)) ClientManifestUrls = DefaultClientManifestUrls();
+        if (!HasSource(ServerManifestUrls)) ServerManifestUrls = DefaultServerManifestUrls();
+        if (!HasSource(SelfManifestUrls)) SelfManifestUrls = DefaultSelfManifestUrls();
+    }
+
     public AppConfig Clone() =>
         JsonSerializer.Deserialize<AppConfig>(JsonSerializer.Serialize(this))!;
 }
@@ -428,6 +458,7 @@ public static class ConfigStore
                 var cfg = JsonSerializer.Deserialize<AppConfig>(migration.Json);
                 if (cfg is null) continue;
                 RepairServerPath(cfg);
+                cfg.HealMirrorSources();
 
                 // 旧配置：PrivateRoot → Root + 相对段；不移动文件
                 if (string.IsNullOrWhiteSpace(cfg.Root) && !string.IsNullOrWhiteSpace(cfg.LegacyPrivateRoot))

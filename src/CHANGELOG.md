@@ -16,6 +16,9 @@
 - **清单解析统一去 BOM**：本地交付的 `client-manifest.json` 带 UTF-8 BOM，`JsonSerializer` 见到 U+FEFF 直接抛 `JsonException`（`HttpContent.ReadAsStringAsync` 吃不吃 BOM 随运行时版本变，不能赌）。新增 `RemoteTextLoader.StripBom`，客户端 / 服务端 / 自更新三处解析前统一调用。
 - **发布流程补上「清单同步」这一步**：新增 `src\scripts\上传清单.ps1`（contents API 建/改，推前自检 JSON 合法性，推后回读 raw 比字节数）；`发布.ps1 -Upload` 在 `gh release` 之后自动调它和 `上传Gitee.ps1` 传包，缺 `GITEE_TOKEN` 时明确黄字提示补发命令。清单不放 release 附件是有原因的：附件地址带 tag、每版都变，客户端得先知道新地址才能下，而拿地址这一步本身就要走 GitHub。
 - **端到端实测（2026-12-13）**：三份清单里 15 条 Gitee 直链逐条 HEAD 全部 200，且 `Content-Length` 与清单 `size` 逐字节一致——客户端 9 卷（8×99,614,720 + 73,056,860）+ files + patches、服务端 3 卷（78,643,200 / 78,643,200 / 69,215,717）、工作台 72,475,023。清单 raw 回读 3,729 B / 1,606 B / 1,736 B 与本地一致。
+- **空数组会永久压掉默认值**：`JsonSerializer` 只在「JSON 里没这个键」时才用属性初始值——本机配置里 `ClientManifestUrls: []` 就这么把默认 Gitee 副本覆盖成了空，而代码里看着明明写了兜底。冒烟把清单主地址指到死端口，报的正是「1 个源都不可用」。新增 `AppConfig.HealMirrorSources()`：加载时把空的 / 全空白的数组补回默认（只有「空」才补，自建镜像一律尊重）。**凡「默认值 + 会被持久化」的数组字段都有这个坑。**
+- **新增 「核心目录\工具\校验Gitee直链.py」**：发版后一条命令逐条 HEAD 三份清单里的直链，判据是「状态码 200/206 且 `Content-Length` = 清单 `size`」。清单里 tag 写错一个字就是整批 404，而客户端只会说「下载失败」，分不清是网络还是清单写错；这个工具把判据收敛掉，验收不用再手写临时脚本。
+- **真实冒烟（12-13 14:40–14:56，`--client-smoke` 主地址指 `https://127.0.0.1:9/`）**：清单从 Gitee raw 取到 `target=154.8.6`，9 卷逐卷「下载并校验完成（通道 gitee 直连）」且 sha256 与清单一致，安装后 `InSync 154.8.6 issues=0/1370`；删一个文件后 `NeedsRepair issues=1`，修复后 `InSync issues=0`，`smoke 结果：PASS`。全程未走代理（日志「出口 直连（国内镜像，免代理）」），单卷 95 MB 约 48 秒。
 
 - **切主题后页面不再「一片发白」**：玩家数据 / 版更 / 卡池 / 服务端日志这些纯 C# 搭的页面，构造时 `FindResource("GlassPanel")` 拿到的是刷子**对象引用**，`ThemeService.Apply` 换掉的是资源字典里的新对象，页面手里的旧对象不变 —— 于是卡片还是浅色、文字已经变亮，深底浅字全糊。改法两层：① 这类底色/描边一律改 `SetResourceReference`（跟着资源走）；② 切主题时由 `ShellWindow.RebuildPagesForTheme()` 整页重建一次（有任务在跑时跳过，靠第①层兜底）。设置页是 XAML + `DynamicResource`，不参与重建。
 - **玩家数据页按钮深色下黑字**：`SmallButton` 原先用裸 `Button` + 手写 `Foreground`，既是刷子快照，又会被 WPF-UI 模板重设；改走 `Wpf.Ui.Controls.Button` + `Secondary`，主按钮仍钉品牌蓝。
