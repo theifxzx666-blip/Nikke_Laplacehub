@@ -304,11 +304,13 @@ public static class EnvController
             if (wait == ServerWaitResult.Exited)
             {
                 var code = ServerHost.Shared.LastExitCode;
+                var tail = ServerRunner.TailServerOutput(6);
                 throw new EnvException(
-                    $"服务端启动后立即退出（exit {code?.ToString() ?? "?"}），{cfg.ServerPort} 端口没有监听。\r\n\r\n" +
-                    "服务端最后的输出：\r\n" + ServerRunner.TailServerOutput(6) + "\r\n\r\n" +
+                    $"服务端启动后立即退出（exit {code?.ToString() ?? "?"}），{cfg.ServerPort} 端口没有监听。" +
+                    (code == 0 ? "（EpinelPS 遇到致命错误也以 0 退出，exit 0 不代表正常结束）" : "") + "\r\n\r\n" +
+                    "服务端最后的输出：\r\n" + tail + "\r\n\r\n" +
                     $"日志目录：{ConfigStore.LogDir}\r\n" +
-                    "常见原因：服务端包缺文件（如 gamecommon.json）或 gameconfig/db.json 不匹配。");
+                    DiagnoseExit(tail));
             }
             if (wait == ServerWaitResult.Canceled)
                 throw new EnvException("启动已取消。");
@@ -448,6 +450,22 @@ public static class EnvController
         log("环境已回到官服基线");
     }
 
+
+    /// <summary>
+    /// 把服务端最后几行输出翻译成人话。EpinelPS 自己把致命错误 catch 成 exit 0，
+    /// 所以光看退出码判不出原因，必须看文本。
+    /// </summary>
+    public static string DiagnoseExit(string tail)
+    {
+        if (tail.Contains("no such table", StringComparison.OrdinalIgnoreCase))
+            return "原因：服务端数据库 epinelps.db 缺表（未初始化或旧版本残留）。\r\n" +
+                   "处理：工作台点「修复」重装一次服务端即可；db.json 会保留，进度不丢。";
+        if (tail.Contains("gamecommon.json does not exist", StringComparison.OrdinalIgnoreCase))
+            return "原因：服务端目录缺 gamecommon.json（包不完整）。处理：重装服务端。";
+        if (tail.Contains("already running", StringComparison.OrdinalIgnoreCase))
+            return "原因：已有一个 EpinelPS 占着 443（单实例互斥）。处理：先结束旧进程。";
+        return "常见原因：服务端包缺文件（如 gamecommon.json）、epinelps.db 缺失，或 gameconfig/db.json 不匹配。";
+    }
     public static NewsRepairResult RepairNews(AppConfig cfg, Action<string> log)
     {
         log("备份并重写新闻页…");

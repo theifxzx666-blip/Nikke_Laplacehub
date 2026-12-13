@@ -24,6 +24,39 @@
 - **一键体检被取消后不再记「成功」**：关窗会 `JobManager.Cancel(JobKind.Check)`，但 `ReloadAsync` 不接受 token，检查照样跑完并写 `OpLog.Add(..., true)` —— 于是 `jobs.json` 说 Canceled/0%，`ops.json` 说 成功。现在关窗即标记，异步段结束时不再记账。
 
 
+### 服务端包补 epinelps.db（CHG-20261213-54）
+
+> 起因：一台**全新设备**（`E:\NIKKE`，1.40.9）第一次点「玩私服」就退出，日志最后一行是
+> `SQLite Error 1: 'no such table: Triggers'`，随后 `Exiting after fatal error`。
+
+- **根因是启动顺序，不是配置**：`Program.Main` 第 71~82 行先给 `db.json` 里每个用户跑
+  `CreateAllEligibleOpeners`（内部查 `context.Triggers`），第 165 行才 `CreateDbIfNotExists → Database.Migrate()`。
+  两者之间隔着 1500 万字节的静态数据准备。全新机器上没有 `epinelps.db`，SQLite 打开即建空库 → 查表失败 → 致命退出。
+  老机器没事，是因为早期版本已经把这个库建好留在目录里了。
+- **包内从来只有 `db.json`（JSON 存档），没有 `epinelps.db`（EF 迁移建出来的 SQLite 库）**。
+  `ServerPackageManager.BuiltInKeep` 里有 `epinelps.db`，所以升级不会覆盖它；但全新安装没有备份可还原，
+  包又不带这个文件 —— 「保留名单」在空目录上是空转。
+- **修法走资源包，不改程序**：服务端包加一个 32 KB 的 schema-only `epinelps.db`
+  （4 条迁移历史 + `Users`/`SdkUsers`/`Triggers` 空表 + `IX_Triggers_UserId`）。
+  同一台新机不用换工作台、不用改配置，重装服务端即可起。
+- **已替换两端附件**（文件名/分卷数不变，只换内容与清单指纹）：整包 226,502,117 → **226,497,922 B**、
+  sha256 `8750b7ad…`；Gitee `nikke_-epine-ips` release 154.8.6 三个分卷重传（附件 id 4127177/4127213/4127292），
+  GitHub `server-154.8.6` 同名覆盖；Gitee raw `manifests/server-manifest.json` 同步。
+- **老装机要点一次「修复」**：包版本仍是 `154.8.6`（`ServerPackageManager.CheckAsync` 只比版本号），
+  已崩的机器点「玩私服」不会自动重下 216 MB。这是故意不升版：升了会让所有正常用户白下 216 MB。
+
+### 日志与提示的连带修正
+
+- **启动失败提示按服务端最后输出分类**（`EnvController.DiagnoseExit`）：`no such table` → 直指
+  `epinelps.db` 缺表并给出「点修复重装，db.json 会保留」；缺 `gamecommon.json`、443 被占各有专门文案；
+  其余才落到通用原因。原来只有一句「包缺文件或 gameconfig/db.json 不匹配」，照它查是白跑。
+- **`exit 0` 不等于正常结束**：EpinelPS 把致命错误 catch 后照样 `return 0`，提示里显式说明，免得当成正常退出。
+- **「未找到 db.json，存档功能不可用」不再在快速探测阶段就喊**：启动时先做一次不扫盘的探测，命中不了紧接着后台深扫；
+  原来这句警告出现在 `存档位置：E:\NIKKE\EpinesIPS\db.json` **之前**，看着像存档坏了。现在只有扫过盘仍没找到才 warn。
+- **新增 `核心目录/工具/校验服务端包.py`**：断言包内有 `epinelps.db` 且能查 `Triggers`、`db.json` 带 `DbVersion`、
+  分卷合计与 `totalSize`/`sha256` 和清单一致。拿旧包跑直接 FAIL「包内缺：epinelps.db」——这次的问题它一条就能拦住。
+- `20_交付/server/存档说明.txt` 补上 `epinelps.db`：**重置进度要两个一起删**，只删 `db.json` 会留下用户表与触发器表。
+
 ## 1.40.9 — 2026-12-13 15:12（已发布）
 
 > 起因：12-13 用户反馈 8 类问题（深色模式不可读、官服目录判据打架、侧栏分组看不清、滑块太粗、体检窗口风格不一、版更看板凌乱、设置页未重构、更新检查每次报错）。批 4 先修「看一眼就知道是 bug」的那七项，批 5/6 再动版式与容错。
