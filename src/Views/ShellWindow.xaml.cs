@@ -527,7 +527,7 @@ public partial class ShellWindow : FluentWindow
             {
                 try
                 {
-                    HostsManager.Enable(cfg);
+                    HostsManager.Enable(cfg, CloudCdn.Resolve(cfg)?.Ip);
                     CertManager.Install(cfg);
                     LauncherState.SetEnvReport(await EnvCheckService.RunAsync(cfg, TimeSpan.FromSeconds(8)));
                     AppServices.Log.Info("启动体检发现问题，已自动修复 hosts/证书", "env auto repaired");

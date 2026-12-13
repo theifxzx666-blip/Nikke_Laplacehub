@@ -1,5 +1,65 @@
 # 更新日志
 
+## 1.40.12 — 2026-12-13（未发布）
+
+> 起因：`E:\NIKKE` 那台设备已经修好。结论是三层叠加，而不是一个错：
+> ① hosts 少两个域名（`global-match` / `cloud`），其中 `cloud` 已被官方全球 CNAME 到黑洞，解析直接失败；
+> ② 补上之后 `cloud` 又被指到 127.0.0.1 —— 私服 `cache\prdenv\...\pck\` 是空目录，客户端拿 `pck/latest-659.txt`
+> 得到 **500 空 body**，弹「系统错误」；
+> ③ 修完这两层，首次进入还要从真 CDN 下 **27.7 GB** 资源，看着像卡死。
+>
+> ①② 不是那台机器的偶然，而是**我们自己的 hosts 模板缺行**：换一台干净机器就会照样复现。
+> 这版把模板、诊断、体检三处一起补上。
+
+### hosts 模板补 `global-match`，并对存量配置自愈（CHG-20261213-58）
+
+- **模板漏了两个域名**：`DefaultHosts()` 只有 13 条 lobby/intlgame/jupiterlauncher，缺
+  `global-match.nikke-kr.com`（私服 `ResGetServerInfo` 下发的 matchUrl，进大厅后匹配/共斗要用）。
+  那台机器上它 NXDOMAIN，客户端卡在 `InitializeWorldRegistry → GetConfigInternalAsync`。
+- **改默认值对老用户无效**：`PrivateHosts` 是会持久化的数组，`JsonSerializer` 只在「键不存在」时才用初始值 ——
+  存量配置里存的是 13 条，改模板等于没改。新增 `AppConfig.HealPrivateHosts()`，加载时把缺的必写域名补回，
+  只补不删、保留用户自己加的条目（和 `HealMirrorSources` 同一个坑，同一套修法）。
+
+### `cloud.nikke-kr.com` 钉真 CDN（CHG-20261213-59）
+
+- **绝不能指本机**：客户端拿完 ResourceHosts 必做 `GetVersionAsync → {ResourceBaseURL}/pck/latest-659.txt`，
+  私服那个目录是空的，EpinelPS 对缺失文件直接抛异常 → Kestrel 回 500 → 客户端弹「系统错误」。
+  这个错比「无法连线」更难认：服务端日志里全是 200，只有一行 `Game is requesting .../pck/latest-659.txt` 没有对应响应。
+- **也不能靠 DNS**：该域名已被 CNAME 到 `black.nikke-kr.com`，阿里/腾讯/Google 一致返回黑洞地址。
+  新增 `Core/CloudCdn.cs`：沿用 hosts 里已有的可用地址 → 否则逐个实测候选 IP（TCP + 以 `cloud.nikke-kr.com` 做 SNI 握手，
+  并要求证书签发者**不是** EpinelPS-CA，否则等于把私服自己当 CDN）→ 再退到 DNS。
+  候选列表 `CloudCdnCandidates` 默认 `43.174.108.150`（12-13 两台机器实测一致，DigiCert 真证书），IP 漂了改配置即可。
+- **写进同一个区块，附一行 ASCII 注释**：说明为什么全 127.0.0.1 里混了一个公网 IP。注释只能 ASCII ——
+  hosts 用 Latin1 读写（为了逐字节保住用户原有中文注释），中文会被静默写成 `?`（冒烟实测踩到，已加测试锁住）。
+- **顺手清掉「cloud → 回环」的历史手误**：区块外若有这种行会被注释掉（`#NIKKE-PRIV-OFF#`），切官服时自动还原。
+
+### 一键体检新增「官方 CDN」项（CHG-20261213-60）
+
+- 体检从 6 项变 7 项。缺这一项时 lobby 段可能全绿、证书端口都正常，客户端照样弹「系统错误」——
+  现场没有任何一行提示指向 `cloud`。现在这一项直接写明「cloud 没有指向真 CDN，首次进游戏会卡在资源校验」，
+  点「一键修复环境」即可（`HostsManager.Enable` 已带钉 IP）。
+
+### 首次下载与客户端侧证据（CHG-20261213-61）
+
+- **`ClientResourceState`**：`Unity\com_proximabeta_NIKKE\com.shiftup.patch` 为空时，「玩私服」日志直接说
+  「首次进入要下约 28 GB，进度页会停 1~2 小时，别关客户端」；磁盘余量 < 60 GB 时提示先腾空间
+  （28 GB 下载 + 28 GB 就地插入）。那台机器上用户差点把正常的下载当成卡死去重启。
+- **诊断包补客户端侧**：新增 `client-logs/Player.log`、`Player-prev.log`（各留尾部 512 KB）与 `client-resource.json`。
+  三层故障的原始栈（`NameResolutionFailure` / `GetVersionAsync failed ... 500` / `[Patch] Plan completed`）
+  全在 Player.log 里，以前只收服务端和工作台日志 —— 最直接的证据反而留在用户机器上。
+- **`connectivity.json` 加 `cloudCdn` 段**：hosts 里 cloud 的 IP、是否可用、候选列表；`hosts` 数组多一个
+  `expectedRemote` 标记，`Verdict` 会把「该走真网的被指到回环」单独判出来（不再是「13 个全指本机 → 全绿」）。
+
+### 采集脚本与请求行日志的认知修正（CHG-20261213-62）
+
+- **`Request starting` 这条判据是错的**：EpinelPS 0.152 的文件日志由它自己的 `EpinelPS.Utils.Logging` 写，
+  Kestrel 请求行根本不进 `logs\app-*.log`。1.40.11 加的 `EnsureRequestLog` 保留（对将来的 build / 控制台捕获仍可能有用），
+  但不再承诺效果；判据换成服务端自己打的 `POST /v1/<接口>: 200` 与 `Game is requesting …`，以及 Player.log。
+- **处置包 `collect-private-server-diag.ps1` 修三处误判**：`libsodium.dll` → 实际是 `sodium.dll`；
+  用明文 `EpinelPS` 判 CA（PEM 是 base64，恒 false）→ 改用服务端 `myCA.pem` 的 base64 主体比对；
+  域名清单补 `global-match` 与 `cloud`，并逐行给方向判据（`OK(loopback)` / `FAIL(should-be-real-CDN)` 等）。
+  脚本转 UTF-8 BOM（PS 5.1 按 ANSI 读无 BOM 中文会吃行）。
+
 ## 1.40.11 — 2026-12-13（未发布）
 
 > 起因：`E:\NIKKE` 那台设备（1.40.10）服务端终于能起，但进游戏弹「公告 · 无法连线到服务器」。

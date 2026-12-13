@@ -58,7 +58,7 @@ public partial class App : Application
             {
                 var cfg = ConfigStore.Load() ?? new AppConfig();
                 var lines = new List<string> { $"mode={mode}", $"elevated={Elevation.IsElevated()}", $"time={DateTime.Now:O}" };
-                if (mode is "hosts" or "all") lines.Add("hosts=" + HostsManager.Enable(cfg));
+                if (mode is "hosts" or "all") lines.Add("hosts=" + HostsManager.Enable(cfg, CloudCdn.Resolve(cfg)?.Ip));
                 if (mode is "cert" or "all") lines.Add("cert=" + CertManager.Install(cfg));
                 lines.Add("ok=true");
                 File.WriteAllLines(logPath, lines);

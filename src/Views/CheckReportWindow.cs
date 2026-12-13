@@ -177,7 +177,7 @@ public sealed class CheckReportWindow : Window
                 }
                 else
                 {
-                    HostsManager.Enable(_cfg); CertManager.Install(_cfg);
+                    HostsManager.Enable(_cfg, CloudCdn.Resolve(_cfg)?.Ip); CertManager.Install(_cfg);
                 }
                 Report("一键修复", true, "hosts / 证书已修复，正在重新自检", "ENV-0000");
                 _ = ReloadAsync();

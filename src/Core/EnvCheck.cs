@@ -37,6 +37,7 @@ public sealed class EnvReport
         new("server", "服务端文件", true, "齐全"),
         new("client", "客户端", true, "版本一致"),
         new("hosts", "hosts", true, "私服区块存在"),
+        new("cdn", "官方 CDN", true, "cloud.nikke-kr.com → 真 CDN"),
         new("cert", "证书", true, "根证书已安装"),
         new("port", "端口 443", true, "空闲")
     };
@@ -47,6 +48,7 @@ public sealed class EnvReport
         new("server", "服务端文件", false, "缺：site.pfx"),
         new("client", "客户端", false, "未安装客户端"),
         new("hosts", "hosts", false, "未写入私服区块", true),
+        new("cdn", "官方 CDN", false, "cloud.nikke-kr.com 指到了本机", true),
         new("cert", "证书", true, "根证书已安装"),
         new("port", "端口 443", true, "空闲")
     };
@@ -130,6 +132,16 @@ public static class EnvCheckService
         else
         {
             issues.Add(new EnvIssue("hosts", "hosts", env.HostsBlock, env.HostsBlock ? "私服区块存在" : "未写入私服区块", true));
+
+            // 官方 CDN 单独一项：它缺了 lobby 段可能全绿，客户端照样弹「系统错误」。
+            // 但它是「点一下就好」的项，所以只在真的缺/指错时才算待处理。
+            var cdnOk = env.CdnOk;
+            issues.Add(new EnvIssue("cdn", "官方 CDN", cdnOk,
+                cdnOk
+                    ? $"cloud.nikke-kr.com → {env.CdnIp}（真 CDN）"
+                    : "cloud.nikke-kr.com 没有指向真 CDN —— 首次进游戏会卡在资源校验（弹「无法连线」或「系统错误」）",
+                true));
+
             issues.Add(new EnvIssue("cert", "证书", env.CaInstalled, env.CaInstalled ? "根证书已安装" : "根证书未安装", true));
         }
 

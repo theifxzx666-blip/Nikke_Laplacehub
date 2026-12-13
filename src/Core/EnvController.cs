@@ -14,6 +14,16 @@ public sealed class EnvStatus
     public bool HostsBlock { get; init; }
     public bool NewsHijacked { get; init; }
     public string? CdnLine { get; init; }
+
+    /// <summary>
+    /// hosts 里 <c>cloud.nikke-kr.com</c> 是否指向可用的真 CDN。
+    /// false 的两种情形都很致命：缺行（域名已全球黑洞，解析直接失败）或指回环
+    /// （私服没有补丁包 → 客户端拿 500 → 弹「系统错误」）。
+    /// </summary>
+    public bool CdnOk { get; init; }
+
+    /// <summary>hosts 里 cloud 当前指向的 IP（null = 没有这一行）。</summary>
+    public string? CdnIp { get; init; }
     public bool CaInstalled { get; init; }
     public bool PortOpen { get; init; }
     public bool NewsPolluted { get; init; }
@@ -65,6 +75,8 @@ public static class EnvController
         // 要两三秒，而这个方法每次点按钮都会走到；诊断报告那边另有全量扫描。
         var (servers, clients) = SplitProcesses(cfg);
 
+        var cdnIp = CloudCdn.IpFromHostsLine(lines);
+
         return new EnvStatus
         {
             OfficialRootOk = cfg.OfficialRoot is not null && Directory.Exists(cfg.OfficialRoot),
@@ -75,6 +87,8 @@ public static class EnvController
             HostsBlock = HostsManager.HasBlock(lines),
             NewsHijacked = HostsManager.NewsDomainHijacked(lines),
             CdnLine = HostsManager.FindCdnLine(lines),
+            CdnOk = CloudCdn.IsUsable(cdnIp),
+            CdnIp = cdnIp,
             OfficialLobby = HostsManager.CountLiveLobby(lines),
             LobbyIp = HostsManager.FindLobbyIp(lines),
             CaInstalled = CertManager.IsInstalled(cfg),
@@ -222,8 +236,14 @@ public static class EnvController
         // 已经完整在跑就什么都别做，避免连点两下弹一堆提示。
         // hosts 不能只看「有没有区块」—— 内容过期（域名列表变了）也得重写。
         // 不勾「同时启动客户端」时，客户端开没开不算「没就绪」。
+        //
+        // cloud → 真 CDN 这一条要单独算：缺了它 host 区块看着全绿，客户端照样弹「系统错误」
+        // （2026-12-13 另一台机器：13 条 lobby 全指本机、服务端全 200，卡在 pck 清单 500）。
+        var cdn = CloudCdn.Resolve(cfg, log);
+
         var envReady = s.PortOpen && s.HostsBlock && s.CaInstalled
-                       && !s.NewsPolluted && HostsManager.IsBlockCurrent(cfg)
+                       && s.CdnOk
+                       && !s.NewsPolluted && HostsManager.IsBlockCurrent(cfg, cdn?.Ip)
                        // sodium 不对，前面全绿也白搭：登录后第一批加密包必失败
                        && ClientPatcher.SodiumPatched(cfg);
 
@@ -269,16 +289,25 @@ public static class EnvController
 
         var todo = new List<string>();
         if (!s.HostsBlock) todo.Add("hosts");
+        if (!s.CdnOk) todo.Add("CDN");
         if (!s.CaInstalled) todo.Add("证书");
         if (s.NewsPolluted) todo.Add("新闻页");
         if (!s.PortOpen) todo.Add("服务");
 
         log(todo.Count == 0 ? "环境已就绪" : $"自动补齐：{string.Join("、", todo)}");
 
-        if (!s.HostsBlock || !HostsManager.IsBlockCurrent(cfg))
+        if (!s.HostsBlock || !HostsManager.IsBlockCurrent(cfg, cdn?.Ip))
         {
-            HostsManager.Enable(cfg);
+            // 探不到真 CDN 时退化成「只写 lobby 段」，绝不拿 127.0.0.1 顶上去：
+            // 那会让 client 的 pck 清单请求打到私服空目录，变成更难认的 500「系统错误」。
+            HostsManager.Enable(cfg, cdn?.Ip);
             log(s.HostsBlock ? "  hosts 区块内容有变，已重写" : "  hosts 私服区块已写入");
+            if (cdn is not null)
+                log($"  {CloudCdn.Host} → {cdn.Ip}（{cdn.Source}，真 CDN）");
+            else
+                log($"  [注意] 探不到 {CloudCdn.Host} 的可用地址：本次只写 lobby 段。" +
+                    "首次进入客户端会在资源校验处失败（弹「无法连线」或「系统错误」），" +
+                    "到「设置 → 高级」把 CloudCdnCandidates 填成能进服机器上解析出来的 IP 再点一次。");
         }
 
         if (!s.CaInstalled)
@@ -332,6 +361,10 @@ public static class EnvController
         {
             ServerRunner.StartClient(cfg, official: false);
             log("已打开私服启动器");
+
+            // 首次安装 27.7 GB 是正常量级，不说清楚就会被当成「卡住」—— 重启一次等于重跑规划。
+            var res = ClientResourceState.Notice(cfg);
+            if (res is not null) log("  " + res);
         }
         else
         {

@@ -1532,3 +1532,44 @@ DSH 侧把剩余待办收到只剩 B13（MVVM 切片）与 B14（签名/arm64）
 
 - 文档改动不进 `dotnet` 门禁；跑 `校验工位结构.py`（退出 0）与 `架构体检 --gate`（通过）确认没引入路径/结构问题。
 - 行尾：四处文档全 CRLF，`git diff --numstat` 只报真实行数，无整文件改写（脚本收尾统一 `\n → \r\n` 并自检双 CR）。
+
+
+## 2026-12-13 19:3x · v1.40.12：把「对面那台机器的三层故障」变成模板与判据（CHG-58~62）
+
+### 结论先写
+
+对面 `E://NIKKE` 的答案不是「一个 bug」，是三层：
+① hosts 少 `global-match` / `cloud`（两者都被官方 CNAME 到 `black.nikke-kr.com`）→ `NameResolutionFailure`、弹「无法连线」；
+② 补上后 `cloud` 被指 127.0.0.1 → 私服 `cache\prdenv\<hash>\...\pck\` 空目录 → `pck/latest-659.txt` **500 空 body** → 弹「系统错误」；
+③ 修完②首次进入要下 **27.7 GB**（`[Patch] Plan completed ... downloadBytes=29797761783B`），进度页停 1.8 小时属正常。
+
+①② 是**我们模板自己的缺口**，任何一台干净机器都会复现。③ 是包形态（客户端只带 1.1 GB 最小资源）决定的，不是故障。
+
+### 代码落点
+
+| 文件 | 改法 |
+| :--- | :--- |
+| `src/Core/AppConfig.cs` | `DefaultHosts()` 补 `global-match`；新增 `CloudCdnCandidates`（默认 `43.174.108.150`）与 `HealPrivateHosts()`（存量 `PrivateHosts` 是持久化数组，改默认值对老用户无效）；`Load()` 里调用并记日志 |
+| `src/Core/CloudCdn.cs` | **新建**。cloud 的定位：沿用 hosts 已有可用地址 → 逐个候选 TLS 实测（SNI=`cloud.nikke-kr.com`，签发者**不能**是 EpinelPS）→ 再退 DNS；`IsUsable` 把 `0.0.0.1` 也算不能用 |
+| `src/Core/HostsManager.cs` | `ExpectedEntries()` / `BuildBlock()`（抽出来才能单测，写 hosts 要管理员权限）；`Enable(cfg, cdnIp)`；cloud 行写进区块并附 **ASCII** 注释；区块外「cloud → 回环」的历史手误按 `#NIKKE-PRIV-OFF#` 注释掉，切官服自动还原；`CountLiveConflicts` 不再把「同名 cloud」一律算冲突（同 IP 的 `# op_game` 行是正常的） |
+| `src/Core/EnvController.cs` | `EnvStatus` 增 `CdnOk` / `CdnIp`；`GoPrivate` 先 `CloudCdn.Resolve` 再写 hosts；`envReady` 与 `todo` 都算上 CDN；探不到就不写 cloud 行（绝不拿 127.0.0.1 顶） |
+| `src/Core/EnvCheck.cs` | 体检 6→7 项，新增「官方 CDN」 |
+| `src/Core/ClientResourceState.cs` | **新建**。补丁库为空 → 「首次约 28 GB」；磁盘 <60 GB → 提示腾空间；扫描封顶 20000 个文件 |
+| `src/Core/ConnectivityProbe.cs` | `HostProbe` 增 `ExpectedRemote` / `AddressedRight`；`Verdict` 单独判「该走真网的被指到回环」 |
+| `src/Core/DiagnosticsService.cs` | `connectivity.json` 增 `cloudCdn` 段与 `expectedRemote`；新增 `client-logs/Player.log`、`Player-prev.log`、`client-resource.json`；README 的 hints 全部改口径 |
+| `src/Core/ServerPreflight.cs` | **认知修正**：`Request starting` 在这版 EpinelPS 里永远不会出现（文件日志由 `EpinelPS.Utils.Logging` 写），保留写入但不再承诺；`RequestLogState` 只报配置值（机器读） |
+| `tests/Laplacehub.Tests/PrivateHostsTemplateTests.cs` | **新建** 24 条：模板含 match、自愈幂等、cloud 不进 127.0.0.1 那批、区块 ASCII-only、方向判据、补丁库探测 |
+| `临时车间/修复包/*` | 采集脚本修三处误判（`sodium.dll`、CA 用 `myCA.pem` base64 比对、15 域名 + 方向判词），转 UTF-8 BOM；md / AGENTS.md 补「零之二 定案」；参考样本重生成 |
+
+### 四个坑（都会再踩）
+
+1. **hosts 是 Latin1 读写**（为了逐字节保住用户原有中文注释），所以**区块里不能出现中文** —— 我第一次写的注释在 `--env-fix hosts` 实跑后变成一串 `?`，加 `BuildBlock_IsAsciiOnly` 锁住。
+2. **`JsonSerializer` 只在键缺失时才用默认值**：存量 `PrivateHosts` 13 条 → 改 `DefaultHosts()` 等于没改。这与 `HealMirrorSources` 是同一个坑，修法也必须一样（加载时补）。
+3. **`Request starting` 不是「没开日志」，是这版根本不打**：`appsettings.json` 里那一行 Information 写进去了也没用。判据换成 `POST /v1/...`、`Game is requesting`、`Player.log`。
+4. **验证要真跑**：单元测试全绿也证明不了 hosts 写对（要管理员权限），`--env-fix hosts` 跑一遍再看落盘字节，才发现 `?` 那件事。
+
+### 验证
+
+- `dotnet build -warnaserror` 0/0；`dotnet test` **247** 通过（原 223 + 24）；`架构体检 --gate` 通过。
+- 本机实跑 `Laplacehub.exe --env-fix hosts`：区块 15 条 + `43.174.108.150 cloud.nikke-kr.com`，注释为纯 ASCII；`cloud` 的证书实测 `CN=DigiCert Secure Site OV G5 ...`（不是 EpinelPS）。
+- 处置包重建：`20_交付\NIKKE私服连线-对面处置包-20261213.zip`（4 文件 20 KB，回读校验通过）。

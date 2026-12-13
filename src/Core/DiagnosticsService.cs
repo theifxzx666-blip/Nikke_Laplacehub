@@ -75,8 +75,13 @@ public static class DiagnosticsService
                 "client-patch.json 的 sodium.pubkeyHits=0 → 客户端用官方原版 libsodium，表现为「握手成功、登录后第一批加密包全 500」。",
                 "client-patch.json 与 server-crypto.json 的 sodium.sha16 不一致 → 两边不是同一把钥匙，同上。",
                 "版本问题看 versions.json；服务端退出原因看 server-logs/*.log；耗时看 metrics.jsonl。",
-                "游戏里弹「无法连线到服务器」先看 connectivity.json：域名没指向本机 → hosts 没写进去；指向本机但 TLS 失败 → 根证书或 443 没起来；两者都正常 → 看服务端有没有 Request starting 行。",
-                "server-logs 里若一条 Request starting 都没有，说明服务端请求行日志没开（appsettings 的 Microsoft.AspNetCore 压到 Warning 会连带压掉它）。"
+                "游戏里弹「无法连线到服务器」先看 connectivity.json 的 verdict：域名没指向本机 → hosts 没写进去；" +
+                "解析都失败 → 该域名已被官方指向黑洞，必须靠 hosts 写死；指向本机但 TLS 失败 → 根证书或 443 没起来。",
+                "cloudCdn.usable=false 是另一个独立的坑：那个域名必须指向真 CDN，指到本机就会让 pck 清单回 500，弹「系统错误」。",
+                "本 build 的 EpinelPS 用自己的文件日志（EpinelPS.Utils.Logging），不会打 Kestrel 的 Request starting；" +
+                "要看客户端打了哪些接口，搜 server-logs 里的「POST /v1/」与「Game is requesting」。",
+                "客户端侧证据在 client-logs/Player.log（NameResolutionFailure / GetVersionAsync failed / [Patch] Plan completed 都在这里）；" +
+                "client-resource.json 的 bytes=0 表示首次进入要下约 28 GB 资源，属正常。"
             }
         });
 
@@ -95,27 +100,48 @@ public static class DiagnosticsService
         try
         {
             var cfg = ConfigStore.Load();
-            var hosts = cfg?.PrivateHosts ?? AppConfig.DefaultHosts();
+            var hosts = (cfg?.PrivateHosts ?? AppConfig.DefaultHosts()).ToList();
             var port = cfg?.ServerPort ?? 443;
+
+            // cloud 单独加进来，并且标成「本来就该走真网」。
+            // 只看 13 个 lobby 域名会得出「全绿」的结论，而客户端恰恰是在 cloud 上换的 500。
+            var expectRemote = new[] { CloudCdn.Host };
+            if (!hosts.Contains(CloudCdn.Host, StringComparer.OrdinalIgnoreCase))
+                hosts.Add(CloudCdn.Host);
 
             var entry = zip.CreateEntry("hosts.txt", CompressionLevel.Optimal);
             using (var writer = new StreamWriter(entry.Open(), new System.Text.UTF8Encoding(false)))
                 writer.Write(ConnectivityProbe.HostsText());
 
-            var probes = ConnectivityProbe.Probe(hosts, port);
+            var probes = ConnectivityProbe.Probe(hosts, port, expectRemote);
+
+            List<string>? currentLines = null;
+            try { currentLines = HostsManager.ReadLines(); }
+            catch { /* ignore: hosts 读不到时 cloud 判据留空，不影响其它快照 */ }
+            var cdnIp = CloudCdn.IpFromHostsLine(currentLines);
+
             AddJson(zip, "connectivity.json", new
             {
                 port,
                 verdict = ConnectivityProbe.Verdict(probes),
                 hostsFile = ConnectivityProbe.HostsPath,
+                cloudCdn = new
+                {
+                    host = CloudCdn.Host,
+                    hostsIp = cdnIp,
+                    usable = CloudCdn.IsUsable(cdnIp),
+                    candidates = cfg?.CloudCdnCandidates ?? AppConfig.DefaultCloudCdnCandidates(),
+                    note = "必须是真 CDN 的公网 IP；指向 127.0.0.1 会让 pck 清单回 500，客户端弹「系统错误」"
+                },
                 serverRequestLog = ServerPreflight.RequestLogState(cfg?.ServerDir),
                 hosts = probes.Select(p => new
                 {
                     p.Host,
-                    addresses = p.Addresses,
+                    p.ExpectedRemote,
+                    p.Addresses,
                     local = p.Local,
-                    tcp = p.Tcp,
-                    tcpMs = p.TcpMs,
+                    p.Tcp,
+                    p.TcpMs,
                     tlsError = p.TlsError,
                     certSubject = p.CertSubject,
                     certIssuer = p.CertIssuer,
@@ -124,6 +150,53 @@ public static class DiagnosticsService
             });
         }
         catch (Exception ex) { LogService.Current?.Warn("收集连通性快照失败：" + ex.Message); }
+
+        AddClientResource(zip);
+    }
+
+    /// <summary>
+    /// 客户端侧快照：Player.log（Unity 自己的日志，服务端日志里看不到的那一半）、
+    /// 补丁库落盘进度、以及磁盘余量。
+    ///
+    /// 2026-12-13 那台机器的三层故障（DNS 缺失 → cloud 指错 → 首次下载 27.7 GB）
+    /// 全在 Player.log 里有明确栈，而我们原来的诊断包只收服务端和工作台日志 ——
+    /// 等于把最直接的证据留在用户机器上。这里补上，以后不必再让用户手动找文件。
+    /// </summary>
+    static void AddClientResource(ZipArchive zip)
+    {
+        try
+        {
+            var cfg = ConfigStore.Load();
+            var state = cfg is null ? null : ClientResourceState.Probe(cfg);
+
+            // Player.log 在 LocalLow 下，与客户端装在哪无关（跟着 Windows 用户走）。
+            var low = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                @"AppData\LocalLow\com.proximabeta\NIKKE");
+
+            foreach (var name in new[] { "Player.log", "Player-prev.log" })
+            {
+                var file = Path.Combine(low, name);
+                if (!File.Exists(file)) continue;
+                try { AddLogEntry(zip, file, "client-logs/" + name, 2 * 1024 * 1024, 512 * 1024); }
+                catch (Exception ex) { LogService.Current?.Warn($"收 {name} 失败：" + ex.Message); }
+            }
+
+            AddJson(zip, "client-resource.json", new
+            {
+                playerLogDir = Directory.Exists(low) ? low : null,
+                playerLogFound = Directory.Exists(low) && Directory.GetFiles(low, "Player*.log").Length > 0,
+                patchStore = state?.StorePath,
+                found = state?.Found ?? false,
+                bytes = state?.Bytes ?? 0,
+                files = state?.Files ?? 0,
+                freeBytes = state?.FreeBytes ?? 0,
+                firstRunBytes = ClientResourceState.FirstRunBytes,
+                verdict = state?.Verdict,
+                note = "bytes=0 且 found=true → 首次进入要下约 28 GB 资源，进度页停留 1~2 小时属正常"
+            });
+        }
+        catch (Exception ex) { LogService.Current?.Warn("收集客户端侧快照失败：" + ex.Message); }
     }
 
     /// <summary>把 EpinelPS 自己的日志与关键配置一起打进诊断包（默认只收 workbench 日志，排障时常缺服务端侧）。</summary>

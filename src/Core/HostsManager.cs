@@ -73,34 +73,81 @@ public static class HostsManager
         return (start, end);
     }
 
-    /// <summary>
-    /// 区块内容与当前配置一致，且区块外不再有名为同一域名的生效条目。
-    /// 后者是关键：Windows 会把 hosts 里同名域名的所有 IP 一起交给客户端，
-    /// 只要还剩一条官方 IP（OfficialPins / 加速器 / ServerSelector 写的），
-    /// 客户端就可能连到官方服务器，表现就是「加载失败」。
-    /// </summary>
-    public static bool IsBlockCurrent(AppConfig cfg)
+    /// <summary>区块内容与当前配置一致，且区块外不再有名为同一域名的生效条目。</summary>
+    public static bool IsBlockCurrent(AppConfig cfg, string? cdnIp = null)
     {
         var lines = ReadLines();
         var (start, end) = FindBlock(lines);
         if (start < 0 || end < 0) return false;
 
-        var inside = lines.GetRange(start + 1, end - start - 1);
-        if (inside.Count != cfg.PrivateHosts.Length) return false;
+        var inside = MappingEntries(lines.GetRange(start + 1, end - start - 1));
+        var expected = ExpectedEntries(cfg, cdnIp);
+        if (!inside.SequenceEqual(expected, StringComparer.OrdinalIgnoreCase)) return false;
 
-        for (var i = 0; i < cfg.PrivateHosts.Length; i++)
-        {
-            if (!inside[i].Contains(cfg.PrivateHosts[i], StringComparison.OrdinalIgnoreCase))
-                return false;
-        }
+        if (CountLiveConflicts(lines, cfg, cdnIp, start, end) != 0) return false;
 
-        return CountLiveConflicts(lines, cfg, start, end) == 0;
+        return true;
     }
 
-    /// <summary>区块外、仍处于生效状态的同名条目数量。</summary>
-    static int CountLiveConflicts(List<string> lines, AppConfig cfg, int skipFrom = -1, int skipTo = -1)
+    /// <summary>
+    /// 这一行是不是「不该存在的 cloud 映射」：生效、域名是 cloud、IP 要么不可用（回环/黑洞），
+    /// 要么与要钉的 IP 不同。
+    /// </summary>
+    static bool IsConflictingCdnLine(string line, string? cdnIp)
     {
-        var set = new HashSet<string>(cfg.PrivateHosts, StringComparer.OrdinalIgnoreCase);
+        var t = line.Trim();
+        if (t.Length == 0 || t.StartsWith('#')) return false;
+        var parts = t.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length < 2 || !parts[1].Equals(CloudCdn.Host, StringComparison.OrdinalIgnoreCase)) return false;
+        if (!CloudCdn.IsUsable(parts[0])) return true;
+        return !string.IsNullOrWhiteSpace(cdnIp) && !parts[0].Equals(cdnIp, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// 区块里应该有的映射（写成 <c>ip 域名</c> 小写形式，方便逐行比对）。
+    ///
+    /// cloud 单独处理：它必须指向真 CDN，**永远不进 <see cref="AppConfig.PrivateHosts"/>**。
+    /// 万一用户手工把 cloud 加进了那个列表，这里也会把它剔掉 —— 否则一行 127.0.0.1 就够客户端弹「系统错误」。
+    /// </summary>
+    public static List<string> ExpectedEntries(AppConfig cfg, string? cdnIp)
+    {
+        var list = new List<string>();
+        foreach (var d in cfg.PrivateHosts ?? Array.Empty<string>())
+        {
+            if (string.IsNullOrWhiteSpace(d)) continue;
+            if (d.Equals(CloudCdn.Host, StringComparison.OrdinalIgnoreCase)) continue;
+            list.Add("127.0.0.1 " + d.Trim().ToLowerInvariant());
+        }
+
+        if (CloudCdn.IsUsable(cdnIp))
+            list.Add(cdnIp!.Trim() + " " + CloudCdn.Host);
+
+        return list;
+    }
+
+    /// <summary>把若干行 hosts 归一化成「ip 域名」，用于逐行比对（注释、空行、大小写差异都抹掉）。</summary>
+    static List<string> MappingEntries(IEnumerable<string> lines)
+    {
+        var list = new List<string>();
+        foreach (var raw in lines)
+        {
+            var t = raw.Trim();
+            if (t.Length == 0 || t.StartsWith('#')) continue;
+            var parts = t.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length < 2) continue;
+            list.Add(parts[0] + " " + parts[1].ToLowerInvariant());
+        }
+        return list;
+    }
+
+    /// <summary>区块外的生效条目里，与 <see cref="AppConfig.PrivateHosts"/> 同名、或与 cloud 的钉法冲突的条数。</summary>
+    static int CountLiveConflicts(List<string> lines, AppConfig cfg, string? cdnIp, int skipFrom = -1, int skipTo = -1)
+    {
+        var set = new HashSet<string>(cfg.PrivateHosts ?? Array.Empty<string>(), StringComparer.OrdinalIgnoreCase);
+        // cloud 不按「同名」判：它本来就该有一条指向真 CDN 的行，甚至可能已经由 EpinelPS 自己写好。
+        // 只按 IP 判（回环/黑洞/与要钉的不同才算冲突）。
+        set.Remove(CloudCdn.Host);
+
         var n = 0;
         for (var i = 0; i < lines.Count; i++)
         {
@@ -108,22 +155,31 @@ public static class HostsManager
             var t = lines[i].Trim();
             if (t.Length == 0 || t.StartsWith('#')) continue;
             var parts = t.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-            if (parts.Length >= 2 && set.Contains(parts[1])) n++;
+            if (parts.Length < 2) continue;
+            if (set.Contains(parts[1]) || IsConflictingCdnLine(lines[i], cdnIp)) n++;
         }
         return n;
     }
 
-    /// <summary>把区块外的同名条目注释掉（加前缀），返回处理条数。幂等。</summary>
-    static int ShadowConflicts(List<string> lines, AppConfig cfg)
+    /// <summary>
+    /// 把区块外的冲突条目注释掉（加前缀），返回处理条数。幂等。
+    /// cloud 那行只在「IP 不可用 / 与要钉的不同」时才注释 —— 用户本来就有一条能用的真 CDN 映射时不要动它。
+    /// </summary>
+    static int ShadowConflicts(List<string> lines, AppConfig cfg, string? cdnIp)
     {
-        var set = new HashSet<string>(cfg.PrivateHosts, StringComparer.OrdinalIgnoreCase);
+        var set = new HashSet<string>(cfg.PrivateHosts ?? Array.Empty<string>(), StringComparer.OrdinalIgnoreCase);
         var n = 0;
         for (var i = 0; i < lines.Count; i++)
         {
             var t = lines[i].Trim();
             if (t.Length == 0 || t.StartsWith('#')) continue;
             var parts = t.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-            if (parts.Length < 2 || !set.Contains(parts[1])) continue;
+            if (parts.Length < 2) continue;
+
+            var isPrivate = set.Contains(parts[1]);
+            var isCdnConflict = IsConflictingCdnLine(lines[i], cdnIp);
+            if (!isPrivate && !isCdnConflict) continue;
+
             lines[i] = ShadowPrefix + lines[i];
             n++;
         }
@@ -250,25 +306,55 @@ public static class HostsManager
     }
 
     /// <summary>
+    /// 区块正文（含起止标记）。抽出来单独一个方法是为了能单测 ——
+    /// 写 hosts 需要管理员权限，测试机上没法真写。
+    ///
+    /// <paramref name="cdnIp"/> 是 cloud 要钉的真 CDN 地址（见 <see cref="CloudCdn"/>）。
+    /// 传空表示这次没探到可用地址：此时**不写** cloud 行，绝不拿 127.0.0.1 顶上。
+    /// </summary>
+    public static List<string> BuildBlock(AppConfig cfg, string? cdnIp, DateTime? now = null)
+    {
+        var at = now ?? DateTime.Now;
+        var block = new List<string>
+        {
+            $"{MarkerBegin} session={at:yyyyMMddHHmmss} time={at:yyyy-MM-dd HH:mm:ss}"
+        };
+
+        foreach (var d in cfg.PrivateHosts ?? Array.Empty<string>())
+        {
+            if (string.IsNullOrWhiteSpace(d)) continue;
+            if (d.Equals(CloudCdn.Host, StringComparison.OrdinalIgnoreCase)) continue;
+            block.Add($"127.0.0.1\t{d.Trim()}");
+        }
+
+        if (CloudCdn.IsUsable(cdnIp))
+        {
+            // 这一行是给三个月后翻 hosts 的人看的：为什么全 127.0.0.1 里混了一个公网 IP。
+            //
+            // 只能是 ASCII：hosts 用 Latin1 读写（为了逐字节保住用户原有的中文注释），
+            // 中文会被静默写成 '?' —— 2026-12-13 冒烟就踩了，区块里出现一串问号。
+            block.Add("# cloud = REAL CDN, not 127.0.0.1 (private server has no patch files => HTTP 500)");
+            block.Add($"{cdnIp!.Trim()}\t{CloudCdn.Host}");
+        }
+
+        block.Add(MarkerEnd);
+        block.Add("");
+        return block;
+    }
+
+    /// <summary>
     /// 写入私服区块：先摘旧块、注释掉其他来源的同名条目，再把区块放到文件最前。
     /// 注释这一步不能省 —— hosts 里同名域名的多条记录会被一起返回，
     /// 只移动区块位置无法阻止客户端连到官方 IP。
     /// </summary>
-    public static string Enable(AppConfig cfg)
+    public static string Enable(AppConfig cfg, string? cdnIp = null)
     {
         var lines = StripBlock(ReadLines());
         var bak = Backup("");
 
-        ShadowConflicts(lines, cfg);
+        ShadowConflicts(lines, cfg, cdnIp);
 
-        var block = new List<string>
-        {
-            $"{MarkerBegin} session={DateTime.Now:yyyyMMddHHmmss} time={DateTime.Now:yyyy-MM-dd HH:mm:ss}"
-        };
-        foreach (var d in cfg.PrivateHosts)
-            block.Add($"127.0.0.1\t{d}");
-        block.Add(MarkerEnd);
-        block.Add("");
+        var block = BuildBlock(cfg, cdnIp);
 
         var merged = new List<string>(block.Count + lines.Count);
         merged.AddRange(block);

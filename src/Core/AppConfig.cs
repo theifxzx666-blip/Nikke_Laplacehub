@@ -134,6 +134,26 @@ public sealed class AppConfig
     /// </summary>
     public string[] LobbyCandidates { get; set; } = DefaultLobbyCandidates();
 
+    /// <summary>
+    /// 官方 CDN <c>cloud.nikke-kr.com</c> 的候选 IP（私服要把它钉到真 CDN，见 <see cref="CloudCdn"/>）。
+    ///
+    /// 为什么写死：2026-12-13 实测，这个域名已被全球 CNAME 到 <c>black.nikke-kr.com</c>，
+    /// 阿里/腾讯/Google 公共 DNS 一致给黑洞地址，靠解析拿不到真地址。
+    ///
+    /// 为什么不能指本机：私服 cache 里没有补丁包，指到回环会让 <c>pck/latest-659.txt</c>
+    /// 变成 500 空响应，客户端弹「系统错误」（另一台机器就是这么卡住的）。
+    ///
+    /// IP 会漂（CDN 边缘节点）。失效时到能正常进服的机器上看
+    /// <c>Resolve-DnsName cloud.nikke-kr.com</c> 的 A 记录填进来，不用等新版本。
+    /// </summary>
+    public string[] CloudCdnCandidates { get; set; } = DefaultCloudCdnCandidates();
+
+    public static string[] DefaultCloudCdnCandidates() => new[]
+    {
+        // 2026-12-13 两台机器实测一致（本机 DNS + 参考机 hosts），证书为 DigiCert 真证书。
+        "43.174.108.150"
+    };
+
     public static string[] DefaultLobbyCandidates() => new[]
     {
         "124.156.233.126",
@@ -281,8 +301,30 @@ public sealed class AppConfig
         "common-web.intlgame.com",
         "li-sg.intlgame.com",
         "data-aws-na.intlgame.com",
-        "www.jupiterlauncher.com"
+        "www.jupiterlauncher.com",
+        // 私服 ResGetServerInfo 下发的 matchUrl，客户端进大厅后做匹配/共斗时用。
+        // v1.40.11 及更早的模板漏了它：那台机器上它解析失败（NXDOMAIN），
+        // 卡在 InitializeWorldRegistry → GetConfigInternalAsync，弹「无法连线到服务器」。
+        "global-match.nikke-kr.com"
     };
+
+    /// <summary>
+    /// 必写域名自愈：把 <see cref="DefaultHosts"/> 里缺的补回 <see cref="PrivateHosts"/>。
+    ///
+    /// 和 <see cref="HealMirrorSources"/> 同一个坑：<c>JsonSerializer</c> 只在 JSON 里没有这个键时
+    /// 才用属性初始值 —— 老用户的配置里 PrivateHosts 是 13 条存下来的，改默认值对他们**完全无效**，
+    /// 于是「模板补了 global-match」这个修复永远到不了存量机器上。表现就是升级之后依旧弹「无法连线」。
+    ///
+    /// 只补不删：用户自己加的条目原样保留；顺序也保留（新增的接在末尾）。
+    /// </summary>
+    public void HealPrivateHosts()
+    {
+        var current = PrivateHosts ?? Array.Empty<string>();
+        var have = new HashSet<string>(current.Where(h => !string.IsNullOrWhiteSpace(h)), StringComparer.OrdinalIgnoreCase);
+        var added = DefaultHosts().Where(d => !have.Contains(d)).ToArray();
+        if (added.Length == 0) return;
+        PrivateHosts = current.Concat(added).ToArray();
+    }
 
     static bool HasSource(string[]? urls)
     {
@@ -459,6 +501,13 @@ public static class ConfigStore
                 if (cfg is null) continue;
                 RepairServerPath(cfg);
                 cfg.HealMirrorSources();
+
+                // 老配置里 PrivateHosts 是存下来的旧模板（13 条），改默认值对它们无效 ——
+                // 不补 global-match 就会一直复现「无法连线到服务器」，见 HealPrivateHosts 注释。
+                var hostsBefore = cfg.PrivateHosts?.Length ?? 0;
+                cfg.HealPrivateHosts();
+                if ((cfg.PrivateHosts?.Length ?? 0) != hostsBefore)
+                    AppServices.Log?.Info($"hosts 模板已补齐到 {cfg.PrivateHosts!.Length} 条（新增 global-match 等）", "hosts healed");
 
                 // 旧配置：PrivateRoot → Root + 相对段；不移动文件
                 if (string.IsNullOrWhiteSpace(cfg.Root) && !string.IsNullOrWhiteSpace(cfg.LegacyPrivateRoot))
