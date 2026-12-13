@@ -1,0 +1,243 @@
+using Laplacehub.Core;
+
+namespace Laplacehub.Tests;
+
+/// <summary>
+/// hosts 选优（<see cref="HostPlanBuilder"/> / <see cref="HostCatalog"/>）的判据测试。
+///
+/// 这组测试锁的是「选错了会怎样」：
+///   ① 延迟低但吞吐差的节点必须先被淘汰 —— 2026-12-13 那台机器就是选了 64 ms / 819 KB/s 的，
+///      结论是「能连上、进不去」，比连不上更难查。
+///   ② 证书不过关的（过期 / 别人的 / 私服自己的）一律不算候选 —— 只看 TCP 通会选中
+///      证书 2023 年就过期的 18.65.x 节点，游戏能启动、能选服、登录时 TLS 直接抛错。
+///   ③ 官服区块必须「每个域名写自己的 IP」—— 共用一个 IP 是这次迭代之前的做法，
+///      日服和北美是不同机房，共用必然有一半人吃亏。
+/// </summary>
+public class HostPlanTests
+{
+    static IpScore Score(string ip, int ms, CertState cert = CertState.Ok, long? kbps = null) =>
+        new(ip, ms, cert, null, kbps, "candidate");
+
+    // ---------------------------------------------------------------- 排序
+
+    [Fact]
+    public void Rank_资源域名按吞吐排_延迟低但慢的不能选()
+    {
+        var rows = new[]
+        {
+            Score("43.174.12.42", 64, kbps: 819),        // 延迟最低，但只有 819 KB/s
+            Score("108.156.144.16", 170, kbps: 6800),    // 延迟高，6.7 MB/s
+            Score("43.174.108.150", 90, kbps: 142),
+        };
+
+        var best = HostPlanBuilder.Rank(rows, preferThroughput: true);
+
+        Assert.NotNull(best);
+        Assert.Equal("108.156.144.16", best!.Ip);
+    }
+
+    [Fact]
+    public void Rank_网关域名按延迟排()
+    {
+        var rows = new[]
+        {
+            Score("a", 170, kbps: 6800),
+            Score("b", 64, kbps: 400),
+            Score("c", 90),
+        };
+
+        var best = HostPlanBuilder.Rank(rows, preferThroughput: false);
+
+        Assert.Equal("b", best!.Ip);
+    }
+
+    [Fact]
+    public void Rank_证书不过关的一律不作候选()
+    {
+        var rows = new[]
+        {
+            Score("expired", 20, CertState.Expired),
+            Score("mismatch", 30, CertState.Mismatch),
+            Score("untrusted", 40, CertState.Untrusted),
+            Score("ok-but-slow", 500, CertState.Ok),
+        };
+
+        var best = HostPlanBuilder.Rank(rows, preferThroughput: true);
+
+        Assert.Equal("ok-but-slow", best!.Ip);
+    }
+
+    [Fact]
+    public void Rank_全不可用时返回null而不是硬塞一个()
+    {
+        var rows = new[] { Score("x", 10, CertState.Expired), Score("y", 20, CertState.Mismatch) };
+        Assert.Null(HostPlanBuilder.Rank(rows, preferThroughput: true));
+    }
+
+    [Fact]
+    public void Rank_没有吞吐数据时退回按延迟排()
+    {
+        // cloud 找不到可测的大文件时就是这种情况：不能因为「没速度」就判死
+        var rows = new[] { Score("slow", 300), Score("fast", 80) };
+        Assert.Equal("fast", HostPlanBuilder.Rank(rows, preferThroughput: true)!.Ip);
+    }
+
+    // ---------------------------------------------------------------- 候选池
+
+    [Fact]
+    public void SeedsFor_包含内置候选且不含回环()
+    {
+        var seeds = HostCatalog.SeedsFor("cloud.nikke-kr.com");
+
+        Assert.NotEmpty(seeds);
+        Assert.Contains("108.156.144.16", seeds);
+        Assert.All(seeds, ip => Assert.True(CloudCdn.IsUsable(ip), $"{ip} 不该进候选池"));
+    }
+
+    [Fact]
+    public void SeedsFor_用户配置只追加不覆盖()
+    {
+        var cfg = new AppConfig();
+        cfg.HostSeeds["cloud.nikke-kr.com"] = new[] { "203.0.113.9" };
+
+        var seeds = HostCatalog.SeedsFor("cloud.nikke-kr.com", cfg);
+
+        Assert.Contains("203.0.113.9", seeds);
+        Assert.Contains("108.156.144.16", seeds);   // 内置的还在
+    }
+
+    [Fact]
+    public void SeedsFor_用户填回环会被剔掉()
+    {
+        var cfg = new AppConfig();
+        cfg.HostSeeds["cloud.nikke-kr.com"] = new[] { "127.0.0.1", "0.0.0.0" };
+
+        var seeds = HostCatalog.SeedsFor("cloud.nikke-kr.com", cfg);
+
+        Assert.DoesNotContain("127.0.0.1", seeds);
+        Assert.DoesNotContain("0.0.0.0", seeds);
+    }
+
+    [Fact]
+    public void SeedsFor_未单独列出的网关域名走网关兜底池()
+    {
+        var seeds = HostCatalog.SeedsFor("hmt-match.nikke-kr.com");
+        Assert.NotEmpty(seeds);
+        Assert.All(seeds, ip => Assert.StartsWith("43.", ip));
+    }
+
+    // ---------------------------------------------------------------- 官服区块
+
+    [Fact]
+    public void BuildOfficialBlock_每个域名写自己的IP()
+    {
+        var domains = new[] { "jp-lobby.nikke-kr.com", "us-lobby.nikke-kr.com", "cloud.nikke-kr.com" };
+        var map = new Dictionary<string, string>
+        {
+            ["jp-lobby.nikke-kr.com"] = "43.174.250.69",
+            ["us-lobby.nikke-kr.com"] = "43.174.196.205",
+            ["cloud.nikke-kr.com"] = "108.156.144.16",
+        };
+
+        var block = HostsManager.BuildOfficialBlock(domains, d => map.GetValueOrDefault(d));
+
+        Assert.Contains("43.174.250.69\tjp-lobby.nikke-kr.com", block);
+        Assert.Contains("43.174.196.205\tus-lobby.nikke-kr.com", block);
+        Assert.Contains("108.156.144.16\tcloud.nikke-kr.com", block);
+    }
+
+    [Fact]
+    public void BuildOfficialBlock_没有IP的域名跳过而不是写回环()
+    {
+        var block = HostsManager.BuildOfficialBlock(
+            new[] { "jp-lobby.nikke-kr.com", "us-lobby.nikke-kr.com" },
+            d => d.Contains("jp") ? "43.174.250.69" : null);
+
+        Assert.Contains("43.174.250.69\tjp-lobby.nikke-kr.com", block);
+        Assert.DoesNotContain(block, l => l.Contains("us-lobby"));
+        Assert.DoesNotContain(block, l => l.StartsWith("127.0.0.1\t"));
+    }
+
+    [Fact]
+    public void BuildOfficialBlock_只含ASCII()
+    {
+        var block = HostsManager.BuildOfficialBlock(
+            new[] { "jp-lobby.nikke-kr.com" }, _ => "43.174.250.69");
+
+        // hosts 用 Latin1 读写，中文会被静默写成 '?' —— 区块里出现问号就是这条漏了
+        Assert.All(block, l => Assert.All(l, ch => Assert.True(ch < 128, $"非 ASCII：{l}")));
+    }
+
+    [Fact]
+    public void OfficialDomains_含网关与CDN_不含主域名()
+    {
+        var domains = HostsManager.OfficialDomains().ToArray();
+
+        Assert.Contains("jp-lobby.nikke-kr.com", domains);
+        Assert.Contains("global-match.nikke-kr.com", domains);
+        Assert.Contains("cloud.nikke-kr.com", domains);
+        // 主域名（nikke-jp.com 这类）是启动器入口，DNS 能用，不该被钉死
+        Assert.DoesNotContain("nikke-jp.com", domains);
+    }
+
+    // ---------------------------------------------------------------- 计划对象
+
+    [Fact]
+    public void Pins_只包含选到IP的域名()
+    {
+        var plan = new HostPlan
+        {
+            Picks = new[]
+            {
+                new DomainPick
+                {
+                    Domain = "a", Role = HostCatalog.RoleGateway,
+                    Rows = Array.Empty<IpScore>(),
+                    Best = Score("1.1.1.1", 50)
+                },
+                new DomainPick
+                {
+                    Domain = "b", Role = HostCatalog.RoleGateway,
+                    Rows = Array.Empty<IpScore>(), Best = null
+                },
+            }
+        };
+
+        Assert.Equal("1.1.1.1", plan.IpOf("a"));
+        Assert.Null(plan.IpOf("b"));
+        Assert.Single(plan.Pins);
+        Assert.Equal(1, plan.UsableCount);
+    }
+
+    [Fact]
+    public void IpOf_域名大小写不敏感()
+    {
+        var plan = new HostPlan
+        {
+            Picks = new[]
+            {
+                new DomainPick
+                {
+                    Domain = "Cloud.Nikke-KR.com", Role = HostCatalog.RoleCdn,
+                    Rows = Array.Empty<IpScore>(), Best = Score("1.1.1.1", 50)
+                }
+            }
+        };
+
+        Assert.Equal("1.1.1.1", plan.IpOf("cloud.nikke-kr.com"));
+    }
+
+    // ---------------------------------------------------------------- 配置自愈
+
+    [Fact]
+    public void 老配置没有HostSeeds时选优仍能用内置池()
+    {
+        var cfg = new AppConfig();
+        Assert.NotNull(cfg.HostSeeds);
+        Assert.Equal(12, cfg.HostPlanCacheHours);
+        Assert.True(cfg.AutoPickCdn);
+
+        // 老配置反序列化后 HostSeeds 会是空字典 —— 不能因此就没有候选
+        Assert.NotEmpty(HostCatalog.SeedsFor("cloud.nikke-kr.com", cfg));
+    }
+}

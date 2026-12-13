@@ -135,11 +135,19 @@ public static class EnvCheckService
 
             // 官方 CDN 单独一项：它缺了 lobby 段可能全绿，客户端照样弹「系统错误」。
             // 但它是「点一下就好」的项，所以只在真的缺/指错时才算待处理。
+            //
+            // 代理模式下**本来就不该**有 cloud 行：钉了 IP，域名在本地就解析成固定地址，
+            // 请求根本不进代理，加速器等于白开（2026-12-13 实测同机同文件差 16 倍）。
+            // 所以这种情况不能报「没指向真 CDN」，否则用户会以为坏了，反复去改 hosts。
             var cdnOk = env.CdnOk;
-            issues.Add(new EnvIssue("cdn", "官方 CDN", cdnOk,
+            var (proxy, proxySource) = NetProxy.Current();
+            var byProxy = !cdnOk && proxy is not null;
+            issues.Add(new EnvIssue("cdn", "官方 CDN", cdnOk || byProxy,
                 cdnOk
                     ? $"cloud.nikke-kr.com → {env.CdnIp}（真 CDN）"
-                    : "cloud.nikke-kr.com 没有指向真 CDN —— 首次进游戏会卡在资源校验（弹「无法连线」或「系统错误」）",
+                    : byProxy
+                        ? $"交给代理（{proxySource}），不钉 IP —— 钉了代理会失效"
+                        : "cloud.nikke-kr.com 没有指向真 CDN —— 首次进游戏会卡在资源校验（弹「无法连线」或「系统错误」）",
                 true));
 
             issues.Add(new EnvIssue("cert", "证书", env.CaInstalled, env.CaInstalled ? "根证书已安装" : "根证书未安装", true));

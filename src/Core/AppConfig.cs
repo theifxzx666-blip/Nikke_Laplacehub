@@ -161,6 +161,29 @@ public sealed class AppConfig
         "43.152.186.225"
     };
 
+    /// <summary>
+    /// 每个域名的额外候选 IP（域名 → IP 数组）。内置池见 <see cref="HostCatalog"/>，
+    /// 这里只用来**追加**，不会覆盖内置 —— 用户知道自己那条线路哪个节点好时填这里。
+    ///
+    /// 加了这个是因为「钉一个万能 IP」根本行不通：日服、北美、东南亚的大厅是不同的机房，
+    /// 同一个 IP 不可能同时最优（2026-12-13 实测：延迟 64 ms 的节点只有 819 KB/s，
+    /// 170 ms 的反而 6.7 MB/s）。选哪个由本机实测决定，不该写死在代码里。
+    /// </summary>
+    public Dictionary<string, string[]> HostSeeds { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// 选优结果缓存多少小时。0 = 每次都重新测。
+    ///
+    /// 默认 12：CDN 边缘节点一到两周才漂一次，但网络状况一天内会变好几次（晚高峰）。
+    /// 太短会让「玩私服」每次都等十秒，太长会把晚高峰测出来的烂结果留到第二天。
+    /// </summary>
+    public int HostPlanCacheHours { get; set; } = 12;
+
+    /// <summary>
+    /// 是否在启动时按本机网络自动选 CDN 节点。关掉就用 <see cref="CloudCdnCandidates"/> 的第一个。
+    /// </summary>
+    public bool AutoPickCdn { get; set; } = true;
+
     // ---------------------------------------------------------------- 外观
 
     /// <summary>自定义背景图，空表示纯色。路径失效自动回落，不报错。</summary>

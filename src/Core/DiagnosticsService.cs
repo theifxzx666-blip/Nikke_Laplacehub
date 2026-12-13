@@ -130,8 +130,14 @@ public static class DiagnosticsService
                     host = CloudCdn.Host,
                     hostsIp = cdnIp,
                     usable = CloudCdn.IsUsable(cdnIp),
-                    candidates = cfg?.CloudCdnCandidates ?? AppConfig.DefaultCloudCdnCandidates(),
-                    note = "必须是真 CDN 的公网 IP；指向 127.0.0.1 会让 pck 清单回 500，客户端弹「系统错误」"
+                    // 候选要收「实际测过的池子」，不是配置里那一行旧的 CloudCdnCandidates：
+                    // 排查时最常见的误判是「明明是别的原因，却去改候选列表」。
+                    candidates = HostCatalog.SeedsFor(CloudCdn.Host, cfg),
+                    proxy = NetProxy.Describe(),
+                    byProxy = !CloudCdn.IsUsable(cdnIp) && NetProxy.Current().Proxy is not null,
+                    lastPick = HostPlanBuilder.LoadCache(720)?.For(CloudCdn.Host)?.Summary,
+                    note = "必须是真 CDN 的公网 IP；指向 127.0.0.1 会让 pck 清单回 500，客户端弹「系统错误」。" +
+                           "开着代理时本来就不该有这一行（钉了代理会失效），byProxy=true 属正常。"
                 },
                 serverRequestLog = ServerPreflight.RequestLogState(cfg?.ServerDir),
                 hosts = probes.Select(p => new
@@ -150,6 +156,21 @@ public static class DiagnosticsService
             });
         }
         catch (Exception ex) { LogService.Current?.Warn("收集连通性快照失败：" + ex.Message); }
+
+        // 选优结果原样收进来：客户端的 manifest 里每个域名选了哪个 IP、为什么淘汰其它候选，
+        // 只有这份文件能回答。没有它就只能猜「是不是 IP 选坏了」。
+        try
+        {
+            var planPath = HostPlanBuilder.PlanCachePath;
+            if (File.Exists(planPath))
+            {
+                var planEntry = zip.CreateEntry("host-plan.json", CompressionLevel.Optimal);
+                using var dst = planEntry.Open();
+                using var src = File.OpenRead(planPath);
+                src.CopyTo(dst);
+            }
+        }
+        catch (Exception ex) { LogService.Current?.Warn("收集选优结果失败：" + ex.Message); }
 
         AddClientResource(zip);
     }

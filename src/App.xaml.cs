@@ -71,6 +71,71 @@ public partial class App : Application
             }
             return;
         }
+        // 验收入口：直接打开某个窗口，配合 LH_WINDOW_SHOT 截图后自动退出。
+        //   set LH_WINDOW_SHOT=%TEMP%\hosts.png && Laplacehub.exe --ui hosts
+        // 不开主界面、不加载业务，只为了看排版（卡片被压成缝这类问题截图一眼就能看出来）。
+        if (e.Args.Length >= 2 && e.Args[0].Equals("--ui", StringComparison.OrdinalIgnoreCase))
+        {
+            Window window = e.Args[1].ToLowerInvariant() switch
+            {
+                "hosts" => new Laplacehub.Views.HostsWindow(),
+                _ => new Laplacehub.Views.HostsWindow()
+            };
+            window.Show();
+            return;
+        }
+
+        // hosts 选优自检（HS-01 的验证入口）：把每个域名的候选表打出来，不写 hosts、不开界面。
+        // 用户报「又卡在 4/7」时，一条命令就能分清是延迟高、证书不对、还是根本没有吞吐。
+        //
+        //   Laplacehub.exe --host-plan                只测 cloud
+        //   Laplacehub.exe --host-plan --intl          测国际服全部域名（官服模式用）
+        //   Laplacehub.exe --host-plan %TEMP%\hp.log   指定输出位置
+        if (e.Args.Length >= 1 && e.Args[0].Equals("--host-plan", StringComparison.OrdinalIgnoreCase))
+        {
+            var outPath = e.Args.Skip(1).FirstOrDefault(a => !a.StartsWith("--", StringComparison.Ordinal))
+                          ?? Path.Combine(Path.GetTempPath(), "laplacehub-hostplan.log");
+            var lines = new List<string> { $"time={DateTime.Now:O}" };
+            var code = 0;
+            try
+            {
+                var cfg = ConfigStore.Load() ?? new AppConfig();
+                var intl = e.Args.Any(a => a.Equals("--intl", StringComparison.OrdinalIgnoreCase));
+                IReadOnlyList<(string Domain, string Role)> targets = intl
+                    ? HostCatalog.IntlTargets
+                    : new List<(string Domain, string Role)> { (CloudCdn.Host, HostCatalog.RoleCdn) };
+
+                // 先跑一遍「点玩私服时实际会怎么做」：它是唯一会考虑代理的地方。
+                // 输出的 source 有三种：picked（钉实测最优）/ proxy（不钉，走代理）/ hosts（沿用）。
+                lines.Add("proxy=" + NetProxy.Describe());
+                lines.Add("resolve=" + (CloudCdn.Resolve(cfg, s => lines.Add("resolve.log " + s)) is { } pin
+                    ? $"source={pin.Source} ip={(pin.Ip.Length == 0 ? "(不写)" : pin.Ip)} {pin.Detail}"
+                    : "null（探不到可用地址，只写 lobby 段）"));
+
+                var plan = HostPlanBuilder.Build(targets, cfg, s => lines.Add("log " + s), withSpeed: true);
+                lines.Add("verdict=" + plan.Verdict);
+                foreach (var p in plan.Picks)
+                {
+                    lines.Add($"[{p.Domain}] role={p.Role} best={p.Ip ?? "无"} {p.Summary}");
+                    foreach (var r in p.Rows)
+                    {
+                        var speed = r.Kbps is { } k ? $"{k / 1024.0:N1} MB/s" : "-";
+                        lines.Add($"    {r.Ip,-16} {(r.LatencyMs?.ToString() ?? "-"),-6} {r.CertText,-6} {r.Source,-10} {speed,-10} {r.Note}");
+                    }
+                }
+                lines.Add("ok=true");
+            }
+            catch (Exception ex)
+            {
+                lines.Add("ok=false");
+                lines.Add(ex.ToString());
+                code = 1;
+            }
+            try { File.WriteAllLines(outPath, lines); } catch (Exception ex) { Console.WriteLine(ex); }
+            Environment.Exit(code);
+            return;
+        }
+
         // 更新检查自检（UP-02 的验证入口）：解析代理出口 → 逐通道实测 → 跑一次真实检查 → 写文件后退出。
         // 不开界面、不联网（除非 --net-check 就是来联网的），排查「为什么更新检查报错」时一条命令出结论。
         if (e.Args.Length >= 1 && e.Args[0].Equals("--net-check", StringComparison.OrdinalIgnoreCase))

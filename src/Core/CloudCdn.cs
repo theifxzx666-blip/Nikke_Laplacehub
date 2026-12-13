@@ -3,6 +3,7 @@ using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
+using Laplacehub.Services;
 
 namespace Laplacehub.Core;
 
@@ -14,18 +15,21 @@ public sealed record CdnPin(string Ip, string Source, string Detail);
 /// <summary>
 /// 官方 CDN 域名 <c>cloud.nikke-kr.com</c> 的定位与校验。
 ///
-/// 为什么这不是「顺手写一行 hosts」那么简单（2026-12-13 另一台机器实测）：
-///   ① 这个域名现在全球 DNS 都被 CNAME 到 <c>black.nikke-kr.com</c>，解析结果要么 NXDOMAIN、
-///      要么 0.0.1 级黑洞。**不能靠 DNS 拿地址，必须写死 IP。**
+/// 为什么这不是「顺手写一行 hosts」那么简单（2026-12-13 两台机器实测）：
+///   ① 这个域名**不能靠 DNS 拿地址**。12-13 上午它被 CNAME 到 <c>black.nikke-kr.com</c>
+///      （解析结果是 0.0.1 级黑洞），当天晚上又变成 <c>eo.dnse3.com</c> → CloudFront。
+///      解析结果随时在变，而且国内连通性不可靠 —— 必须由本机实测挑，不能写死。
 ///   ② 但它绝不能指向 127.0.0.1。客户端拿完 ResourceHosts 必做
 ///      <c>GetVersionAsync → {ResourceBaseURL}/pck/latest-659.txt</c>，而私服
 ///      <c>cache\prdenv\&lt;hash&gt;\StandaloneWindows64\pck\</c> 是空目录，EpinelPS 对缺失文件
 ///      直接抛异常 → Kestrel 回 500 空 body → 客户端弹「系统错误」。
 ///      也就是说：**该走真网的被指到回环，故障会从「无法连线」变成「系统错误」，更难认。**
-///   ③ 参考机上它是真公网 IP + DigiCert 真证书，只有 13 个 lobby/intlgame 域名走回环。
+///   ③ 同一个 IP 不同时段天差地别。12-13 上午 <c>43.174.108.150</c> 有 185 KB/s，
+///      晚上掉到 142 KB/s（27.9 GB 要 57 小时），而走 CloudFront 能到 6 MB/s。
+///      **钉死某个 IP 等于把「慢」变成「永久慢」**，所以现在改成按本机实测定（见 <see cref="HostPlanBuilder"/>）。
 ///
-/// 所以这里做三件事：从 hosts 沿用已有非回环地址、用候选列表做 TLS 实测、把「服务器到底是不是
-/// 我们自己的私服」判出来（签发者是 EpinelPS-CA 就说明指错了方向，绝不能采用）。
+/// 所以这里做三件事：从 hosts 沿用已有地址、按实测挑最优节点、把「服务器到底是不是
+/// 我们自己的私服」判出来（签发者是 EpinelPS 就说明指错了方向，绝不能采用）。
 /// </summary>
 public static class CloudCdn
 {
@@ -152,6 +156,45 @@ public static class CloudCdn
         }
 
         var existing = IpFromHostsLine(lines);
+
+        // 默认路径：本机实测挑最优节点（延迟 + 证书 + 吞吐）。
+        //
+        // 以前这里是「候选列表按顺序挑第一个 TLS 通的」—— 那等于「第一个能连上的」，
+        // 连得上不代表下得动。2026-12-13 那台机器选中的节点只有 142 KB/s，
+        // 27.9 GB 要 57 小时，表现就是永远卡在 4/7。
+        //
+        // probe 非空表示调用方在做离线判定（单测注入假结果），走下面确定性的老分支。
+        if (probe is null && cfg.AutoPickCdn)
+        {
+            // 先看本机有没有代理/加速器。有就**不钉** —— 这是私服与官服最容易踩反的一处：
+            // 钉了 IP，域名在本地就解析成固定地址，请求根本不进代理，加速器等于白开。
+            // 2026-12-13 同一台机同一份 18 MB 文件：钉 IP 直连 0.3 MB/s，走代理 4.9 MB/s（16 倍）。
+            // 28 GB 在 0.3 MB/s 下要 26 小时 —— 用户看到的就是「永远 4/7」。
+            var (proxy, proxySource) = NetProxy.Current();
+            if (proxy is not null && DnsReachable(Host))
+                return new CdnPin("", "proxy",
+                    $"本机有代理（{proxySource}）且 {Host} 解析可用 —— 不钉 IP，让它走代理");
+
+            // 这里**不测吞吐**，只测延迟 + 证书。两个原因：
+            //   ① 这个域名的用途是「拿 pck 清单 / catalogue」，都是几百字节到几十 MB，延迟决定卡不卡；
+            //   ② 真正 28 GB 的资源本体走的是 sg-gamenative*.file.myqcloud.com（腾讯云），
+            //      那个域名由游戏自己解析，hosts 改不到 —— 在 cloud 上测吞吐是在测一条用不上的链路。
+            // 实测代价：测 6 个候选的吞吐要多等 20~70 秒，而点「玩私服」不该让人干等。
+            // 想看吞吐就点 Hosts 窗口的「测速选优」（主动操作，愿意等）。
+            var pick = HostPlanBuilder.PickOne(Host, HostCatalog.RoleCdn, cfg, log, withSpeed: false);
+            if (pick?.Best is { } best)
+            {
+                var same = existing is not null && existing.Equals(best.Ip, StringComparison.OrdinalIgnoreCase);
+                var speed = best.Kbps is { } k ? $" / {k / 1024.0:N1} MB/s" : "";
+                var detail = same
+                    ? $"hosts 里已有的地址，实测可用：{best.LatencyMs} ms{speed}"
+                    : $"本机实测最优：{best.LatencyMs} ms{speed}（按延迟 + 证书选，共 {pick.Rows.Count} 个候选）";
+                return new CdnPin(best.Ip, same ? "hosts" : "picked", detail);
+            }
+
+            log?.Invoke($"  本机没探到可用的 {Host} 节点，退回候选顺序");
+        }
+
         if (IsUsable(existing))
             return new CdnPin(existing!, "hosts", "hosts 里已有可用地址，直接沿用");
 
@@ -209,4 +252,27 @@ public static class CloudCdn
     }
 
     static CdnPin? DefaultProbe(string ip) => ProbeAsync(ip).GetAwaiter().GetResult();
+
+    /// <summary>
+    /// 「不靠 hosts 也能解析到这个域名，并且真连得上」。代理模式下用它决定要不要放弃钉 IP。
+    ///
+    /// 只判 DNS 有地址不够：2026-12-13 上午这个域名解析到 0.0.1 级黑洞，
+    /// 那种「有地址」等于没有。所以再补一次 TCP 实测，1.5 秒封顶。
+    /// </summary>
+    static bool DnsReachable(string host)
+    {
+        try
+        {
+            var ip = Dns.GetHostAddresses(host)
+                .Select(a => a.ToString())
+                .FirstOrDefault(IsUsable);
+            if (ip is null) return false;
+            return HostPlanBuilder.LatencyAsync(ip).GetAwaiter().GetResult() is not null;
+        }
+        catch (Exception ex)
+        {
+            LogService.Current?.Warn("已忽略非关键异常：" + ex.Message);
+            return false;
+        }
+    }
 }

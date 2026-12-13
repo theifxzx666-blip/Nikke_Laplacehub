@@ -241,8 +241,12 @@ public static class EnvController
         // （2026-12-13 另一台机器：13 条 lobby 全指本机、服务端全 200，卡在 pck 清单 500）。
         var cdn = CloudCdn.Resolve(cfg, log);
 
+        // 代理模式：hosts 里本来就不写 cloud 行（写了会让代理失效），
+        // 所以「CdnOk 为假」在这里是预期状态，不能当成「需要修」。
+        var cdnByProxy = cdn?.Source == "proxy";
+
         var envReady = s.PortOpen && s.HostsBlock && s.CaInstalled
-                       && s.CdnOk
+                       && (cdnByProxy || s.CdnOk)
                        && !s.NewsPolluted && HostsManager.IsBlockCurrent(cfg, cdn?.Ip)
                        // sodium 不对，前面全绿也白搭：登录后第一批加密包必失败
                        && ClientPatcher.SodiumPatched(cfg);
@@ -289,7 +293,7 @@ public static class EnvController
 
         var todo = new List<string>();
         if (!s.HostsBlock) todo.Add("hosts");
-        if (!s.CdnOk) todo.Add("CDN");
+        if (!s.CdnOk && !cdnByProxy) todo.Add("CDN");
         if (!s.CaInstalled) todo.Add("证书");
         if (s.NewsPolluted) todo.Add("新闻页");
         if (!s.PortOpen) todo.Add("服务");
@@ -305,13 +309,15 @@ public static class EnvController
             if (cdn is null)
                 log($"  [注意] 探不到 {CloudCdn.Host} 的可用地址：本次只写 lobby 段。" +
                     "首次进入客户端会在资源校验处失败（弹「无法连线」或「系统错误」），" +
-                    "到「设置 → 高级」把 CloudCdnCandidates 填成能进服机器上解析出来的 IP 再点一次。");
+                    "关掉代理再点一次，或到「设置 → 高级」把 HostSeeds 里补一条能用的 IP。");
+            else if (cdn.Source == "proxy")
+                log($"  {cdn.Detail}");
             else if (cdn.Source == "unverified")
                 log($"  [注意] {CloudCdn.Host} 仍写入 {cdn.Ip}，但本机此刻没探通（{cdn.Detail}）。" +
                     "多数是网络忙导致的误判，先按这个地址试；若客户端仍报「无法连线」，" +
-                    "到「设置 → 高级」把 CloudCdnCandidates 换成能进服机器上解析出来的 IP 再点一次。");
+                    "到「设置 → 高级」把 HostSeeds 换成能进服机器上解析出来的 IP 再点一次。");
             else
-                log($"  {CloudCdn.Host} → {cdn.Ip}（{cdn.Source}，真 CDN）");
+                log($"  {CloudCdn.Host} → {cdn.Ip}（{cdn.Source}，真 CDN · {cdn.Detail}）");
         }
 
         if (!s.CaInstalled)
@@ -445,21 +451,47 @@ public static class EnvController
 
             if (needHosts)
             {
-                log("  探测官方入口…");
-                var probe = OfficialProbe.Probe(cfg.LobbyCandidates, 1500, log);
-                if (!probe.Ok) log("  候选全部不可达");
+                // 按本机网络给每个域名各挑一个节点，而不是所有域名共用一个 IP。
+                // 「一个 IP 通吃」在官服这边站不住：jp-lobby 与 us-lobby 是不同机房，
+                // 实测两个候选的延迟差 100 ms、吞吐差 8 倍（2026-12-13）。
+                log("  按本机网络挑选官方节点（延迟 + 证书 + 吞吐）…");
+                var targets = HostCatalog.IntlTargets
+                    .Where(t => t.Role is HostCatalog.RoleGateway or HostCatalog.RoleCdn)
+                    .ToArray();
 
-                // 即使探测失败也走一遍：EnableOfficial 会先把被注释的第三方条目还原，
-                // 用户本来就有 OfficialPins / UsbEAm 的话，靠它们也能进官服。
-                var (_, _, detail) = HostsManager.EnableOfficial(cfg, probe.Ip);
-                log($"  hosts {detail}");
+                HostPlan? plan = null;
+                try { plan = HostPlanBuilder.Build(targets, cfg, log, withSpeed: true); }
+                catch (Exception ex) { log("  测速失败：" + NetDiagnostics.Explain(ex)); }
+
+                if (plan is { UsableCount: > 0 })
+                {
+                    var (_, _, detail) = HostsManager.EnableOfficial(cfg, plan);
+                    log($"  hosts {detail}");
+                    foreach (var p in plan.Picks.Where(p => p.Usable).Take(4))
+                        log($"    {p.Domain} → {p.Summary}");
+                    if (plan.UsableCount < targets.Length)
+                        log($"    （{targets.Length - plan.UsableCount} 个域名没测到可用节点，见诊断包 host-plan.json）");
+                }
+                else
+                {
+                    // 测速全军覆没时才退回老的「单 IP 探活」—— 它至少能证明有个入口活着
+                    log("  选优没有结果，退回单 IP 探测");
+                    var probe = OfficialProbe.Probe(cfg.LobbyCandidates, 1500, log);
+                    if (!probe.Ok) log("  候选全部不可达");
+
+                    // 即使探测失败也走一遍：EnableOfficial 会先把被注释的第三方条目还原，
+                    // 用户本来就有 OfficialPins / UsbEAm 的话，靠它们也能进官服。
+                    var (_, _, detail) = HostsManager.EnableOfficial(cfg, probe.Ip);
+                    log($"  hosts {detail}");
+                }
 
                 if (HostsManager.CountLiveLobby(HostsManager.ReadLines()) == 0)
                     throw new EnvException(
                         "官方 lobby 一个可用入口都没有，hosts 没能补上。\r\n\r\n" +
                         "候选 IP：" + string.Join("、", cfg.LobbyCandidates) + "\r\n\r\n" +
                         "可能是网络不通，也可能官方又换了入口。\r\n" +
-                        "把新的 lobby IP 填到配置文件 LobbyCandidates 第 1 条即可：\r\n" +
+                        "把新的 lobby IP 填到配置文件的 HostSeeds 里（域名 → IP 数组），\r\n" +
+                        "或者直接改 LobbyCandidates 第 1 条：\r\n" +
                         ConfigStore.PrimaryPath);
             }
 
