@@ -60,6 +60,74 @@
                 <Setter Property="HorizontalAlignment" Value="Center" />
                 <Setter Property="VerticalAlignment" Value="Center" />
             </Style>
+            <!--
+              全局细滑块。WPF-UI 4.3 的默认 Slider 是「轨道 4px + 拇指 20px + 控件高 32」，
+              放大到 150% 缩放下看着像一根粗木棍（设置页那两个背景滑块被反馈「一直太粗」）。
+              这里把轨道压到 3px、拇指 14px、行高 22，鼠标命中区仍按整行 22 算，不至于点不到。
+              IsMoveToPointEnabled 打开：细轨道不好拖，点哪跳哪更省事。
+            -->
+            <Style TargetType="Slider">
+                <Setter Property="Height" Value="22" />
+                <Setter Property="MinHeight" Value="22" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+                <Setter Property="IsMoveToPointEnabled" Value="True" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Slider">
+                            <Grid Height="22" Background="Transparent">
+                                <Border Height="3" CornerRadius="1.5" VerticalAlignment="Center"
+                                        Background="{DynamicResource GlassBorder}" />
+                                <Track x:Name="PART_Track">
+                                    <Track.DecreaseRepeatButton>
+                                        <RepeatButton Command="Slider.DecreaseLarge" Focusable="False">
+                                            <RepeatButton.Template>
+                                                <ControlTemplate TargetType="RepeatButton">
+                                                    <Border Height="3" CornerRadius="1.5" VerticalAlignment="Center"
+                                                            Background="{DynamicResource AccentFillColorDefaultBrush}" />
+                                                </ControlTemplate>
+                                            </RepeatButton.Template>
+                                        </RepeatButton>
+                                    </Track.DecreaseRepeatButton>
+                                    <Track.Thumb>
+                                        <Thumb Width="14" Height="14">
+                                            <Thumb.Template>
+                                                <ControlTemplate TargetType="Thumb">
+                                                    <Border x:Name="Tb" Width="14" Height="14" CornerRadius="7"
+                                                            Background="{DynamicResource AccentFillColorDefaultBrush}"
+                                                            BorderThickness="2"
+                                                            BorderBrush="{DynamicResource GlassPanel}"
+                                                            SnapsToDevicePixels="True" />
+                                                    <ControlTemplate.Triggers>
+                                                        <Trigger Property="IsMouseOver" Value="True">
+                                                            <Setter TargetName="Tb" Property="Background"
+                                                                    Value="{DynamicResource AccentFillColorSecondaryBrush}" />
+                                                        </Trigger>
+                                                    </ControlTemplate.Triggers>
+                                                </ControlTemplate>
+                                            </Thumb.Template>
+                                        </Thumb>
+                                    </Track.Thumb>
+                                    <Track.IncreaseRepeatButton>
+                                        <RepeatButton Command="Slider.IncreaseLarge" Focusable="False">
+                                            <RepeatButton.Template>
+                                                <ControlTemplate TargetType="RepeatButton">
+                                                    <Border Background="Transparent" />
+                                                </ControlTemplate>
+                                            </RepeatButton.Template>
+                                        </RepeatButton>
+                                    </Track.IncreaseRepeatButton>
+                                </Track>
+                            </Grid>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsEnabled" Value="False">
+                                    <Setter Property="Opacity" Value="0.45" />
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
             <!-- 全局细滚动条（8px、无箭头、圆角滑块）：Tab 内容区与各处 ScrollViewer 统一 -->
         <Style TargetType="ScrollBar">
             <Setter Property="Width" Value="4" />

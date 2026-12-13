@@ -535,7 +535,8 @@ WinForms 那版仍留在 `02_工位\50_客户端运维\双服切换\`，作为�
 | CHG-20261213-42 | 客户端体验整改 批 1（BUG-01~05 / OPT-01） | 启动页/设置页/体检/更新页 | P0 | **已完成（03:40）** | 官服 hosts 权限给结论+一键提权（`ENV-1001`）；「安全·更新源」→「安全·补丁完整性」；环境横幅带代码/可跳转/关掉不重弹；浅色背景图可见 + 修 Win11 白底；滑块实时预览 + 350ms 防抖；进版更页只检一轮；客户端清单超时不算环境坏 | 回退点：`HostsManager.Save` 去掉 catch、`ApplyBackground` 恢复 0.22 分支、`UpdatePage` 恢复 `CheckSelectedAsync`；批 2/3 未做 |
 | CHG-20261213-43 | 客户端体验整改 批 2（外壳与信息架构） | ShellWindow / SettingsView / LaunchPage | P1 | **已完成（04:20）** | 标题栏改 icon 区（账号菜单/刷新/离线/刷新客户端，右侧留给系统按钮）；侧栏铭牌=图标+`LAPLACEHUB`+程序集版本；状态块只留连接状态+待处理；左下三连→「设置」、关于入设置页；日志表头整条折叠开关；设置页按「标题→分组→卡片」重排成 5 组、路径升主卡带「浏览/打开」；顺带修环境横幅压住「启动」标题；新增 `--ui-check`（不抢锁、不自动退出） | 回退点：`ShellWindow.xaml` 标题栏段、`RefreshAccountMenu`、`LogToggle_Changed`、`SettingsView.xaml` 整文件；批 3（版更页重排 + 检测性能）未做 |
 
-| CHG-20261213-44 | 客户端体验整改 批 3（版更页重排 + 检测性能） | UpdatePage / ClientManager / JobManager | P1 | **已完成（04:45）· 已上线 v1.40.8** | UI-03：按钮按主/修/危三组、进度区独立成单任务下载管理器（阶段/速率/剩余/取消，空闲只留一行摘要）；OPT-02：清单 60s 内存缓存 + 时间戳绕 CDN + ETag 条件请求，面板显式列出「清单版本/清单生成时间/上次检测」，服务端静态缓存加文件数与大小校验；146 测试绿、gate 通过、真机起窗正常 | 回退点：`UpdatePage.Downloads.cs` 整文件删除、`AddActions` 退回 `AddButtons`、`ClientManager.LoadManifestAsync` 去掉缓存参数 |
+| CHG-20261213-44 | 客户端体验整改 批 3（版更页重排 + 检测性能） | UpdatePage / ClientManager / JobManager | P1 | **已完成（04:45）· 已上线 v1.40.8** |
+| CHG-20261213-45 | 客户端体验整改 批 4（深色可读 + 官服目录判据 + 细滑块） | ShellWindow / PlayerDataPage / GachaPage / ServerLogPage / EnvCheck / App.xaml | P0 | **已完成（11:20）** | 切主题重建页面 + 刷子全部改资源引用（深色不再「一片发白」）；侧栏分组/子项文字走 `TextPrimaryBrush`、子项右移 12px 显层级；`MenuRowButton` 模板补 `TextElement.Foreground`；`SmallButton` 改 WPF-UI Secondary；全局 Slider 样式 3px 轨道 / 14px 拇指；`EnvCheck` 官服路径改 `OfficialPaths.IsValid`（与体检同源）；150 测试绿、gate 通过 | 回退点：`RebuildPagesForTheme` 调用改回不调用、`EnvCheck` 恢复手拼路径、`App.xaml` 删 Slider 样式 | UI-03：按钮按主/修/危三组、进度区独立成单任务下载管理器（阶段/速率/剩余/取消，空闲只留一行摘要）；OPT-02：清单 60s 内存缓存 + 时间戳绕 CDN + ETag 条件请求，面板显式列出「清单版本/清单生成时间/上次检测」，服务端静态缓存加文件数与大小校验；146 测试绿、gate 通过、真机起窗正常 | 回退点：`UpdatePage.Downloads.cs` 整文件删除、`AddActions` 退回 `AddButtons`、`ClientManager.LoadManifestAsync` 去掉缓存参数 |
 
 ### 普查方法备忘（下次直接复用）
 
@@ -1278,3 +1279,38 @@ DSH 侧把剩余待办收到只剩 B13（MVVM 切片）与 B14（签名/arm64）
 - 产物已归档 `20_交付\`：`Laplacehub-v1.40.8-win-x64.zip`、`manifest-1.40.8.json`、`velopack-1.40.8\`（临时车间清了也不丢）。
 
 **未处理（等用户点头，不在本次发布范围）**：`校验工位结构.py` 报 `EpinelPS-Dev / EpinelPS-Patched / EpinelPS-运维 / 临时车间` 未登记——是 `50_客户端运维\` 下 12-11 起就有的子目录，`临时车间` 堆了 107MB 前序会话产物。要么登记进 AGENTS.md §4.1 形态表，要么归档，待用户选。
+
+---
+
+## 2026-12-13 11:20 · 客户端体验整改 批 4（CHG-20261213-45）
+
+用户对 8 类反馈先要「完善 prompt」，批 4 只修其中七项「看一眼就知道是 bug」的；批 5（体检窗口 + 版更看板重排）、批 6（设置页顺序 + 更新检查容错）留后。
+
+### 用户澄清了一条关键歧义
+
+「左侧菜单 tab 下拉菜单」指的不是标题栏账号 Popup，是**侧栏那四个能折叠的分组**（启动器 / 玩家数据 / 游戏配置 / 工具）。他要的是：点开后子项比分组行右移约一个字，且深色下能看清（「不用管啥颜色，能看得清才最重要」）。原 spec 里写的 `AccountPopup.HorizontalOffset=-4 → +12` 作废。
+
+### 做了什么
+
+| 项 | 落点 | 结果 |
+| :--- | :--- | :--- |
+| 切主题页面发白 | `ShellWindow.RebuildPagesForTheme()` + `SettingsView.Theme_Changed` | 清页面缓存并重建当前页；有任务在跑时跳过（`UI-0201`）；当前页是设置页时也跳过——**在单选事件里重建触发者自己会出事** |
+| 刷子快照 | PlayerData（2）、Gacha（3）、ServerLog（1）、UpdatePage.AddPath | 全改 `SetResourceReference`：`FindResource` 拿的是对象引用，`ApplyGlass` 换的是新对象，页面手里的旧引用永远不变 |
+| 侧栏文字 | `AddGroup` 标题 + 子项；`MenuCaption` / `MenuDivider` / 分组箭头 | `TextPrimaryBrush`；选中态 `AccentBrush` + SemiBold；箭头 `Shape.Stroke` 也能资源引用 |
+| 子项缩进 | 子项 `Margin=(12,1,0,1)`、`Padding=(8,0,8,0)` | 右缘留 0 是有意的：缩进只挪内容，行尾仍吃满可点区域 |
+| 玩家数据按钮黑字 | `SmallButton` → `Wpf.Ui.Controls.Button` + `Secondary` | 手写 `Foreground` 既被模板重设、又是快照，删掉最省事 |
+| 滑块太粗 | `App.xaml` 全局 `Slider` | 轨道 3px / 拇指 14px / 行高 22 / `IsMoveToPointEnabled`（细轨道不好拖，点哪跳哪） |
+| 官服目录判据打架 | `EnvCheck` → `OfficialPaths.IsValid` | 本机 `OfficialRoot=F://[Game]Nikke//NIKKE`（填到 NIKKE 层），旧判据拼成 `NIKKE\NIKKE\sail_files\…` 判无效；体检查 `OfficialPaths` 判正常。改完 `env.check END ok=True`，启动页「待处理 无」 |
+
+### 踩坑
+
+- **`python io.open(newline='')` 会把 CRLF 文件写成 LF**：读时统一转了 `
+`，写回不翻译。改完必须按 bytes 复核 CRLF/LF 计数并归一，否则 4 个文件的行尾又被污染（这轮又踩一次，见 `git diff --stat`）。
+- **主题切换重建页面要挑时机**：设置页自己发起切换，重建它等于在事件处理里换掉触发者；下载任务跑着时重建版更页会把下载管理器连同进度一起扔掉。
+- **`TextBlock.Foreground` 不是 `Button.Foreground` 的下游**：内容是自己拼的 `StackPanel` 时，按钮设前景对文字无效，必须落在 `TextBlock` 上（选中态同理）。
+
+### 验证
+
+- `build -warnaserror` 0/0；`dotnet test` **150 通过**（新增 `OfficialPathsTests` 4 条，把「两种填法都认」钉住）；`架构体检 --gate` 通过，UI 漂移指标仍 0。
+- 离屏：深色 × 启动 / 玩家数据 / 设置，浅色 × 玩家数据 / 设置。深色下卡片深底浅字、按钮文字可读、侧栏分组与子项分层清楚；滑块明显变细。
+- 真机日志：`env.check END ok=True elapsed=1.0s`；启动页「待处理 无」，无黄色横幅。

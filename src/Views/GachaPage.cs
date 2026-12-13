@@ -138,10 +138,11 @@ public sealed class GachaPage : UserControl
         {
             CornerRadius = new CornerRadius(UiMetrics.R10),
             Padding = new Thickness(14, 10, 14, 10),
-            Background = TryFindResource("GlassStrong") as Brush,
-            BorderBrush = TryFindResource("GlassBorder") as Brush,
             BorderThickness = new Thickness(1)
         };
+        // 资源引用，不取对象快照：切主题后底色与描边自己跟着变
+        border.SetResourceReference(Border.BackgroundProperty, "GlassStrong");
+        border.SetResourceReference(Border.BorderBrushProperty, "GlassBorder");
         var scroll = new ScrollViewer
         {
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
@@ -291,12 +292,9 @@ public sealed class GachaPage : UserControl
             AddCell(grid, state, 7);
 
             _table.Children.Add(grid);
-            _table.Children.Add(new Border
-            {
-                Height = 1,
-                Opacity = 0.35,
-                Background = TryFindResource("GlassBorder") as Brush
-            });
+            var rowLine = new Border { Height = 1, Opacity = 0.35 };
+            rowLine.SetResourceReference(Border.BackgroundProperty, "GlassBorder");
+            _table.Children.Add(rowLine);
         }
 
         if (!rows.Any())
@@ -341,13 +339,9 @@ public sealed class GachaPage : UserControl
 
         var wrapper = new StackPanel();
         wrapper.Children.Add(grid);
-        wrapper.Children.Add(new Border
-        {
-            Height = 1,
-            Opacity = 0.78,
-            Background = TryFindResource("GlassBorder") as Brush,
-            Margin = new Thickness(0, 4, 0, 4)
-        });
+        var sep = new Border { Height = 1, Opacity = 0.78, Margin = new Thickness(0, 4, 0, 4) };
+        sep.SetResourceReference(Border.BackgroundProperty, "GlassBorder");
+        wrapper.Children.Add(sep);
         return wrapper;
     }
 

@@ -73,11 +73,13 @@ public static class EnvCheckService
         var client = clientTask.Status == TaskStatus.RanToCompletion ? clientTask.Result : null;
 
         // 1 路径
+        // 官服那一半必须走 OfficialPaths.Normalize：用户可能填到 NIKKE 这一层、
+        // 也可能填到它的父目录，只有 Normalize 同时认两种。以前这里手拼
+        // 「官方根\NIKKE\sail_files\sail_version.dat」，填到 NIKKE 层就被判无效——
+        // 于是同一个目录，一键体检说正常、启动页横幅说无效（2026-12-13 反馈）。
         bool priv = cfg.Root is not null &&
                     (Directory.Exists(cfg.ClientRoot) || Directory.Exists(cfg.ServerDir));
-        bool offi = cfg.OfficialRoot is not null &&
-                    (File.Exists(Path.Combine(cfg.OfficialRoot, @"NIKKE\sail_files\sail_version.dat")) ||
-                     File.Exists(Path.Combine(cfg.OfficialRoot, @"NIKKE\Launcher\nikke_launcher.exe")));
+        bool offi = OfficialPaths.IsValid(cfg.OfficialRoot);
         issues.Add(new EnvIssue("paths", "路径", priv && offi,
             priv && offi ? "私服/官服根目录有效" : $"私服={(priv ? "有效" : "无效")}，官服={(offi ? "有效" : "无效")}"));
 

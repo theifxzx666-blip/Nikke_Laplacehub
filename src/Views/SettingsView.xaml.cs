@@ -151,7 +151,11 @@ public partial class SettingsView : UserControl
 
         // 图片背景的底色与纯色背景都要跟着主题走，重算一次
         if (Window.GetWindow(this) is ShellWindow shell)
+        {
             shell.ApplyBackground();
+            // 纯 C# 页面把刷子对象抱在手里，换主题后不会自己更新 → 整页重建一次
+            shell.RebuildPagesForTheme();
+        }
 
         AppServices.SaveSettings();
     }

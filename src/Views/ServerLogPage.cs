@@ -31,12 +31,12 @@ public sealed class ServerLogPage : UserControl
         var card = new Border
         {
             CornerRadius = new CornerRadius(UiMetrics.R10),
-            Background = TryFindResource("GlassPanel") as System.Windows.Media.Brush,
-            BorderBrush = TryFindResource("GlassBorder") as System.Windows.Media.Brush,
             BorderThickness = new Thickness(1),
             Padding = new Thickness(16, 12, 16, 12),
             Child = new LogPanel()
         };
+        card.SetResourceReference(Border.BackgroundProperty, "GlassPanel");
+        card.SetResourceReference(Border.BorderBrushProperty, "GlassBorder");
         Grid.SetRow(card, 1);
         root.Children.Add(card);
 

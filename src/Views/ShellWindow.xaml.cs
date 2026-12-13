@@ -314,21 +314,26 @@ public partial class ShellWindow : FluentWindow
         RefreshSessionUi();
     }
 
-    private System.Windows.Controls.TextBlock MenuCaption(string text) => new()
+    private System.Windows.Controls.TextBlock MenuCaption(string text)
     {
-        Text = text,
-        FontSize = UiMetrics.F10_5,
-        Foreground = (Brush)FindResource("TextTertiaryBrush"),
-        Margin = new Thickness(8, 4, 8, 4),
-        TextTrimming = TextTrimming.CharacterEllipsis
-    };
+        var tb = new System.Windows.Controls.TextBlock
+        {
+            Text = text,
+            FontSize = UiMetrics.F10_5,
+            Margin = new Thickness(8, 4, 8, 4),
+            TextTrimming = TextTrimming.CharacterEllipsis
+        };
+        // 菜单是常驻控件（不随页面重建），取一次值切主题就不变了 → 走资源引用
+        tb.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty, "TextTertiaryBrush");
+        return tb;
+    }
 
-    private Border MenuDivider() => new()
+    private Border MenuDivider()
     {
-        Height = 1,
-        Margin = new Thickness(4, 5, 4, 5),
-        Background = (Brush)FindResource("GlassBorder")
-    };
+        var bd = new Border { Height = 1, Margin = new Thickness(4, 5, 4, 5) };
+        bd.SetResourceReference(Border.BackgroundProperty, "GlassBorder");
+        return bd;
+    }
 
     private System.Windows.Controls.Button MenuRow(string text, SymbolRegular icon, Action act,
         bool danger = false, bool highlight = false, bool enabled = true, bool openFirst = false)
@@ -473,6 +478,30 @@ public partial class ShellWindow : FluentWindow
     {
         _pageCache.Clear();
         if (_selectedNav is not null) ShowPage(_selectedNav);
+    }
+
+    /// <summary>
+    /// 切主题后重建页面。纯 C# 搭的页面构造时用 <c>FindResource/TryFindResource</c>
+    /// 取到的是刷子「对象引用」，<see cref="ThemeService.Apply"/> 换掉的是资源字典里的新对象，
+    /// 页面手里的旧对象不会跟着变 —— 结果就是浅色卡片 + 深色文字（或反过来）。
+    /// 页面已改用 <c>SetResourceReference</c> 兜底；这里再重建一次，丢掉页面临时状态换「一定对」。
+    /// 有任务在跑时不重建：版更页持有下载管理器，重建会让正在看的进度条消失。
+    /// </summary>
+    public void RebuildPagesForTheme()
+    {
+        if (JobManager.RunningCount > 0)
+        {
+            AppServices.Log.Info("主题已切换；有任务在跑，页面保留（颜色由资源引用即时更新）", "UI-0201");
+            return;
+        }
+
+        _pageCache.Clear();
+
+        // 当前就在设置页时不能重建它：这个调用是从设置页的单选事件里发出来的，
+        // 重建等于在事件处理过程中把触发者自己换掉。设置页是 XAML + DynamicResource，
+        // 本来就会跟着主题走，跳过它、只把缓存清掉（下次进入重建）即可。
+        if (_selectedNav is { } nav && !nav.Id.Equals("settings", StringComparison.OrdinalIgnoreCase))
+            ShowPage(nav);
     }
 
     private void ShowLogin()
@@ -683,15 +712,16 @@ public partial class ShellWindow : FluentWindow
         {
             Text = title,
             FontSize = UiMetrics.F10_5,
-            Opacity = 0.84,
             VerticalAlignment = VerticalAlignment.Center
         };
+        // 分组标题是纯 C# 建的，TextBlock 默认前景是黑色；深色主题下等于消失。
+        // 走资源引用而不是取一次值时，切主题后跟着变，不用重建侧栏。
+        titleText.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty, "TextPrimaryBrush");
         // 箭头单独浮在右侧，不做按钮内容的一部分：
         // 之前塞进按钮 Grid 里，按钮模板不拉伸内容时箭头就贴着文字，看起来像「启动器▾」连在一起。
         var arrow = new System.Windows.Shapes.Path
         {
             Data = Geometry.Parse("M 0 0 L 4 4 L 8 0"),
-            Stroke = (Brush)FindResource("TextFillColorSecondaryBrush"),
             StrokeThickness = 1.3,
             Width = 8,
             Height = 6,
@@ -703,6 +733,8 @@ public partial class ShellWindow : FluentWindow
             RenderTransformOrigin = new Point(0.5, 0.5),
             RenderTransform = new RotateTransform(expanded ? 0 : -90)
         };
+        // 侧栏只在启动时建一次，切主题不会重建 → 描边也必须是资源引用
+        arrow.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "TextFillColorSecondaryBrush");
         header.Content = titleText;
         header.Padding = new Thickness(7, 0, 24, 0);
 
@@ -729,8 +761,10 @@ public partial class ShellWindow : FluentWindow
             var button = new System.Windows.Controls.Button
             {
                 Height = 34,
-                Margin = new Thickness(0, 1, 0, 1),
-                Padding = new Thickness(10, 0, 8, 0),
+                // 比分组行右移约一个字（F13 ≈ 13px）：点开的分组要能看出「这些是它的子项」。
+                // 行尾留 0 是为了悬停底色仍然吃满可点区域，缩进只让内容右移。
+                Margin = new Thickness(12, 1, 0, 1),
+                Padding = new Thickness(8, 0, 8, 0),
                 HorizontalContentAlignment = HorizontalAlignment.Stretch,
                 Background = Brushes.Transparent,
                 BorderThickness = new Thickness(0),
@@ -744,13 +778,15 @@ public partial class ShellWindow : FluentWindow
                 FontSize = UiMetrics.F16,
                 VerticalAlignment = VerticalAlignment.Center
             });
-            content.Children.Add(new System.Windows.Controls.TextBlock
+            var itemText = new System.Windows.Controls.TextBlock
             {
                 Text = item.Title,
                 FontSize = UiMetrics.F13,
                 Margin = new Thickness(10, 0, 0, 0),
                 VerticalAlignment = VerticalAlignment.Center
-            });
+            };
+            itemText.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty, "TextPrimaryBrush");
+            content.Children.Add(itemText);
             button.Content = content;
             button.Click += (_, _) => ShowPage(item);
             _navButtons[item.Id] = button;
@@ -817,8 +853,16 @@ public partial class ShellWindow : FluentWindow
             button.Background = selected
                 ? (Brush)FindResource("AccentSoft")
                 : Brushes.Transparent;
-            if (selected) button.Foreground = (Brush)FindResource("TextFillColorPrimaryBrush");
-            else button.ClearValue(ForegroundProperty);
+            // 内容是自己拼的 StackPanel，Button.Foreground 不会传下去；
+            // 选中态要改到 TextBlock 自己的资源引用上，否则「选中了但字没变」。
+            if (button.Content is StackPanel contentRow &&
+                contentRow.Children.OfType<System.Windows.Controls.TextBlock>().FirstOrDefault() is { } label)
+            {
+                label.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty,
+                    selected ? "AccentBrush" : "TextPrimaryBrush");
+                label.FontWeight = selected ? FontWeights.SemiBold : FontWeights.Normal;
+            }
+            button.ClearValue(ForegroundProperty);
         }
 
         if (!_pageCache.TryGetValue(item.Id, out var view))

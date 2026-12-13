@@ -175,10 +175,11 @@ public sealed class PlayerDataPage : UserControl
         {
             Margin = new Thickness(0, 12, 0, 0), Padding = new Thickness(14, 10, 14, 10),
             CornerRadius = new CornerRadius(UiMetrics.R8),
-            Background = TryFindResource("GlassStrong") as Brush,
-            BorderBrush = TryFindResource("GlassBorder") as Brush,
             BorderThickness = new Thickness(1)
         };
+        // 资源引用而不是取一次值：切主题后边框/底色自己跟着变
+        foot.SetResourceReference(Border.BackgroundProperty, "GlassStrong");
+        foot.SetResourceReference(Border.BorderBrushProperty, "GlassBorder");
         var footGrid = new Grid();
         footGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         footGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -487,13 +488,13 @@ public sealed class PlayerDataPage : UserControl
         var border = new Border
         {
             CornerRadius = new CornerRadius(UiMetrics.R10),
-            Background = TryFindResource("GlassPanel") as Brush,
-            BorderBrush = TryFindResource("GlassBorder") as Brush,
             BorderThickness = new Thickness(1),
             Padding = new Thickness(16, 12, 16, 14),
             Margin = new Thickness(0, 0, 0, 12),
             Child = new StackPanel()
         };
+        border.SetResourceReference(Border.BackgroundProperty, "GlassPanel");
+        border.SetResourceReference(Border.BorderBrushProperty, "GlassBorder");
         return border;
     }
 
@@ -505,20 +506,25 @@ public sealed class PlayerDataPage : UserControl
         Opacity = 0.92
     };
 
-    Button SmallButton(string text, bool primary)
+    /// <summary>
+    /// 小按钮。原来用裸 <see cref="Button"/> + 手写 Foreground/BorderBrush，
+    /// 取的是刷子对象快照：深色下文字仍是黑的（浅色主题建的对象），而且 WPF-UI 的
+    /// 模板本来就会重设内容前景，手写值等于白写。改走 WPF-UI 的 Secondary，
+    /// 颜色由主题模板负责，前景随主题自动变。
+    /// </summary>
+    Wpf.Ui.Controls.Button SmallButton(string text, bool primary)
     {
-        var b = new Button
+        var b = new Wpf.Ui.Controls.Button
         {
             Content = text,
             Height = 30,
             Padding = new Thickness(14, 0, 14, 0),
             FontSize = UiMetrics.F12,
             FontWeight = primary ? FontWeights.SemiBold : FontWeights.Normal,
-            Foreground = primary ? Brushes.White : (Brush)FindResource("TextFillColorPrimaryBrush"),
-            Background = Brushes.Transparent,
-            BorderBrush = primary ? Brushes.Transparent : (Brush)FindResource("GlassBorder"),
-            BorderThickness = new Thickness(1)
+            Appearance = Wpf.Ui.Controls.ControlAppearance.Secondary
         };
+        // 主按钮钉品牌蓝（WPF-UI 的 Primary 取系统强调色，本机可能是黑砖）
+        if (primary) UiKit.ApplyAccent(b);
         return b;
     }
 

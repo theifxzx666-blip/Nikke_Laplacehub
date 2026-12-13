@@ -1,5 +1,17 @@
 # 更新日志
 
+## 1.40.9 — 未发布
+
+> 起因：12-13 用户反馈 8 类问题（深色模式不可读、官服目录判据打架、侧栏分组看不清、滑块太粗、体检窗口风格不一、版更看板凌乱、设置页未重构、更新检查每次报错）。批 4 先修「看一眼就知道是 bug」的那七项，批 5/6 再动版式与容错。
+
+- **切主题后页面不再「一片发白」**：玩家数据 / 版更 / 卡池 / 服务端日志这些纯 C# 搭的页面，构造时 `FindResource("GlassPanel")` 拿到的是刷子**对象引用**，`ThemeService.Apply` 换掉的是资源字典里的新对象，页面手里的旧对象不变 —— 于是卡片还是浅色、文字已经变亮，深底浅字全糊。改法两层：① 这类底色/描边一律改 `SetResourceReference`（跟着资源走）；② 切主题时由 `ShellWindow.RebuildPagesForTheme()` 整页重建一次（有任务在跑时跳过，靠第①层兜底）。设置页是 XAML + `DynamicResource`，不参与重建。
+- **玩家数据页按钮深色下黑字**：`SmallButton` 原先用裸 `Button` + 手写 `Foreground`，既是刷子快照，又会被 WPF-UI 模板重设；改走 `Wpf.Ui.Controls.Button` + `Secondary`，主按钮仍钉品牌蓝。
+- **侧栏分组看不清**：分组标题与子项文字原来是 `TextBlock` 默认黑色，深色主题下等于隐形；改成 `TextPrimaryBrush` / 选中态 `AccentBrush` 的资源引用。
+- **侧栏子项右移约一个字**：点开的分组要能看出「这些是它的子项」，子项按钮左边距 12px（F13 ≈ 13px），悬停底色仍吃满可点区域。
+- **下拉菜单文字**：`MenuRowButton` 模板的 `ContentPresenter` 补 `TextElement.Foreground="{TemplateBinding Foreground}"` —— 少了这句，`Button.Foreground` 传不到内容，WPF 退回系统默认黑字。
+- **官服目录判据统一**：`EnvCheck` 原来手拼「配置根\NIKKE\sail_files\sail_version.dat」，用户把官服根填到 `…\NIKKE` 这一层（目录里直接有 `sail_files`）就被判无效 —— 而一键体检走 `OfficialPaths.Normalize`，同一目录判正常。两边现在同源，新增 4 条回归测试钉住。
+- **滑块变细**：补全局 `Slider` 样式（轨道 3px、拇指 14px、行高 22、`IsMoveToPointEnabled`），替掉 WPF-UI 那套「轨道 4px / 拇指 20px / 控件高 32」。
+
 ## 1.40.8 — 2026-12-13（已发布）
 
 > 起因：12-12 那次「登录后第一批加密包全 500」从反馈到定位花了三小时。不是问题难，是现场**没有任何一条证据**能说明「客户端和服务端不是同一把钥匙」——服务端日志只有成功的 `POST /v1/...: 200`，诊断包里只有客户端版本号。这一版专门补「下次五分钟能看出病因」的东西。

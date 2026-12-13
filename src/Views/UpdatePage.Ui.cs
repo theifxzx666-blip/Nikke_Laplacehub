@@ -37,9 +37,9 @@ public sealed partial class UpdatePage
         var b = new Border
         {
             Padding = new Thickness(10, 8, 10, 8), CornerRadius = new CornerRadius(UiMetrics.R6),
-            Background = (Brush)Application.Current.FindResource("CardBackgroundFillColorDefaultBrush"),
             Child = new TextBlock { Text = path, FontFamily = new FontFamily("Consolas"), FontSize = UiMetrics.F11_5, TextWrapping = TextWrapping.Wrap }
         };
+        b.SetResourceReference(Border.BackgroundProperty, "CardBg");
         _right.Children.Add(b);
     }
 
