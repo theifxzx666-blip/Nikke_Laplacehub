@@ -17,7 +17,7 @@ public readonly record struct SelfUpdateProgress(long Received, long Total, doub
 /// </summary>
 public static class SelfUpdateDownloader
 {
-    static readonly HttpClient Http = new() { Timeout = TimeSpan.FromMinutes(30) };
+    static readonly HttpClient Http = new(NetProxy.Handler()) { Timeout = TimeSpan.FromMinutes(30) };
 
     static SelfUpdateDownloader()
     {
@@ -70,6 +70,11 @@ public static class SelfUpdateDownloader
             log?.Invoke(LauncherLogLevel.Success, "UPD-7000", "OK",
                 $"使用通道 {order[0].Name}（{(best is null ? 0 : best.BytesPerSecond / 1024):0} KB/s）");
         }
+
+        // 大包（客户端 830 MB / 服务端 216 MB）走哪条出口必须写进日志：
+        // GitHub 经代理、国内镜像直连，出问题时这一行能立刻区分「代理没开」和「镜像挂了」。
+        log?.Invoke(LauncherLogLevel.Normal, "UPD-7002", "..",
+            $"出口 {NetProxy.DescribeRoute(order[0].Url)}");
 
         var expected = (asset.Sha256 ?? "").Trim().ToLowerInvariant();
         Exception? last = null;

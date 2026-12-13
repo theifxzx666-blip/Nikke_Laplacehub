@@ -96,7 +96,8 @@ public sealed record ClientState(
 /// <summary>私服客户端安装/增量/修复。下载复用 SelfUpdateDownloader 的通道选择与断点续传。</summary>
 public static class ClientManager
 {
-    static readonly HttpClient Http = new() { Timeout = TimeSpan.FromMinutes(30) };
+    // 出口按宿主决定：GitHub 走代理、国内镜像直连（NetProxy.DynamicWebProxy 每请求现查）。
+    static readonly HttpClient Http = new(NetProxy.Handler()) { Timeout = TimeSpan.FromMinutes(30) };
     static readonly JsonSerializerOptions JsonOpt = new() { PropertyNameCaseInsensitive = true };
 
     /// <summary>客户端根；没配置时返回空串（不再兜底到某台机器的盘符），调用方先用 <see cref="PathService.IsConfigured"/> 判断。</summary>

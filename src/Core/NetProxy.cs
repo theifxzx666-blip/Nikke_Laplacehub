@@ -22,9 +22,26 @@ public static class NetProxy
     /// <summary>常见本机代理端口（Clash 7897/7890、V2RayN 10809、通用 1080）。只探回环地址。</summary>
     static readonly int[] LoopbackPorts = [7897, 7890, 10809, 1080];
 
+    /// <summary>
+    /// 内置的「不走代理」宿主：国内镜像与本地开发域名。
+    ///
+    /// 为什么要单独列：客户端整包 830 MB、服务端包 216 MB，走 ghfast / gh-proxy 这类国内镜像时
+    /// 再套一层代理等于把国内流量绕到境外再回来——速度反而掉一个数量级。所以出口按**每个请求的宿主**
+    /// 决定：github.com 走代理，镜像直连。
+    /// </summary>
+    static readonly string[] DomesticHosts =
+    [
+        "ghfast.top", "gh-proxy.com", "ghproxy.net", "hub.gitmirror.com",
+        "mirror.ghproxy.com", "gh.api.99988866.xyz", "gitclone.com",
+        "gitee.com", "gitee.io", "jsdelivr.net"
+    ];
+
     static readonly TimeSpan CacheTtl = TimeSpan.FromSeconds(60);
     static (Uri? Proxy, string Source)? _cached;
     static DateTime _cachedAt = DateTime.MinValue;
+
+    static IReadOnlyCollection<string>? _extraBypass;
+    static DateTime _extraAt = DateTime.MinValue;
 
     /// <summary>当前生效的出口；<c>Proxy</c> 为 null 表示直连。</summary>
     public static (Uri? Proxy, string Source) Current()
@@ -125,9 +142,94 @@ public static class NetProxy
     {
         public ICredentials? Credentials { get; set; }
 
-        public Uri? GetProxy(Uri destination) => Current().Proxy;
+        public Uri? GetProxy(Uri destination) => IsBypassed(destination) ? null : Current().Proxy;
 
-        public bool IsBypassed(Uri host) => host.IsLoopback;
+        public bool IsBypassed(Uri host) => host.IsLoopback || IsBypassHost(host.Host, ExtraBypassHosts());
+    }
+
+    /// <summary>
+    /// 这个宿主该不该绕过代理：回环 / 内网 / <c>localhost</c> / <c>*.local</c> / 国内镜像 / 配置里的额外名单。
+    /// 纯函数，可单测（不读配置、不探端口）。
+    /// </summary>
+    public static bool IsBypassHost(string? host, IEnumerable<string>? extra = null)
+    {
+        if (string.IsNullOrWhiteSpace(host)) return true;
+        host = host.Trim().TrimEnd('.');
+
+        if (string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase)) return true;
+        if (host.EndsWith(".local", StringComparison.OrdinalIgnoreCase) ||
+            host.EndsWith(".internal", StringComparison.OrdinalIgnoreCase)) return true;
+
+        if (IPAddress.TryParse(host, out var ip)) return IsPrivate(ip);
+
+        if (Matches(host, DomesticHosts)) return true;
+        return extra is not null && Matches(host, extra);
+    }
+
+    static bool Matches(string host, IEnumerable<string> candidates)
+    {
+        foreach (var c in candidates)
+        {
+            if (string.IsNullOrWhiteSpace(c)) continue;
+            var rule = c.Trim().TrimStart('*').TrimStart('.').TrimEnd('.').ToLowerInvariant();
+            if (rule.Length == 0) continue;
+            if (string.Equals(host, rule, StringComparison.OrdinalIgnoreCase)) return true;
+            if (host.EndsWith("." + rule, StringComparison.OrdinalIgnoreCase)) return true;
+        }
+        return false;
+    }
+
+    static bool IsPrivate(IPAddress ip)
+    {
+        if (IPAddress.IsLoopback(ip)) return true;
+        if (ip.IsIPv6LinkLocal || ip.IsIPv6SiteLocal || ip.IsIPv6UniqueLocal) return true;
+        if (ip.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork) return false;
+        var b = ip.GetAddressBytes();
+        return b[0] switch
+        {
+            10 => true,
+            172 => b[1] is >= 16 and <= 31,
+            192 => b[1] == 168,
+            169 => b[1] == 254,          // link-local
+            100 => b[1] is >= 64 and <= 127, // CGNAT
+            _ => b[0] == 127
+        };
+    }
+
+    /// <summary>配置里额外声明的绕过名单（<see cref="AppConfig.ProxyBypassHosts"/> + 镜像模板的宿主）。</summary>
+    static IReadOnlyCollection<string> ExtraBypassHosts()
+    {
+        if (_extraBypass is { } hit && DateTime.UtcNow - _extraAt < CacheTtl) return hit;
+
+        var set = new List<string>();
+        var cfg = ConfigStore.Load();
+        foreach (var h in cfg?.ProxyBypassHosts ?? Array.Empty<string>())
+            if (!string.IsNullOrWhiteSpace(h)) set.Add(h.Trim());
+
+        // 用户自加的镜像模板（如 https://my-mirror.example/）也算镜像：模板里产生的 URL 就是它的宿主。
+        foreach (var t in cfg?.SelfUpdateMirrorTemplates ?? Array.Empty<string>())
+        {
+            var probe = t.Replace("{url}", "x", StringComparison.OrdinalIgnoreCase);
+            if (Uri.TryCreate(probe, UriKind.Absolute, out var u) && !string.IsNullOrEmpty(u.Host))
+                set.Add(u.Host);
+        }
+
+        _extraBypass = set;
+        _extraAt = DateTime.UtcNow;
+        return set;
+    }
+
+    /// <summary>
+    /// 某个 URL 实际会走哪条出口，给日志与面板用：
+    /// <c>直连（国内镜像）</c> / <c>经代理 127.0.0.1:7897（本机代理）</c> / <c>直连</c>。
+    /// </summary>
+    public static string DescribeRoute(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)) return "直连";
+        if (IsBypassHost(uri.Host, ExtraBypassHosts()))
+            return Matches(uri.Host, DomesticHosts) ? "直连（国内镜像，免代理）" : "直连";
+        var (proxy, source) = Current();
+        return proxy is null ? "直连" : $"经代理 {proxy.Host}:{proxy.Port}（{source}）";
     }
 
     /// <summary>面板与日志用的一句话：<c>代理 127.0.0.1:7897（本机代理）</c> 或 <c>直连</c>。</summary>
@@ -142,5 +244,7 @@ public static class NetProxy
     {
         _cached = null;
         _cachedAt = DateTime.MinValue;
+        _extraBypass = null;
+        _extraAt = DateTime.MinValue;
     }
 }

@@ -1,0 +1,845 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>版更看板 · 原型 v1（2026-12-13）</title>
+<style>
+/* ============================================================
+   令牌全部取自 `设计语言与交互规范_v1_20261212.md` §2
+   深/浅两套只换变量，不改结构——与实现侧 SetResourceReference 同构
+   ============================================================ */
+:root[data-theme="dark"]{
+  --scrim:#15171B; --glass:#1A1D24; --strong:#242831; --card:#242831;
+  --border:rgba(255,255,255,.20); --line:rgba(255,255,255,.10);
+  --t1:#D6D9DE; --t2:#9AA1AA; --t3:#7C838C;
+  --accent:#0078D4; --accent-h:#2E7DD1; --accent-a:#266DB8; --accent-soft:rgba(0,120,212,.16);
+  --ok:#4CC878; --warn:#E2B856; --bad:#D65454; --idle:#8A8F98;
+  --hover:rgba(255,255,255,.06); --rail:#101216;
+}
+:root[data-theme="light"]{
+  --scrim:#EEF0F3; --glass:#FFFFFF; --strong:#F5F6F8; --card:#F4F6F9;
+  --border:#E1E5EA; --line:#E6E9EE;
+  --t1:#1B1E23; --t2:#575E68; --t3:#7D848E;
+  --accent:#0F6CBD; --accent-h:#115EA3; --accent-a:#0C5394; --accent-soft:rgba(15,108,189,.10);
+  --ok:#1A7F45; --warn:#8A5B00; --bad:#B3261E; --idle:#6B7280;
+  --hover:rgba(0,0,0,.03); --rail:#F7F8FA;
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{
+  background:#20242b; color:var(--t1);
+  font-family:"Microsoft YaHei UI","Microsoft YaHei","PingFang SC",sans-serif;
+  font-size:13px; line-height:1.55; -webkit-font-smoothing:antialiased;
+}
+.mono{font-family:Consolas,"Cascadia Mono",monospace;font-variant-numeric:tabular-nums}
+
+/* ---------- 顶部工具条（不属于原型本体，仅用于切换图号/主题/标注） ---------- */
+.toolbar{
+  position:sticky; top:0; z-index:40; display:flex; flex-wrap:wrap; gap:14px; align-items:center;
+  padding:10px 18px; background:#171a20; border-bottom:1px solid #2b303a; color:#c9cfd8;
+  font-size:12px;
+}
+.toolbar .brand{font-weight:600;letter-spacing:.02em;color:#e8ecf1}
+.toolbar .brand span{font-weight:400;color:#8b939f;margin-left:8px}
+.grp{display:flex;gap:6px;align-items:center;padding-left:14px;border-left:1px solid #2b303a}
+.grp>label{color:#8b939f;margin-right:2px}
+.tb{
+  border:1px solid #333a45; background:#1f242c; color:#c2c9d3; border-radius:6px;
+  padding:4px 9px; font-size:12px; cursor:pointer; font-family:inherit;
+}
+.tb:hover{background:#262c36;color:#fff}
+.tb.on{background:#0F6CBD;border-color:#0F6CBD;color:#fff}
+.hint{color:#7f8792;font-size:11.5px;margin-left:auto}
+
+/* ---------- 舞台 ---------- */
+.stage{padding:22px 18px 40px; display:flex; flex-direction:column; align-items:center; gap:14px}
+.frame{
+  width:1280px; height:810px; display:flex; overflow:hidden;
+  background:var(--scrim); border-radius:12px;
+  border:1px solid rgba(0,0,0,.45); box-shadow:0 18px 48px rgba(0,0,0,.45);
+  color:var(--t1);
+}
+.frame.narrow{width:1100px}
+
+/* ---------- 侧栏（外壳功能区，原型里只做背景板） ---------- */
+.side{
+  width:196px; flex:0 0 196px; display:flex; flex-direction:column;
+  background:var(--rail); border-right:1px solid var(--line); padding:14px 10px;
+}
+.side .logo{display:flex;align-items:center;gap:9px;padding:4px 8px 16px}
+.side .logo i{
+  width:24px;height:24px;border-radius:7px;background:linear-gradient(135deg,#0F6CBD,#4CC878);
+  display:block;
+}
+.side .logo b{font-size:13px;font-weight:600;letter-spacing:.02em}
+.nav{display:flex;flex-direction:column;gap:2px}
+.nav a{
+  display:flex;align-items:center;gap:9px;padding:7px 9px;border-radius:7px;
+  color:var(--t2);text-decoration:none;font-size:12.5px;
+}
+.nav a .dot{width:6px;height:6px;border-radius:50%;background:currentColor;opacity:.55}
+.nav a:hover{background:var(--hover);color:var(--t1)}
+.nav a.on{background:var(--accent-soft);color:var(--accent);font-weight:600}
+.side .foot{margin-top:auto;font-size:11px;color:var(--t3);padding:8px}
+
+/* ---------- 页面 ---------- */
+.page{flex:1; display:flex; flex-direction:column; min-width:0; background:var(--glass)}
+.head{padding:20px 24px 12px; display:flex; align-items:flex-start; gap:16px}
+.head h1{margin:0;font-size:22px;line-height:30px;font-weight:600;letter-spacing:.01em}
+.head .sub{margin-top:2px;font-size:12px;color:var(--t2)}
+.head .right{margin-left:auto;display:flex;align-items:center;gap:10px}
+.head .stamp{font-size:11px;color:var(--t3)}
+
+.body{flex:1;display:flex;gap:12px;padding:0 24px 10px;min-height:0}
+
+/* 左列表 */
+.list{width:260px;flex:0 0 260px;display:flex;flex-direction:column;gap:8px}
+.list .box{
+  background:var(--strong);border:1px solid var(--border);border-radius:12px;padding:6px;
+  display:flex;flex-direction:column;gap:2px;
+}
+.row{
+  display:flex;align-items:center;gap:10px;height:64px;padding:0 8px;border-radius:8px;
+  cursor:pointer;border:1px solid transparent;
+}
+.row:hover{background:var(--hover)}
+.row.on{background:var(--accent-soft);border-color:var(--accent)}
+.row .ico{
+  width:20px;height:20px;flex:0 0 20px;color:var(--t2);
+}
+.row.on .ico{color:var(--accent)}
+.row .txt{min-width:0;flex:1}
+.row .nm{font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .ver{margin-top:1px;font-size:11px;color:var(--t3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.list .note{padding:8px 10px 2px;font-size:11px;color:var(--t3)}
+
+/* 状态 pill */
+.pill{
+  display:inline-flex;align-items:center;gap:5px;flex:0 0 auto;
+  height:20px;padding:0 7px;border-radius:6px;font-size:11px;line-height:1;
+  background:color-mix(in srgb,var(--c) 14%,transparent); color:var(--c);
+  border:1px solid color-mix(in srgb,var(--c) 34%,transparent);
+  white-space:nowrap;
+}
+.pill i{width:6px;height:6px;border-radius:50%;background:var(--c);display:block}
+.p-ok{--c:var(--ok)} .p-warn{--c:var(--warn)} .p-bad{--c:var(--bad)} .p-idle{--c:var(--idle)}
+.p-big{height:24px;font-size:12px;padding:0 9px}
+
+/* 右面板 */
+.panel{flex:1;min-width:0;overflow:auto;display:flex;flex-direction:column;gap:16px;padding-right:2px}
+.sec{
+  background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;
+  position:relative;
+}
+.sec.hero{border-color:var(--border)}
+.sec h3{
+  margin:0 0 10px;font-size:11px;font-weight:600;color:var(--t3);letter-spacing:.10em;text-transform:uppercase;
+  display:flex;align-items:center;gap:8px;
+}
+.sec h3 .ln{flex:1;height:1px;background:var(--line)}
+
+.hero .top{display:flex;align-items:center;gap:10px}
+.hero .nm{font-size:15px;font-weight:600}
+.hero .concl{margin-top:8px;font-size:13px;line-height:20px}
+.hero .meta{margin-top:6px;font-size:11px;color:var(--t3)}
+
+/* §2 四列 */
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.frame.narrow .stats{grid-template-columns:repeat(2,1fr)}
+  .frame.narrow .panel{gap:12px}
+  .frame.narrow .sec{padding:12px 14px}
+.stat{padding:2px 0}
+.stat .k{font-size:11px;color:var(--t3)}
+.stat .v{margin-top:3px;font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.stat .v.mono{font-size:12px;font-weight:400}
+.stat .n{margin-top:2px;font-size:11px;color:var(--t3)}
+
+/* §3 按钮 */
+.acts{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.btn{
+  font-family:inherit;font-size:13px;border-radius:8px;cursor:pointer;display:inline-flex;
+  align-items:center;justify-content:center;gap:6px;white-space:nowrap;border:1px solid transparent;
+}
+.b-pri{height:38px;padding:0 18px;background:var(--accent);color:#fff;font-weight:600}
+.b-pri:hover{background:var(--accent-h)}
+.b-sec{height:32px;padding:0 14px;background:transparent;border-color:var(--border);color:var(--t1)}
+.b-sec:hover{background:var(--hover)}
+.b-gho{height:28px;padding:0 10px;background:transparent;color:var(--t2)}
+.b-gho:hover{background:var(--hover);color:var(--t1)}
+.btn[disabled]{opacity:.45;cursor:not-allowed}
+.more{position:relative}
+.more .menu{
+  position:absolute;left:0;top:34px;z-index:9;min-width:188px;padding:5px;border-radius:8px;
+  background:var(--strong);border:1px solid var(--border);box-shadow:0 12px 28px rgba(0,0,0,.35);
+  display:none;
+}
+.more.open .menu{display:block}
+.more .menu div{padding:7px 10px;border-radius:6px;font-size:12.5px;color:var(--t1);cursor:pointer}
+.more .menu div:hover{background:var(--hover)}
+.more .menu div.danger{color:var(--bad)}
+.more .menu div[aria-disabled]{color:var(--t3);cursor:not-allowed}
+.more .menu hr{border:0;border-top:1px solid var(--line);margin:5px 4px}
+.acts .tip{font-size:11px;color:var(--t3)}
+
+/* §4 详情 */
+.det .line{display:flex;gap:10px;align-items:flex-start;padding:6px 0;font-size:12px;border-top:1px solid var(--line)}
+.det .line:first-of-type{border-top:0}
+.det .k{width:78px;flex:0 0 78px;color:var(--t3);font-size:11px;padding-top:1px}
+.det .val{flex:1;min-width:0}
+.det .path{
+  display:flex;align-items:center;gap:8px;font-family:Consolas,monospace;font-size:11.5px;
+  color:var(--t1);cursor:copy;
+}
+.det .path u{text-decoration:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.det .path .op{color:var(--accent);font-size:11.5px;cursor:pointer;flex:0 0 auto;font-family:inherit}
+.det .kv{display:flex;flex-wrap:wrap;gap:6px 14px}
+.det .kv em{font-style:normal;color:var(--t3);font-size:11px;margin-right:3px}
+.det .logbox{
+  font-family:Consolas,monospace;font-size:11.5px;color:var(--t2);line-height:18px;
+  background:rgba(0,0,0,.14);border-radius:6px;padding:7px 9px;
+}
+:root[data-theme="light"] .det .logbox{background:rgba(0,0,0,.04)}
+.det .logbox .e{color:var(--bad)}
+.det .foot{margin-top:8px;display:flex;justify-content:flex-end}
+
+/* 诊断块 */
+.diag{margin-top:10px;border-top:1px solid var(--line);padding-top:10px}
+.diag .title{font-size:11px;color:var(--t3);letter-spacing:.06em;margin-bottom:6px}
+.diag .ch{display:flex;align-items:center;gap:8px;font-size:11.5px;line-height:20px}
+.diag .ch .nm{width:210px;color:var(--t2);font-family:Consolas,monospace}
+.diag .ch .mk{font-family:Consolas,monospace}
+.diag .ch.ok .mk{color:var(--ok)} .diag .ch.no .mk{color:var(--bad)}
+.diag .ch .dt{color:var(--t3)}
+.diag .adv{
+  margin-top:8px;font-size:12px;line-height:19px;color:var(--t1);
+  background:color-mix(in srgb,var(--warn) 10%,transparent);border-left:2px solid var(--warn);
+  padding:7px 10px;border-radius:0 6px 6px 0;
+}
+
+/* 提示条 E2 */
+.hintline{display:flex;align-items:center;gap:7px;margin-top:8px;font-size:11.5px;color:var(--t2)}
+.hintline i{width:6px;height:6px;border-radius:50%;background:var(--warn);display:block;flex:0 0 6px}
+.hintline.bad i{background:var(--bad)}
+
+/* InfoBar（离线） */
+.infobar{
+  margin:0 24px 10px;padding:9px 12px;border-radius:8px;font-size:12px;
+  background:color-mix(in srgb,var(--accent) 12%,transparent);
+  border:1px solid color-mix(in srgb,var(--accent) 32%,transparent);
+  display:flex;align-items:center;gap:8px;
+}
+.infobar a{color:var(--accent);text-decoration:none;margin-left:auto;font-weight:600}
+
+/* dock 下载管理器 */
+.dock{
+  margin:0 24px 18px;border-radius:10px;border:1px solid var(--border);
+  background:var(--strong);padding:10px 14px;
+}
+.dock.busy{display:flex;flex-direction:column;gap:8px}
+.dock .l1{display:flex;align-items:center;gap:10px;font-size:12.5px;font-weight:600}
+.dock .l1 .st{font-weight:400;color:var(--t3);font-size:11.5px}
+.dock .l1 .cnt{margin-left:auto;font-size:11px;color:var(--t3);font-weight:400}
+.dock .bar{height:4px;border-radius:2px;background:var(--line);overflow:hidden}
+.dock .bar i{display:block;height:100%;background:var(--accent);border-radius:2px}
+.dock .l2{display:flex;align-items:center;gap:10px}
+.dock .l2 .num{font-size:11px;color:var(--t3)}
+.dock .l2 .cancel{margin-left:auto}
+.dock.idle{display:flex;align-items:center;gap:10px;height:44px;padding:0 14px;font-size:12px;color:var(--t2)}
+.dock.idle .g{margin-left:auto}
+.dock.idle b{color:var(--t1);font-weight:600}
+
+/* 标注层 */
+.anno .sec::before{
+  content:attr(data-l);position:absolute;top:-9px;right:12px;
+  font-size:10px;letter-spacing:.08em;padding:1px 6px;border-radius:4px;
+  background:var(--accent);color:#fff;font-family:Consolas,monospace;
+}
+.anno .sec{outline:1px dashed color-mix(in srgb,var(--accent) 45%,transparent);outline-offset:2px}
+/* 开标注时，角标已经说明层级，节内小标签就不重复显示，避免与角标挤在一行 */
+.anno .sec .tag{display:none}
+.anno .tag{
+  display:inline-block;font-size:10px;letter-spacing:.06em;color:var(--accent);
+  border:1px dashed color-mix(in srgb,var(--accent) 50%,transparent);border-radius:4px;
+  padding:0 5px;margin-left:6px;vertical-align:2px;
+}
+.anno .g-anno.show{display:block}
+.g-anno{display:none;font-size:11px;color:var(--t3);margin-top:8px;line-height:18px}
+
+/* 图注 */
+.caption{
+  width:1280px;background:#171a20;border:1px solid #2b303a;border-radius:10px;
+  padding:12px 16px;color:#a9b1bc;font-size:12px;line-height:1.75;
+}
+.frame.narrow ~ .caption{width:1100px}
+.caption b{color:#e8ecf1}
+.caption ul{margin:6px 0 0;padding-left:18px}
+.caption li{margin:2px 0}
+</style>
+</head>
+<body>
+
+<div class="toolbar">
+  <div class="brand">版更看板 · 原型 v1<span>2026-12-13 ｜ 依据《方案_版更看板改版_v1》</span></div>
+  <div class="grp" id="states"></div>
+  <div class="grp">
+    <label>主题</label>
+    <button class="tb on" data-theme-btn="dark">深色</button>
+    <button class="tb" data-theme-btn="light">浅色</button>
+  </div>
+  <div class="grp">
+    <label>标注</label>
+    <button class="tb" id="annoBtn">显示 L1/L2/L3</button>
+  </div>
+  <div class="grp">
+    <label>窗口</label>
+    <button class="tb on" id="w1280">1280</button>
+    <button class="tb" id="w1100">1100</button>
+  </div>
+  <div class="hint">点左列表可切组件；「更多」可展开</div>
+</div>
+
+<main class="stage">
+  <div class="frame" id="frame">
+    <aside class="side">
+      <div class="logo"><i></i><b>Laplacehub</b></div>
+      <nav class="nav">
+        <a href="#"><span class="dot"></span>启动</a>
+        <a href="#"><span class="dot"></span>玩家数据</a>
+        <a href="#"><span class="dot"></span>卡池记录</a>
+        <a href="#"><span class="dot"></span>服务器日志</a>
+        <a href="#" class="on"><span class="dot"></span>版本更新</a>
+        <a href="#"><span class="dot"></span>设置</a>
+      </nav>
+      <div class="foot">GM 模块随主程序发布</div>
+    </aside>
+
+    <section class="page">
+      <div class="head">
+        <div>
+          <h1>更新</h1>
+          <div class="sub">三个组件各自检查、各自更新，互不影响。</div>
+        </div>
+        <div class="right">
+          <span class="stamp" id="stamp"></span>
+          <button class="btn b-sec" id="checkAll">全部检查</button>
+        </div>
+      </div>
+
+      <div id="info"></div>
+
+      <div class="body">
+        <div class="list" id="list"></div>
+        <div class="panel" id="panel"></div>
+      </div>
+
+      <div id="dockWrap"></div>
+    </section>
+  </div>
+  <div class="caption" id="caption"></div>
+</main>
+
+<script>
+/* ============================================================
+   数据模型：六张图（A~F）各对应一份状态快照
+   文案口径抄 `Core/StatusPresenter.cs` 与方案 §5.1 的状态矩阵
+   ============================================================ */
+const ICON = {
+  app:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3.5" y="3.5" width="17" height="17" rx="4"/><circle cx="12" cy="12" r="3.2"/></svg>',
+  client:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2.8" y="6" width="18.4" height="12" rx="3"/><path d="M7 10.5h2.4M8.2 9.3v2.4M15.2 10.2h.01M17.4 12.2h.01"/></svg>',
+  server:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3.5" y="4" width="17" height="6.2" rx="2"/><rect x="3.5" y="13.8" width="17" height="6.2" rx="2"/><path d="M7 7.1h.01M7 16.9h.01M11 7.1h5M11 16.9h5"/></svg>'
+};
+
+const STATES = {
+  A: {
+    title:'A 主态 · 三个组件都已是最新',
+    stamp:'11:42:07 已检查',
+    rows:[
+      { id:'app', name:'Laplacehub', ver:'1.40.8', pill:['已是最新','ok'] },
+      { id:'client', name:'私服客户端', ver:'154.8.6', pill:['已是最新','ok'] },
+      { id:'server', name:'EpinelPS 服务端', ver:'154.8.6', pill:['已安装','ok'] }
+    ],
+    sel:'client',
+    dock:{ mode:'idle', text:'上次 11:42 客户端 校验并修复 · 已完成 · 用时 12 秒' },
+    caption:'<b>A · 主态。</b>首屏不滚动就能看到三行 pill、当前组件 §1–§3 全部内容与唯一主操作。',
+    notes:[
+      '「已是最新」故意没有实心主按钮：该状态下唯一的真动作是「确认文件没坏」，所以主位让给描边「校验并修复」。',
+      '一个面板只有一个绿/黄/红 pill；Tab 顺序：列表 → 主操作 → 副操作 → 更多 → 详情。'
+    ]
+  },
+
+  B: {
+    title:'B 需更新 + 下载中',
+    stamp:'11:43:18 已检查',
+    rows:[
+      { id:'app', name:'Laplacehub', ver:'1.40.8', pill:['已是最新','ok'] },
+      { id:'client', name:'私服客户端', ver:'154.8.6 → 155.0.0', pill:['需更新','warn'] },
+      { id:'server', name:'EpinelPS 服务端', ver:'154.8.6', pill:['已安装','ok'] }
+    ],
+    sel:'client',
+    dock:{ mode:'busy', name:'私服客户端', phase:'下载增量包', done:'18.4', total:'36.0', speed:'3.1 MB/s', eta:'剩 6 秒', pct:51 },
+    caption:'<b>B · 需更新 + 下载中。</b>主操作唯一且带体量（约 36 MB），dock 四段齐全：已下 / 总量 / 速率 / 剩余。',
+    notes:[
+      '按钮三组：Primary「开始更新 · 约 36 MB」、Secondary「校验并修复」、更多菜单（重装 / 回滚 / 清缓存）。',
+      'dock 是整页唯一进度条，检查过程不占它。'
+    ]
+  },
+
+  C: {
+    title:'C 检查失败 + 通道诊断',
+    stamp:'11:44:02 检查失败',
+    rows:[
+      { id:'app', name:'Laplacehub', ver:'1.40.8', pill:['检查失败','bad'] },
+      { id:'client', name:'私服客户端', ver:'154.8.6', pill:['已是最新','ok'] },
+      { id:'server', name:'EpinelPS 服务端', ver:'154.8.6', pill:['已安装','ok'] }
+    ],
+    sel:'app',
+    dock:null,
+    caption:'<b>C · 检查失败 + 通道诊断。</b>失败只影响自己那行 pill；§4 出五行通道结论 + 一句可执行下一步。',
+    notes:[
+      '✔/✘ 必须配文字（超时 / 被重置 / 404），不许只给符号；「下一步」永远只有一句。',
+      '成功路径完全不出现这块，正常页不变成网络面板。'
+    ]
+  },
+
+  D: {
+    title:'D 未安装（空态引导）',
+    stamp:'11:45:10 已检查',
+    rows:[
+      { id:'app', name:'Laplacehub', ver:'1.40.9', pill:['已是最新','ok'] },
+      { id:'client', name:'私服客户端', ver:'未检测到安装位置', pill:['未安装','bad'] },
+      { id:'server', name:'EpinelPS 服务端', ver:'未检测到安装位置', pill:['未安装','warn'] }
+    ],
+    sel:'client',
+    dock:null,
+    caption:'<b>D · 未安装。</b>客户端「未安装」是红、服务端「未安装」是黄——语义不同（后者是可装的新增项），别统一。',
+    notes:[
+      '主操作直接给体量：安装客户端 · 约 830 MB，点之前就知道要下多少。',
+      '§2 各列显示「—」，不用空字符串占位；§1 给一句引导。'
+    ]
+  },
+
+  E: {
+    title:'E 服务端外部安装可接管',
+    stamp:'11:46:33 已检查',
+    rows:[
+      { id:'app', name:'Laplacehub', ver:'1.40.8', pill:['已是最新','ok'] },
+      { id:'client', name:'私服客户端', ver:'154.8.6', pill:['已是最新','ok'] },
+      { id:'server', name:'EpinelPS 服务端', ver:'F:\\[Game]Nikke_Local\\EpinelPS', pill:['外部安装（可接管）','warn'] }
+    ],
+    sel:'server',
+    dock:{ mode:'idle', text:'上次 11:46 服务端 检查 · 已完成 · 用时 1 秒' },
+    caption:'<b>E · 外部安装可接管。</b>主操作是「接管现有安装」——只写标记文件，不下载任何东西。',
+    notes:[
+      '说明行紧跟主按钮下一行：接管后工作台会管理这个目录的启停与补丁，不会删改文本配置。',
+      '危险动作（重装 / 清缓存 / 恢复备份）全在「更多」里且二次确认。'
+    ]
+  },
+
+  F: {
+    title:'F 任务运行中切组件',
+    stamp:'11:43:18 已检查',
+    rows:[
+      { id:'app', name:'Laplacehub', ver:'1.40.8', pill:['已是最新','ok'] },
+      { id:'client', name:'私服客户端', ver:'154.8.6 → 155.0.0', pill:['更新中','warn'] },
+      { id:'server', name:'EpinelPS 服务端', ver:'154.8.6', pill:['已安装','ok'] }
+    ],
+    sel:'server',
+    dock:{ mode:'busy', name:'私服客户端', phase:'下载增量包', done:'18.4', total:'36.0', speed:'3.1 MB/s', eta:'剩 6 秒', pct:51 },
+    caption:'<b>F · 任务运行中切组件。</b>客户端在下载、右面板停在服务端：被占用组件的操作禁用，dock 不重复出现。',
+    notes:[
+      '禁用按钮的 Tooltip 写「私服客户端正在更新，完成后可操作」；切组件只重绘面板，不触发检查。',
+      'dock 一次只显示启动最早的那个任务，其余只报「另有 N 个任务在跑」。'
+    ]
+  }
+};
+
+/* ---------- 面板内容（按组件 × 状态给四节） ---------- */
+const PANELS = {
+  A: {
+    client:{
+      name:'私服客户端', pill:['已是最新','ok'],
+      concl:'文件与清单一致，无需更新。',
+      meta:'上次检测 11:42:07 · 清单 v154.8.6 · 生成 12-13 09:20',
+      stats:[
+        ['当前','154.8.6','mono'], ['目标','154.8.6','mono'],
+        ['清单完整度','1370/1370','mono'], ['启动器','0.0.6.841','mono']
+      ],
+      primary:null,
+      secondary:['校验并修复','重新检查'],
+      more:['重新安装（整包）','打开客户端目录','打开更新日志'],
+      detail:{
+        path:'F:\\[Game]Nikke_Local\\NIKKEGame',
+        pathOk:true,
+        blocks:[
+          ['补丁三件套','CA 证书 ✔ · 841 启动器 ✔ · sodium ✔'],
+          ['最近日志','[UPD-0000] 清单 1370/1370 全部命中，无需下载']
+        ]
+      }
+    },
+    server:{
+      name:'EpinelPS 服务端', pill:['已安装','ok'],
+      concl:'服务端已安装，版本与客户端一致。',
+      meta:'上次检测 11:42:07 · 上游 154.8.6 · 生成 12-13 08:55',
+      stats:[
+        ['本机','154.8.6','mono'], ['上游','154.8.6','mono'],
+        ['静态缓存','27.9 GB · 就绪',''], ['补丁集','01~12 · 12 个','']
+      ],
+      primary:null,
+      secondary:['检查更新','打开服务端目录'],
+      more:['清理静态缓存','恢复缓存备份','打开日志目录'],
+      detail:{
+        path:'F:\\[Game]Nikke_Local\\EpinelPS',
+        pathOk:true,
+        blocks:[
+          ['默认账号','已经配置（GM 账号隔离）'],
+          ['最近日志','[UPD-0000] 服务端 154.8.6 · 静态缓存就绪']
+        ]
+      }
+    },
+    app:{
+      name:'Laplacehub', pill:['已是最新','ok'],
+      concl:'安装版，无需更新。',
+      meta:'上次检测 11:42:07 · 来源 releases/latest · 复查 60 秒内不重复',
+      stats:[
+        ['当前','1.40.8','mono'], ['目标','1.40.8','mono'],
+        ['安装方式','Velopack',''], ['更新源','Nikke_Laplacehub','mono']
+      ],
+      primary:null,
+      secondary:['重新检查'],
+      more:['打开更新日志目录','复制诊断信息'],
+      detail:{
+        path:'C:\\Users\\Administrator\\AppData\\Local\\Laplacehub\\current',
+        pathOk:true,
+        blocks:[
+          ['网络出口','经代理 127.0.0.1:7897（本机代理）'],
+          ['最近日志','[UPD-0000] 安装版 1.40.8，最新 1.40.8']
+        ]
+      }
+    }
+  },
+  B: {
+    client:{
+      name:'私服客户端', pill:['需更新','warn'],
+      concl:'本地 154.8.6，目标 155.0.0：需下载约 36 MB 增量包。',
+      meta:'上次检测 11:43:18 · 清单 v155.0.0 · 生成 12-13 09:20',
+      stats:[
+        ['当前','154.8.6','mono'], ['目标','155.0.0','mono'],
+        ['清单完整度','1370/1370','mono'], ['增量包','36.0 MB','mono']
+      ],
+      primary:'开始更新 · 约 36 MB',
+      secondary:['校验并修复'],
+      more:['重新安装（整包 · 830 MB）','回滚到 154.8.6','打开客户端目录','打开更新日志'],
+      hint:'写盘前会先备份现有文件；安装期间客户端需处于停止状态。',
+      busy:true,
+      detail:{
+        path:'F:\\[Game]Nikke_Local\\NIKKEGame',
+        pathOk:true,
+        blocks:[
+          ['补丁三件套','CA 证书 ✔ · 841 启动器 ✔ · sodium ✔'],
+          ['最近日志','[UPD-7002] 开始下载（ghfast，36.0 MB）· 出口 直连（国内镜像，免代理）']
+        ]
+      }
+    }
+  },
+  C: {
+    app:{
+      name:'Laplacehub', pill:['检查失败','bad'],
+      concl:'检查失败：GitHub 源在 20 秒内没有返回。下一步：开启代理后点「重新检查」。',
+      meta:'上次检测 11:44:02 · 出口 直连（未检测到代理）· 已重试 1 次',
+      stats:[
+        ['当前','1.40.8','mono'], ['目标','—','mono'],
+        ['安装方式','Velopack',''], ['更新源','Nikke_Laplacehub','mono']
+      ],
+      primary:'重新检查',
+      secondary:['复制诊断'],
+      more:['打开更新日志目录','改用镜像通道'],
+      hint:'失败只影响这一行，另外两个组件的结论仍然有效。',
+      hintBad:true,
+      detail:{
+        path:'C:\\Users\\Administrator\\AppData\\Local\\Laplacehub\\current',
+        pathOk:true,
+        blocks:[
+          ['最近日志','[UPD-7002] 检查失败：GitHub 源在 20 秒内没有返回（连接超时）']
+        ],
+        diag:{
+          lines:[
+            ['直连 github.com','no','✘ 超时 20.0s'],
+            ['直连 api.github.com','no','✘ 超时 20.0s'],
+            ['本地代理 127.0.0.1:7897','no','✘ 端口未监听'],
+            ['镜像 ghfast.top','ok','✔ 200（0.8s）'],
+            ['镜像 gh-proxy.com','ok','✔ 200（1.4s）']
+          ],
+          advice:'下一步：确认代理软件在运行且为「规则 / 全局」模式；或直接用镜像通道检查。'
+        }
+      }
+    }
+  },
+  D: {
+    client:{
+      name:'私服客户端', pill:['未安装','bad'],
+      concl:'还没有安装私服客户端，装完才能进游戏。',
+      meta:'上次检测 11:45:10 · 未发现 .laplacehub-client.json',
+      stats:[
+        ['当前','—','mono'], ['目标','154.8.6','mono'],
+        ['清单完整度','—','mono'], ['整包','830 MB','mono']
+      ],
+      primary:'安装客户端 · 约 830 MB',
+      secondary:['选取已有安装位置'],
+      more:['从本地压缩包安装','打开下载缓存目录'],
+      hint:'下载会先写临时目录，校验 sha256 后再落盘；中断可续传。',
+      detail:{
+        path:'未配置',
+        pathOk:false,
+        pathNote:'点「选取已有安装位置」指定 NIKKEGame 所在目录',
+        blocks:[
+          ['安装前置','需要磁盘剩余 ≥ 1.6 GB；建议关闭官方启动器'],
+          ['最近日志','[UPD-0000] 尚未安装 · 清单已就绪（1370 个文件）']
+        ]
+      }
+    }
+  },
+  E: {
+    server:{
+      name:'EpinelPS 服务端', pill:['外部安装（可接管）','warn'],
+      concl:'检测到工作台目录外已有服务端：可以接管，不必重新下载 216 MB。',
+      meta:'上次检测 11:46:33 · 上游 154.8.6 · 接管只写标记文件',
+      stats:[
+        ['本机','154.8.6','mono'], ['上游','154.8.6','mono'],
+        ['静态缓存','27.9 GB · 就绪',''], ['补丁集','01~12 · 12 个','']
+      ],
+      primary:'接管现有安装',
+      secondary:['校验文件','重新检查'],
+      more:['改为全新安装（216 MB）','打开服务端目录','打开日志目录'],
+      hint:'接管后：启停、补丁、静态表预热都走工作台；不会删改 db.json 等文本配置。',
+      detail:{
+        path:'F:\\[Game]Nikke_Local\\EpinelPS',
+        pathOk:true,
+        blocks:[
+          ['识别依据','存在 EpinelPS.exe + EpinelPS.dll，缺少 .laplacehub-server.json'],
+          ['最近日志','[UPD-0000] 外部安装：154.8.6，未纳管']
+        ]
+      }
+    }
+  },
+  F: {
+    server:{
+      name:'EpinelPS 服务端', pill:['已安装','ok'],
+      concl:'服务端已安装，版本与客户端一致。',
+      meta:'上次检测 11:43:18 · 上游 154.8.6 · 生成 12-13 08:55',
+      stats:[
+        ['本机','154.8.6','mono'], ['上游','154.8.6','mono'],
+        ['静态缓存','27.9 GB · 就绪',''], ['补丁集','01~12 · 12 个','']
+      ],
+      primary:null,
+      primaryDisabled:'检查更新',
+      secondary:['打开服务端目录'],
+      more:['清理静态缓存','恢复缓存备份','打开日志目录'],
+      hint:'私服客户端正在更新，完成后才能操作本组件；进度见底部。',
+      detail:{
+        path:'F:\\[Game]Nikke_Local\\EpinelPS',
+        pathOk:true,
+        blocks:[
+          ['最近日志','[UPD-0000] 服务端 154.8.6 · 静态缓存就绪']
+        ]
+      }
+    }
+  }
+};
+
+const PILL_CLS = { ok:'p-ok', warn:'p-warn', bad:'p-bad', idle:'p-idle' };
+let cur = 'A', sel = null, anno = false;
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;');
+
+function pill(t, c, big){
+  return `<span class="pill ${PILL_CLS[c]}${big?' p-big':''}"><i></i>${esc(t)}</span>`;
+}
+
+/* ---------- 左列表 ---------- */
+function renderList(st){
+  const rows = st.rows.map(r => {
+    const on = r.id === (sel || st.sel) ? ' on' : '';
+    return `<div class="row${on}" data-row="${r.id}">
+      <span class="ico">${ICON[r.id]}</span>
+      <span class="txt"><div class="nm">${esc(r.name)}</div>
+        <div class="ver mono">${esc(r.ver)}</div></span>
+      ${pill(r.pill[0], r.pill[1])}
+    </div>`;
+  }).join('');
+  $('list').innerHTML = `<div class="box">${rows}</div>
+    <div class="note">GM 模块随主程序发布，不单独占一行</div>`;
+  $('list').querySelectorAll('.row').forEach(el => {
+    el.onclick = () => { sel = el.dataset.row; paint(); };
+  });
+}
+
+/* ---------- 右面板 ---------- */
+function renderPanel(st){
+  const id = sel || st.sel;
+  const p = (PANELS[cur] || {})[id];
+  if (!p) { $('panel').innerHTML = `<div class="sec">该组件在此状态下没有面板</div>`; return; }
+
+  const stats = p.stats.map(([k,v,mono]) =>
+    `<div class="stat"><div class="k">${esc(k)}</div>
+      <div class="v${mono?' mono':''}">${esc(v)}</div></div>`).join('');
+
+  let acts = '';
+  if (p.primary) acts += `<button class="btn b-pri">${esc(p.primary)}</button>`;
+  // 禁用态不用实心主色（会读成「能点」）：降为描边+半透明
+  if (p.primaryDisabled) acts += `<button class="btn b-sec" disabled title="私服客户端正在更新，完成后可操作">${esc(p.primaryDisabled)}</button>`;
+  (p.secondary || []).forEach(t => acts += `<button class="btn b-sec"${p.primaryDisabled?' disabled':''}>${esc(t)}</button>`);
+  if ((p.more||[]).length) {
+    const items = p.more.map(t => `<div class="${/重装|重新安装|回滚|清理|恢复/.test(t)?'danger':''}">${esc(t)}</div>`).join('');
+    acts += `<span class="more" id="moreBox"><button class="btn b-gho" id="moreBtn">更多 ▾</button>
+      <div class="menu">${items}<hr><div aria-disabled="true">（危险动作均二次确认）</div></div></span>`;
+  }
+  if (id === st.sel && st.dock && st.dock.mode === 'busy' && !p.hint) {
+    acts += `<span class="tip">该组件正在更新，进度见底部</span>`;
+  }
+
+  const d = p.detail || {};
+  const known = Object.entries(d.blocks || {}).length;
+  const pathRow = `<div class="line"><div class="k">安装位置</div><div class="val">
+      <div class="path">${d.pathOk===false?'<span style="color:var(--warn)">⚠</span>':''}<u>${esc(d.path||'—')}</u>
+      ${d.pathOk===false?'':'<span class="op">打开</span>'}</div>
+      ${d.pathNote?`<div class="k" style="width:auto;padding-top:3px">${esc(d.pathNote)}</div>`:''}
+    </div></div>`;
+  const blocks = (d.blocks || []).map(([k,v]) =>
+    `<div class="line"><div class="k">${esc(k)}</div><div class="val">${esc(v)}</div></div>`).join('');
+
+  const diagHtml = d.diag ? `
+    <div class="diag">
+      <div class="title">网络通道（失败时出现，每行只回答「通不通」）</div>
+      ${d.diag.lines.map(([n,ok,txt]) =>
+        `<div class="ch ${ok}"><span class="nm">${esc(n)}</span><span class="mk">${esc(txt)}</span></div>`).join('')}
+      <div class="adv">${esc(d.diag.advice)}</div>
+    </div>` : '';
+
+  const hint = p.hint ? `<div class="hintline${p.hintBad?' bad':''}"><i></i><span>${esc(p.hint)}</span></div>` : '';
+
+  $('panel').innerHTML = `
+    <section class="sec hero" data-l="L1">
+      <div class="top"><span class="nm">${esc(p.name)}</span>${pill(p.pill[0], p.pill[1], true)}</div>
+      <div class="concl">${esc(p.concl)}</div>
+      <div class="meta">${esc(p.meta)}</div>
+    </section>
+
+    <section class="sec" data-l="L2">
+      <h3>关键数据<span class="ln"></span><span class="tag">L2 · 判据</span></h3>
+      <div class="stats">${stats}</div>
+    </section>
+
+    <section class="sec" data-l="L1">
+      <h3>操作<span class="ln"></span><span class="tag">≤1 主 + ≤2 描边 + 更多</span></h3>
+      <div class="acts">${acts}</div>
+      ${hint}
+    </section>
+
+    <section class="sec det" data-l="L3">
+      <h3>详情<span class="ln"></span><span class="tag">L3 · 排查时才看</span></h3>
+      ${pathRow}${blocks}
+      <div class="foot"><button class="btn b-gho">打开日志目录</button></div>
+      ${diagHtml}
+    </section>`;
+
+  const mb = $('moreBtn');
+  if (mb) {
+    mb.onclick = e => { e.stopPropagation(); $('moreBox').classList.toggle('open'); };
+    document.addEventListener('click', () => $('moreBox') && $('moreBox').classList.remove('open'), { once:true });
+  }
+}
+
+/* ---------- dock ---------- */
+function renderDock(st){
+  const d = st.dock;
+  if (!d) { $('dockWrap').innerHTML = ''; return; }
+  if (d.mode === 'busy') {
+    $('dockWrap').innerHTML = `
+      <div class="dock busy">
+        <div class="l1">${esc(d.name)}<span class="st">· ${esc(d.phase)}</span>
+          ${st.dock.others ? `<span class="cnt mono">另 ${st.dock.others} 个任务在跑</span>` : ''}</div>
+        <div class="bar"><i style="width:${d.pct}%"></i></div>
+        <div class="l2"><span class="num mono">已下 ${d.done} / ${d.total} MB · ${d.speed} · ${d.eta}</span>
+          <button class="btn b-gho cancel">取消</button></div>
+      </div>`;
+  } else {
+    $('dockWrap').innerHTML = `<div class="dock idle">
+        <span>${esc(d.text)}</span>
+        <button class="btn b-gho g">日志</button>
+      </div>`;
+  }
+}
+
+function renderCaption(st){
+  const li = (st.notes||[]).map(n => `<li>${n}</li>`).join('');
+  $('caption').innerHTML = `${st.caption}${li?`<ul>${li}</ul>`:''}`;
+}
+
+function paint(){
+  const st = STATES[cur];
+  if (!sel) sel = st.sel;
+  renderList(st);
+  renderPanel(st);
+  renderDock(st);
+  renderCaption(st);
+  $('stamp').textContent = st.stamp || '';
+  document.body.classList.toggle('anno', anno);
+}
+
+/* ---------- 工具条 ---------- */
+function buildToolbar(){
+  $('states').innerHTML = Object.keys(STATES).map(k =>
+    `<button class="tb${k===cur?' on':''}" data-state="${k}">${k}</button>`).join('');
+  $('states').querySelectorAll('.tb').forEach(b => b.onclick = () => {
+    cur = b.dataset.state; sel = null;
+    $('states').querySelectorAll('.tb').forEach(x => x.classList.toggle('on', x === b));
+    paint();
+  });
+}
+
+document.querySelectorAll('[data-theme-btn]').forEach(b => b.onclick = () => {
+  document.documentElement.dataset.theme = b.dataset.themeBtn;
+  document.querySelectorAll('[data-theme-btn]').forEach(x => x.classList.toggle('on', x === b));
+});
+
+$('annoBtn').onclick = () => {
+  anno = !anno;
+  $('annoBtn').classList.toggle('on', anno);
+  $('annoBtn').textContent = anno ? '隐藏标注' : '显示 L1/L2/L3';
+  paint();
+};
+
+$('w1280').onclick = () => {
+  $('frame').classList.remove('narrow');
+  $('w1280').classList.add('on'); $('w1100').classList.remove('on');
+};
+$('w1100').onclick = () => {
+  $('frame').classList.add('narrow');
+  $('w1100').classList.add('on'); $('w1280').classList.remove('on');
+};
+
+buildToolbar();
+
+/* 可分享的直达链接：?s=C&t=light&a=1&w=1100 */
+(function initFromQuery(){
+  const q = new URLSearchParams(location.search);
+  const s = (q.get('s') || '').toUpperCase();
+  if (STATES[s]) { cur = s; sel = null; $('states').querySelectorAll('.tb').forEach(x => x.classList.toggle('on', x.dataset.state === s)); }
+  if (q.get('t') === 'light') {
+    document.documentElement.dataset.theme = 'light';
+    document.querySelectorAll('[data-theme-btn]').forEach(x => x.classList.toggle('on', x.dataset.themeBtn === 'light'));
+  }
+  if (q.get('a') === '1') {
+    anno = true; $('annoBtn').classList.add('on'); $('annoBtn').textContent = '隐藏标注';
+  }
+  if (q.get('w') === '1100') {
+    $('frame').classList.add('narrow'); $('w1100').classList.add('on'); $('w1280').classList.remove('on');
+  }
+})();
+
+paint();
+</script>
+</body>
+</html>

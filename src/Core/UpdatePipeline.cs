@@ -101,7 +101,7 @@ public sealed class UpdatePipeline
     // 总进度权重，和 7 个步骤一一对应，合计 100
     static readonly int[] Weights = { 20, 10, 30, 10, 15, 10, 5 };
 
-    static readonly HttpClient Http = new() { Timeout = TimeSpan.FromMinutes(30) };
+    static readonly HttpClient Http = new(NetProxy.Handler()) { Timeout = TimeSpan.FromMinutes(30) };
 
     static readonly Regex Ansi = new(@"\x1B\[[0-9;?]*[ -/]*[@-~]", RegexOptions.Compiled);
 

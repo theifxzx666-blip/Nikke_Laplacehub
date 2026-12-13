@@ -163,6 +163,13 @@ public sealed class AppConfig
     /// 只作用于更新检查，不接管系统代理，也不影响本机管理接口（回环地址一律绕过）。
     /// </summary>
     public string ProxyUrl { get; set; } = "";
+
+    /// <summary>
+    /// 额外「不走代理」的宿主（大小写不敏感，支持子域）。留空即可——国内镜像（ghfast.top / gh-proxy.com /
+    /// ghproxy.net / gitee / jsdelivr 等）与回环、内网地址已由 <see cref="NetProxy"/> 内置放行。
+    /// 只在自建镜像域名不在内置名单里时才需要补，例如 <c>my-mirror.example</c>。
+    /// </summary>
+    public string[] ProxyBypassHosts { get; set; } = Array.Empty<string>();
     public string GmUser { get; set; } = "";
     public string GmPassword { get; set; } = "";
     public bool GmRemember { get; set; } = true;

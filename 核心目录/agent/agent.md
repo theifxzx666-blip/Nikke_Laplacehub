@@ -539,6 +539,7 @@ WinForms 那版仍留在 `02_工位\50_客户端运维\双服切换\`，作为�
 | CHG-20261213-45 | 客户端体验整改 批 4（深色可读 + 官服目录判据 + 细滑块） | ShellWindow / PlayerDataPage / GachaPage / ServerLogPage / EnvCheck / App.xaml | P0 | **已完成（11:20）** | 切主题重建页面 + 刷子全部改资源引用（深色不再「一片发白」）；侧栏分组/子项文字走 `TextPrimaryBrush`、子项右移 12px 显层级；`MenuRowButton` 模板补 `TextElement.Foreground`；`SmallButton` 改 WPF-UI Secondary；全局 Slider 样式 3px 轨道 / 14px 拇指；`EnvCheck` 官服路径改 `OfficialPaths.IsValid`（与体检同源）；150 测试绿、gate 通过 | 回退点：`RebuildPagesForTheme` 调用改回不调用、`EnvCheck` 恢复手拼路径、`App.xaml` 删 Slider 样式 | UI-03：按钮按主/修/危三组、进度区独立成单任务下载管理器（阶段/速率/剩余/取消，空闲只留一行摘要）；OPT-02：清单 60s 内存缓存 + 时间戳绕 CDN + ETag 条件请求，面板显式列出「清单版本/清单生成时间/上次检测」，服务端静态缓存加文件数与大小校验；146 测试绿、gate 通过、真机起窗正常 | 回退点：`UpdatePage.Downloads.cs` 整文件删除、`AddActions` 退回 `AddButtons`、`ClientManager.LoadManifestAsync` 去掉缓存参数 |
 | CHG-20261213-46 | 批 5/6 部分（体检窗口主题化 + 设置页重排） | CheckReportWindow / SettingsView / ThemeService / App.xaml | P1 | **已完成（11:25）** | 新增 `WindowBg` 令牌（独立窗口实色底）；体检窗口底色/表格/按钮全改资源引用 + 标题加图标 + WPF-UI Secondary；设置页顺序改为 路径→缓存→外观→账号→关于，`浏览`→`选取`，路径单击复制 | 回退点：`WindowBg` 令牌删除、`SettingsView.xaml` 分组顺序恢复、`RedetectPaths` 文案 |
 | CHG-20261213-47 | 更新检查容错（UP-01/02）+ 版更看板改版方案 | Core/NetProxy · NetDiagnostics · Updates/ProxiedFileDownloader · UpdatePage.Self · App | P0 | **已完成（12:10）** | 根因是 Velopack 的 `GithubSource` 自建 HttpClient 不吃代理，本机直连 github.com:443 必超时；新增 NetProxy（配置→环境变量→本机 7897/7890/10809/1080）+ 代理感知 IFileDownloader + 失败时 5 条通道实测与一句下一步 + `UnobservedTaskException.SetObserved()`；新增 `--net-check` 诊断入口；161 测试绿、gate 通过、安装布局实测 installed=True latest=1.40.8 | 回退点：VelopackUpdateService 恢复裸 GithubSource、App 恢复 WriteCrash("Task")、删 NetProxy/NetDiagnostics |
+| CHG-20261213-48 | 版更看板原型 + 大包下载通道分流 + 未登记目录归档 | Core/NetProxy · ClientManager · ServerPackageManager · UpdatePipeline · SelfUpdater · SelfUpdateMirrors · AppConfig · 核心目录/原型_版更看板_v1_20261213.html | P0 | **已完成（12:35）** | ① 原型：单文件 HTML 出 A~F 六图 + 深/浅 + L1/L2/L3 标注层 + 1280/1100 两档，`?s=C&t=light&a=1&w=1100` 可直达；② 大包：五处裸 HttpClient 改 `NetProxy.Handler()`，`DynamicWebProxy` 按宿主分流（github 走代理、ghfast/gh-proxy/ghproxy/gitee/jsdelivr 直连），新增 `AppConfig.ProxyBypassHosts`、下载日志多一行「出口 …」，177 测试绿；③ 归档：`EpinelPS-Dev`/`EpinelPS-Patched`（893 MB 上游克隆）与域级 `临时车间`（107 MB）移入 `03_归档`，`EpinelPS-运维` 迁到 `单机版处理\核心目录\方案文档\EpinelPS运维\`，`校验工位结构.py` 由 FATAL 转为通过 | 回退点：五处 HttpClient 恢复裸构造（回到只吃系统代理）、删 `ProxyBypassHosts`、原型文件可直接删；归档目录 `mv` 回原位即还原 |
 
 ### 普查方法备忘（下次直接复用）
 
@@ -1380,3 +1381,56 @@ DSH 侧把剩余待办收到只剩 B13（MVVM 切片）与 B14（签名/arm64）
 - **离线开关搬去设置页**，本页只在离线时出现一条 `InfoBar`；「打开更新日志」降到 §4 详情与 dock 空闲行。
 - **诊断块只在失败时出现**，正常页不变成「网络面板」。
 - 实施切 S1–S6：S1（容错，本次已做）→ S2 Header 降噪 → S3 列表卡行 → S4 四节面板 → S5 按钮整合 → S6 离线开关迁移。
+
+---
+
+## 2026-12-13 12:35 · 版更看板原型 + 大包下载分流 + 未登记目录归档（CHG-20261213-48）
+
+### ① 原型（方案 §7 交付清单落地）
+
+`核心目录\原型_版更看板_v1_20261213.html`，单文件零依赖。A~F 六张图按方案 §7 顺序：主态 / 需更新+下载中 / 检查失败+诊断 / 未安装空态 / 服务端可接管 / 任务中切组件。工具条可切深·浅（取值就是 §2.1 令牌）、L1/L2/L3 标注层、1280/1100 两档窗宽；`?s=…&t=…&a=1&w=1100` 可直接贴某一张给评审。
+
+- **画原型时改了三处口径**（已回写方案 §7.1）：禁用态不用实心主色（深色下仍读成「能点」）；「更多」里危险项标红字不标红底（红底跟「失败」抢注意力）；窄窗宁可 §4 露出半截也不删诊断行。
+- **验证姿势**：Chrome `--headless=new --screenshot` 逐图截图（`临时车间\proto\`），图里核「实心主按钮只有 1 个、四节顺序、pill 文案、dock 四段」。纯 HTML 不进 `dotnet`，不参与 gate。
+
+### ② 大包下载：按宿主分流，不是「全走代理」
+
+客户端 830 MB / 服务端 216 MB 原来各有自己的裸 `HttpClient`：只跟随系统代理，`NetProxy` 那套配置/环境变量/端口探测一律不吃。这次把五处（`ClientManager` 清单与分卷、`ServerPackageManager`、`UpdatePipeline`、`SelfUpdateDownloader`、`SelfUpdateMirrors` 的 2 秒测速）统一成 `NetProxy.Handler()`。
+
+关键在 `DynamicWebProxy.GetProxy(destination)` **按目的宿主**决定出口：
+
+| 宿主 | 出口 | 理由 |
+| :--- | :--- | :--- |
+| `github.com` / `objects.githubusercontent.com` | 代理（若可用） | 直连必超时，这是 12-13 那个根因 |
+| `ghfast.top` / `gh-proxy.com` / `ghproxy.net` | 直连 | 国内镜像再套代理 = 绕境外一圈，实测慢一个数量级 |
+| `gitee.com` / `jsdelivr.net` / 回环 / 内网 | 直连 | 同源；本地管理接口绝不能被代理绕 |
+| 自建镜像 | 配置 `ProxyBypassHosts` 或写在镜像模板里也能自动放行 | 免得每次换域名都要改代码 |
+
+- 下载日志多一行：`出口 直连（国内镜像，免代理）` / `出口 经代理 127.0.0.1:7897（本机代理）`。以后报「下得慢」先看这行，能立刻分清「代理没开」和「镜像挂了」。
+- `--net-check` 顺带打印三条样例路由（github / ghfast / gh-proxy），改完直接肉眼核。
+
+### ③ 未登记目录：两个归档、一个迁移
+
+`校验工位结构.py` 之前是 FATAL（形态表 vs 实际工位不符），连带根层白名单与路径体检全跑不到。四个目录这样处理：
+
+| 原目录 | 处置 | 依据 |
+| :--- | :--- | :--- |
+| `EpinelPS-Dev`（446 MB） | → `03_归档\2026-12-13_EpinelPS上游克隆\` | 上游整树克隆 + 12-11 的 Release 构建产物，`.gitignore` 早就点名不入库；真跑的服务端在 `F://[Game]Nikke_Local//EpinelPS` |
+| `EpinelPS-Patched`（447 MB） | 同上 | 同源打补丁副本；补丁做法在台账里，恢复成本可控 |
+| 域级 `临时车间`（107 MB） | → `03_归档\2026-12-13_域级临时车间\` | `临时车间` 是**工位内部**的按需目录，建在域层属层级错位；内容是 gh 便携包残留 / 会话转储 / 抓取缓存 |
+| `EpinelPS-运维`（5.7 MB） | **不归档**，迁到 `单机版处理\核心目录\方案文档\EpinelPS运维\` | 补丁台账 / 黄金路径回归清单 / 路由差异检查脚本是活资料，`.gitignore` 注释还在引用它 |
+
+归档目录都带 `README.md` 写清「为什么归档 / 怎么恢复」。`03_归档/` 本身整体在 `.gitignore` 第 74 行，搬进去不用再加规则；旧路径的 ignore 行保留，万一重新 clone 回原位仍不入库。
+
+### 踩坑
+
+- **`git mv` 之后再 `mv` 一层**：index 里留下「rename 到 A、worktree 已删 A」的 `RD` 状态，必须对**目标目录**再 `git add` 一次，否则提交后旧路径的文件真丢。本轮 9 个文件就是这么补的。
+- **Chrome 无头截图不接受相对路径 + 中文**：`--screenshot=临时车间/…` 直接报「系统找不到指定的路径」，要传 `F://…` 绝对路径，且 URL 里的中文要百分号编码。
+- **`核心目录\<自定义名>\` 会被体检警告**：标准名只有 `agent / 迭代记录 / 证据截图 / 方案文档 / 报告 / 历史脚本 / bot / Skills / 待定Skills`。所以 `EpinelPS运维` 放进了 `核心目录\方案文档\`，否则新增一条 warn。
+
+### 验证
+
+- `build -warnaserror` 0/0；`dotnet test` **177 通过**（新增 16 条 `NetProxy.IsBypassHost` 用例：镜像/内网/子域/自定义名单/空值）。
+- `--net-check` 实测：`route github = 经代理 127.0.0.1:58196（环境变量）`、`route ghfast = 直连（国内镜像，免代理）`、`route mirror = 直连（国内镜像，免代理）`。
+- 原型六图＋深/浅＋窄窗各截一张，均无重叠/截断（`临时车间\proto\`）。
+- `校验工位结构.py` 退出码 0、无 FATAL；`架构体检 --gate` 通过。

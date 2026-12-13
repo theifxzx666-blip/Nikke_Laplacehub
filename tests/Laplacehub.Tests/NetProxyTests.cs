@@ -111,4 +111,45 @@ public class NetProxyTests
         Assert.Contains("✘ 超时", lines[0]);
         Assert.Contains("✔ 200", lines[1]);
     }
+
+    // ---------------------------------------------------------------- 大包下载：通道级出口
+
+    [Theory]
+    [InlineData("github.com", false)]
+    [InlineData("objects.githubusercontent.com", false)]
+    [InlineData("ghfast.top", true)]
+    [InlineData("gh-proxy.com", true)]
+    [InlineData("ghproxy.net", true)]
+    [InlineData("gitee.com", true)]
+    [InlineData("cdn.jsdelivr.net", true)]
+    [InlineData("127.0.0.1", true)]
+    [InlineData("localhost", true)]
+    [InlineData("192.168.1.20", true)]
+    [InlineData("10.0.0.5", true)]
+    [InlineData("172.20.3.4", true)]
+    [InlineData("8.8.8.8", false)]
+    public void IsBypassHost_DomesticMirrorAndPrivateGoDirect(string host, bool bypass) =>
+        Assert.Equal(bypass, NetProxy.IsBypassHost(host));
+
+    [Fact]
+    public void IsBypassHost_SubdomainOfMirrorBypasses()
+    {
+        Assert.True(NetProxy.IsBypassHost("cn.ghfast.top"));
+        Assert.True(NetProxy.IsBypassHost("a.b.gh-proxy.com"));
+    }
+
+    [Fact]
+    public void IsBypassHost_CustomListAndWildcardEntry()
+    {
+        Assert.True(NetProxy.IsBypassHost("mirror.example.com", ["mirror.example.com"]));
+        Assert.True(NetProxy.IsBypassHost("x.mirror.example.com", ["*.mirror.example.com"]));
+        Assert.False(NetProxy.IsBypassHost("other.example.com", ["mirror.example.com"]));
+    }
+
+    [Fact]
+    public void IsBypassHost_EmptyHostIsDirect()
+    {
+        Assert.True(NetProxy.IsBypassHost(""));
+        Assert.True(NetProxy.IsBypassHost(null));
+    }
 }

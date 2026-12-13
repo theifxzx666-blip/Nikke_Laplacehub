@@ -80,7 +80,7 @@ public static class SelfUpdateMirrors
         Action<LauncherLogLevel, string, string, string>? log,
         CancellationToken ct)
     {
-        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(6) };
+        using var http = new HttpClient(NetProxy.Handler()) { Timeout = TimeSpan.FromSeconds(6) };
         http.DefaultRequestHeaders.UserAgent.ParseAdd("Laplacehub-SelfUpdate/1.18");
         var tasks = channels.Select(c => ProbeOneAsync(http, c, log, ct)).ToArray();
         return (await Task.WhenAll(tasks).ConfigureAwait(false)).ToList();

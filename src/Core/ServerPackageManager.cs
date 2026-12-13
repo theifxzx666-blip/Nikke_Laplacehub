@@ -43,7 +43,7 @@ public static class ServerPackageManager
         "myCA.pem", "myCA.pfx"
     };
 
-    static readonly HttpClient Http = new() { Timeout = TimeSpan.FromMinutes(30) };
+    static readonly HttpClient Http = new(NetProxy.Handler()) { Timeout = TimeSpan.FromMinutes(30) };
     static readonly JsonSerializerOptions JsonOpt = new() { PropertyNameCaseInsensitive = true };
 
     /// <summary>服务端目录；没配置时返回空串（不再兜底到某台机器的盘符）。</summary>
