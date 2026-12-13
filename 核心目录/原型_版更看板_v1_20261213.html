@@ -425,7 +425,7 @@ const STATES = {
     rows:[
       { id:'app', name:'Laplacehub', ver:'1.40.8', pill:['已是最新','ok'] },
       { id:'client', name:'私服客户端', ver:'154.8.6', pill:['已是最新','ok'] },
-      { id:'server', name:'EpinelPS 服务端', ver:'F:\\[Game]Nikke_Local\\EpinelPS', pill:['外部安装（可接管）','warn'] }
+      { id:'server', name:'EpinelPS 服务端', ver:'154.8.6 · 外部目录', pill:['外部安装（可接管）','warn','可接管'] }
     ],
     sel:'server',
     dock:{ mode:'idle', text:'上次 11:46 服务端 检查 · 已完成 · 用时 1 秒' },
@@ -665,7 +665,7 @@ function renderList(st){
       <span class="ico">${ICON[r.id]}</span>
       <span class="txt"><div class="nm">${esc(r.name)}</div>
         <div class="ver mono">${esc(r.ver)}</div></span>
-      ${pill(r.pill[0], r.pill[1])}
+      ${pill(r.pill[2] || r.pill[0], r.pill[1])}
     </div>`;
   }).join('');
   $('list').innerHTML = `<div class="box">${rows}</div>
