@@ -7,7 +7,7 @@
 > 交接全文：`核心目录\方案_接手交接_v1_20261213.md`（会话 ID / 文件地图 / 门禁 / 待裁决 / 第一小时清单）
 
 - **版本**：csproj `<Version>` = **1.40.9**（未发布）；`<FileVersion>` 仍是 1.40.8.0，**发版前必须同步**。
-- **最新已发布**：v1.40.8（2026-12-13 05:35，Release 已上线）。
+- **最新已发布**：v1.40.9（2026-12-13 15:12，Release 已上线）。
 - **HEAD**：工位仓 `93cf5d9`（版更看板改版落地 UV-01~04）；根仓 `aa83a08`。
 - **门禁**：`dotnet build src\Laplacehub.sln -c Release -warnaserror`（0/0）→ `dotnet test`（182）→ `python 核心目录\工具\架构体检.py --gate`（[GATE] 通过）。
 - **还剩什么**：路线图 P0/P1/P2 全结项；只剩「发 v1.40.9」与「大包下载实测」，都不是开发任务。
@@ -561,6 +561,7 @@ WinForms 那版仍留在 `02_工位\50_客户端运维\双服切换\`，作为�
 | CHG-20261213-49 | 版更看板改版落地（UV-01~04 = S2–S6） | Views/UpdatePage.cs · UpdatePage.Ui.cs · UpdatePage.Client.cs · UpdatePage.Self.cs · UpdatePage.Server.cs · Core/StatusPresenter.cs · Views/SettingsView.xaml(.cs) · Views/ShellWindow.xaml.cs · Core/Updates/VelopackUpdateService.cs | P0 | **已完成（13:30）** | ① S6 离线开关迁设置页「数据与缓存」（前置，否则 header 删不掉）；② S2 header 降噪 + 离线 InfoBar；③ S3 左列表 64px 卡行 + 描边淡底选中；④ S4 右面板四节（结论/关键数据/操作/详情）+ PathRow 单行；⑤ S5 按钮「≤1 主 + ≤2 描边 + 更多▾」，新增 `Ghost` 分组与 `ShortChip` 短文案；182 测试绿（+5）、gate 通过 | 回退点：`UpdatePage.Ui` 单文件可整体回旧版；S6 只删设置页那行 + 恢复本页勾选框 |
 | CHG-20261213-50 | 交接整理：契约 / 记忆 / 台账对齐 | AGENTS.md · agent.md · PROJECT_STATUS.md · 新建 `方案_接手交接_v1_20261213.md` | P1 | **已完成（13:40）** | ① 交接文档给出两条会话 ID 与文件路径（本会话 `259d44ab-…` jsonl；DSH `session-fb7d5ab2-…` zstd + 解压命令）、职责边界、文件地图、门禁、六条坑、待裁决 6 项、第一小时清单；② `AGENTS.md` 新增「协作分工」「交接入口」，版本行改 1.40.9 并标注 `FileVersion` 未跟上；③ `agent.md` 顶部加「零、接手先读」，§四待办按路线图改真；④ 根台账 Laplacehub 行记到 12-13、§六·B 条数 2→0、合计 55→53 | 纯文档，回退=删交接文档 + 还原四处文字；无代码依赖 |
 | CHG-20261213-51 | 三资源接入 Gitee 国内直连源（清单多源 + 分卷换源 + 自更新清单） | Core/MirrorRules.cs(新) · ClientManager · ServerPackageManager · SelfUpdateCheck · RemoteText · NetProxy · SelfUpdateMirrors · AppConfig · tests/ManifestSourcesTests.cs(新) · MirrorRulesTests.cs(新) · scripts/打包客户端.ps1 · 上传Gitee.ps1 · 发布.ps1 · 上传清单.ps1(新) · 三份清单 | P0 | **已完成（12-13 收尾）** | ① `MirrorRules` 规则式换源：base/files/patches **与每一个分卷**都按 from→to 展开候选源（此前 `DownloadPartsAsync` 只传 `part.Url`，分卷是单点；`ServerManifest.Mirrors` 声明了从没被读过）；② 三份清单多源候选：国内 raw 在前、GitHub 兜底，多源都取**按版本取最高**（先成功即返回会让滞后副本误报「已是最新」）；③ 自更新清单同病同治——`SelfManifestUrls` 指 gitee raw 固定路径，两阶段取源（权威对取高版本→两个都挂才用 ghfast/gh-proxy），单源 5s、抬版本探测 4s，因为自更新页只有 15s 总预算；④ `RemoteTextLoader.StripBom`：清单带 BOM 会让 `JsonSerializer` 直接抛；⑤ `DomesticHosts` 补 giteeusercontent；通道名 gitee 直连；⑥ 发布流程自动同步包+清单（缺 token 黄字给补发命令）。实测：15 条 Gitee 直链逐条 HEAD 200 且 `Content-Length` 与清单 `size` 逐字节一致（客户端 9 卷 / 服务端 3 卷 / 工作台 72,475,023），raw 清单回读 3729/1606/1736 B 一致；build 0/0、201 测试绿、gate 通过 | 回退：删 MirrorRules 与两个新字段（`ClientManifestUrls`/`ServerManifestUrls`/`SelfManifestUrls` 置空即恢复单源）、自更新 `LoadAsync` 回到「primary+前缀镜像」、删 上传清单.ps1 |
+| CHG-20261213-52 | v1.40.9 发布（Release 已上线，Latest） | CHANGELOG · agent.md · 20_交付/velopack-1.40.9 | P0 | **已完成（15:12）** | tag `v1.40.9` 非草稿，8 个资产：zip 72,554,899 B / sha256 `1976296d…`；Setup 83,480,486；Portable 75,569,752；full 75,768,230；**delta 1,261,480 B（1.40.8 → 1.40.9，0005 patched / 0264 unchanged）**；`releases.win.json` / `assets.win.json`；Gitee `nikke_laplacehub` release id 1445998 同包 69.2 MB，raw `manifests/manifest.json` 已覆盖为 1.40.9（回读 1,904 B 一致）；GitHub `releases/latest/download/manifest.json` 已指向 1.40.9，mirrors 首位是 Gitee；15 条直链复验全 200 | 回退：`gh release delete v1.40.9` + Gitee 删该发行版 + raw 清单回退到上一版 |
 
 ### 普查方法备忘（下次直接复用）
 
