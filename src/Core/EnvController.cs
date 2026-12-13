@@ -459,7 +459,8 @@ public static class EnvController
     {
         if (tail.Contains("no such table", StringComparison.OrdinalIgnoreCase))
             return "原因：服务端数据库 epinelps.db 缺表（未初始化或旧版本残留）。\r\n" +
-                   "处理：工作台点「修复」重装一次服务端即可；db.json 会保留，进度不丢。";
+                   "处理：版更管理 → EpinelPS → 更多 → 重新安装（db.json 会保留，进度不丢）；" +
+                   "若目录里的 epinelps.db 是 0 字节，先删掉它再重装。";
         if (tail.Contains("gamecommon.json does not exist", StringComparison.OrdinalIgnoreCase))
             return "原因：服务端目录缺 gamecommon.json（包不完整）。处理：重装服务端。";
         if (tail.Contains("already running", StringComparison.OrdinalIgnoreCase))

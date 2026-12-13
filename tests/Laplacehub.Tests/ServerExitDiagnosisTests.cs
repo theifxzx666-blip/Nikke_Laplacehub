@@ -23,7 +23,7 @@ public class ServerExitDiagnosisTests
         var text = EnvController.DiagnoseExit(MissingTable);
 
         Assert.Contains("epinelps.db", text);
-        Assert.Contains("修复", text);
+        Assert.Contains("重新安装", text);
         Assert.Contains("db.json", text);          // 要让用户知道进度不会丢
     }
 

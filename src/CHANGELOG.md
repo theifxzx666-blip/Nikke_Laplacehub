@@ -43,7 +43,7 @@
   sha256 `8750b7ad…`；Gitee `nikke_-epine-ips` release 154.8.6 三个分卷重传（附件 id 4127177/4127213/4127292），
   GitHub `server-154.8.6` 同名覆盖；Gitee raw `manifests/server-manifest.json` 同步。
 - **老装机要点一次「修复」**：包版本仍是 `154.8.6`（`ServerPackageManager.CheckAsync` 只比版本号），
-  已崩的机器点「玩私服」不会自动重下 216 MB。这是故意不升版：升了会让所有正常用户白下 216 MB。
+  已崩的机器光点「玩私服」不会自动重下 216 MB。这是故意不升版：升了会让所有正常用户白下 216 MB。
 
 ### 日志与提示的连带修正
 
