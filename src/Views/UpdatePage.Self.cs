@@ -22,7 +22,9 @@ public sealed partial class UpdatePage
             if (_velo.Error is { } verr)
             {
                 SetItemStatus(Comp.Self, "检查失败", Color.FromRgb(214, 84, 84));
-                AppServices.Log.Warn("Velopack 检查失败：" + verr);
+                // Service 自己已经记过 UPD-7002 了。这里再 Warn 一次等于同一次失败进两条日志
+                // （第二条还被兜底成 LOG-0100），看日志的人会以为是两次事故。
+                AppServices.Log.Info("Velopack 检查失败（详情见上一条 UPD-7002）：" + verr, "velopack check failed");
             }
             else
             {

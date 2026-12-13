@@ -20,6 +20,7 @@
 - **导出的服务端日志时间线是假的**：`ExtractTime` 拿整行找 `h:mm:ss`，响应体里的 `"2026-12-03T00:00:00Z"` 会命中，于是某行显示 `00:00:00`；找不到又退回 `DateTime.Now`，导致 200 行里所有响应体续行都显示「导出那一刻」。改为只在行首 24 字符内找，没有时间戳就留空（表格、纯文本、CSV 三处统一），新增 4 条回归测试。
 - **未观察的 Task 异常终于能定位**：`AggregateException.Message` 永远是「A Task's exception(s) were not observed…」，12-13 的日志里有 10 条这种，等于白记。改为 Flatten 后取第一条真实异常 + 栈顶一行。
 - **服务端退出不再每次都刷警告**：主动结束也会 `exit -1`。新增 `ServerProcess.LastStopAt`，10 秒内我们自己动过手就记信息「按请求结束」，真崩溃才 Warn。
+- **同一次 Velopack 失败只记一条**：Service 记 `UPD-7002`，版更页又 Warn 一遍且没带码，被兜底成 `LOG-0100` —— 三分钟里五次失败看着像十次事故。第二条降为信息并注明「详情见上一条」。
 - **一键体检被取消后不再记「成功」**：关窗会 `JobManager.Cancel(JobKind.Check)`，但 `ReloadAsync` 不接受 token，检查照样跑完并写 `OpLog.Add(..., true)` —— 于是 `jobs.json` 说 Canceled/0%，`ops.json` 说 成功。现在关窗即标记，异步段结束时不再记账。
 
 
