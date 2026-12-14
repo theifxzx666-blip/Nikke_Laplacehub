@@ -1,10 +1,43 @@
 # 更新日志
 
+## 1.40.16（测试）
+
+- 首轮状态探测与启动路径恢复移到后台，首轮完成后开放游戏启动。
+- 重新扫描优先核对有效配置，显示逐项结果。版本更新提供固定的补丁入口与三项回读数量。
+
 ## 1.40.15 — 2026-12-14（未发布）
+
+### 私服启动弹「系统错误」：hosts 漏了 SDK 配置域名（CHG-20261214-88）
+
+> 22:37 起每次启动都停在启动页弹窗。23:05 用 `Player.log` 的 `GameNative` 链路定死：
+> `INTL-HTTPPost-10013` 的响应体是 `{"ret":23111202,"msg":"no matched config error( [match logic]no match )"}`，
+> 紧接着 `OnGameNativeSDKError {"code":101002}` → `View: None → SystemDialogBeforeInstall`。
+> 这段文本在 `EpinelPS.exe` 里**一次都没出现**（ASCII 与 UTF-16LE 都查过），所以响应来自线上。
+
+- **根因**：Level Infinite SDK 的 banner/远程配置里硬编码 `https://pass.levelinfinite.com/`，
+  它和 `intlgame.com` 不是一套域名，`DefaultHosts` 一直没收录；`levelinfinite.com` 解析到公网
+  `43.174.52.35`，SDK 的规则匹配请求直接打到官方，官方对私服这套 appid/key 回 `no matched config`。
+  之前能被掩盖是因为 SDK 把远程配置缓存在 `INTL\29080\NIKKE\*RemoteConfig`（12-11 22:45），缓存一过期就必现。
+- **修**：`DefaultHosts` 补 `pass.levelinfinite.com`、`levelinfinite.com`（`HealPrivateHosts` 会自动补进旧配置）。
+- **同时修代理判据**（`NetProxy.SystemProxyEnabled`）：原来 `CloudCdn.Resolve` 用 `NetProxy.Current()`
+  判「有代理就不钉 CDN」，而后者把「回环端口在监听」也算作有代理 —— 用户关掉 Clash 的系统代理后进程仍常驻，
+  于是 cloud 被交给 DNS，一旦缓存里留着旧黑洞记录就 `GetVersionAsync failed` → 同样是「系统错误」。
+  现在按 WinINET 的 `ProxyEnable`/`AutoConfigURL` 判，游戏只认这个。
+- 单测：域名断言改成跟随模板（`Assert.Equal(AppConfig.DefaultHosts().Length, …)`），加 `pass` 域名断言；297 绿。
 
 > 1.40.14 上机实测反馈三连：勾「启动前测速」后 3 分钟没有反馈像卡死；
 > 测速日志只有两行，看不出做到哪一步了；私服开着代理下载资源却慢 —— 三件事都有实锤根因。
 > 下午追加一批：日志自动滚动 / 撤「最新一条」钉顶 / 删启动页注释 / 服务端窗口开关 / 工位 agent 错误记录。
+
+### 工作空间与补丁复核（CHG-20261214-87）
+
+- 首次只选工作空间，保留已识别的安装位置，下载后按需创建资源目录。
+- 更新页支持从当前清单下载补丁或导入匹配的 ZIP。补丁状态逐项回读，缺文件或校验失败会显示原因。
+- 验证覆盖空工作空间、嵌套安装、错误包、回环安装和引导窗口。
+
+### 修复路径识别后启动仍使用旧目录（CHG-20261214-86）
+
+- 启动与开关写入读取最新配置，重启命中同一记忆根时保留已保存的客户端及服务端目录。 更新页读取新路径后清空旧检测结果，并立即重新检测。
 
 ### 多文件自包含变体下线：只发单文件（CHG-20261214-85）
 

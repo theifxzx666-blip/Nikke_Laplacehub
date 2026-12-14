@@ -338,6 +338,14 @@ public sealed class AppConfig
         "li-sg.intlgame.com",
         "data-aws-na.intlgame.com",
         "www.jupiterlauncher.com",
+        // Level Infinite SDK 的配置/规则下发域名。2026-12-14 23:0x 定位：
+        // hosts 漏了它 → SDK 的 `INTL-HTTPPost-10013` 直接打到线上 LI 服务器，
+        // 拿到 `{"ret":23111202,"msg":"no matched config error( [match logic]no match )"}`
+        // → `OnGameNativeSDKError {"code":101002}` → 启动页弹「系统错误」，游戏停在安装提示。
+        // SDK 的 banner/远程配置里硬编码 `https://pass.levelinfinite.com/`，与 intlgame 不是一套域名，
+        // 之前一直靠 SDK 本地缓存（INTL/29080/NIKKE/*RemoteConfig）掩盖，缓存一过期就复现。
+        "pass.levelinfinite.com",
+        "levelinfinite.com",
         // 私服 ResGetServerInfo 下发的 matchUrl，客户端进大厅后做匹配/共斗时用。
         // v1.40.11 及更早的模板漏了它：那台机器上它解析失败（NXDOMAIN），
         // 卡在 InitializeWorldRegistry → GetConfigInternalAsync，弹「无法连线到服务器」。

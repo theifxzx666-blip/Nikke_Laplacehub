@@ -35,8 +35,11 @@ public class PrivateHostsTemplateTests
     [Fact]
     public void DefaultTemplate_ContainsMatchDomain()
     {
-        Assert.Contains("global-match.nikke-kr.com", AppConfig.DefaultHosts());
-        Assert.Equal(14, AppConfig.DefaultHosts().Length);
+        var hosts = AppConfig.DefaultHosts();
+        Assert.Contains("global-match.nikke-kr.com", hosts);
+        // SDK 配置域名：漏了它 SDK 会直接打到线上 LI，返回 23111202 no matched config → 弹「系统错误」
+        Assert.Contains("pass.levelinfinite.com", hosts);
+        Assert.Equal(hosts.Distinct().Count(), hosts.Length);
     }
 
     [Fact]
@@ -46,7 +49,9 @@ public class PrivateHostsTemplateTests
         cfg.HealPrivateHosts();
 
         Assert.Contains("global-match.nikke-kr.com", cfg.PrivateHosts);
-        Assert.Equal(14, cfg.PrivateHosts.Length);
+        Assert.Contains("pass.levelinfinite.com", cfg.PrivateHosts);
+        // 数量跟着模板走，避免「加一个域名就挂两条测试」
+        Assert.Equal(AppConfig.DefaultHosts().Length, cfg.PrivateHosts.Length);
     }
 
     [Fact]

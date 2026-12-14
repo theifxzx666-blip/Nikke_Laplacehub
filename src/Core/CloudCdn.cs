@@ -178,14 +178,18 @@ public static class CloudCdn
         // probe 非空表示调用方在做离线判定（单测注入假结果），走下面确定性的老分支。
         if (probe is null && cfg.AutoPickCdn)
         {
-            // 先看本机有没有代理/加速器。有就**不钉** —— 这是私服与官服最容易踩反的一处：
-            // 钉了 IP，域名在本地就解析成固定地址，请求根本不进代理，加速器等于白开。
-            // 2026-12-13 同一台机同一份 18 MB 文件：钉 IP 直连 0.3 MB/s，走代理 4.9 MB/s（16 倍）。
-            // 28 GB 在 0.3 MB/s 下要 26 小时 —— 用户看到的就是「永远 4/7」。
-            var (proxy, proxySource) = NetProxy.Current();
-            if (proxy is not null && DnsReachable(Host))
+            // 先看「游戏会不会真的走代理」。判据是**系统代理开关**，不是「本机有代理进程」：
+            // 2026-12-14 实况 —— 用户关掉 Clash 的「系统代理」后 Clash 仍常驻、7897 仍监听，
+            // 旧的 NetProxy.Current() 继续报「本机代理」，于是 cloud 不钉 IP、交给 DNS；
+            // 一旦 DNS 缓存里还留着旧的（黑洞）记录，客户端 GetVersionAsync 就失败 → 弹「系统错误」。
+            // 游戏不是 HttpClient，只认 WinINET 系统代理，所以这里必须按 SystemProxyEnabled 判。
+            // 仍在系统代理开着的场景保留原设计：钉了 IP 请求就绕开代理，加速器白开
+            // （2026-12-13 实测同一份文件：钉 IP 直连 0.3 MB/s vs 走代理 4.9 MB/s）。
+            if (NetProxy.SystemProxyEnabled() && DnsReachable(Host))
                 return new CdnPin("", "proxy",
-                    $"本机有代理（{proxySource}）且 {Host} 解析可用 —— 不钉 IP，让它走代理");
+                    $"系统代理已开启且 {Host} 解析可用 —— 不钉 IP，让它走代理");
+
+            log?.Invoke($"  系统代理未开启 —— {Host} 钉 IP（不依赖 DNS，避免缓存里的黑洞记录）");
 
             // 这里**不测吞吐**，只测延迟 + 证书。两个原因：
             //   ① 这个域名的用途是「拿 pck 清单 / catalogue」，都是几百字节到几十 MB，延迟决定卡不卡；
