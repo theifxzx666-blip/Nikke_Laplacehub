@@ -14,8 +14,13 @@ public sealed partial class UpdatePage
     {
         if (LauncherState.OfflineMode) { SetItemStatus(Comp.Client, "离线", Color.FromRgb(138, 143, 152)); return; }
         SetItemStatus(Comp.Client, "检查中…", Color.FromRgb(226, 184, 86));
-        _client = await ClientManager.CheckAsync(_cfg, verify, CancellationToken.None, force);
-        _patch = _client.Manifest is null ? null : await ClientPatcher.CheckAsync(_cfg, _client.Manifest, CancellationToken.None);
+        var cfg = _cfg;
+        var client = await ClientManager.CheckAsync(cfg, verify, CancellationToken.None, force);
+        var patch = client.Manifest is null || !PathService.ClientConfigured(cfg)
+            ? null : await ClientPatcher.CheckAsync(cfg, client.Manifest, CancellationToken.None);
+        if (cfg.ClientRoot != _cfg.ClientRoot || cfg.ServerDir != _cfg.ServerDir) return;
+        _client = client;
+        _patch = patch;
         var item = StatusPresenter.ClientListItem(_client.Status);
         SetItemStatus(Comp.Client, item.Text, C(item.Tone));
         SetItemSub(Comp.Client, ClientVersionLine(_client));
@@ -81,18 +86,18 @@ public sealed partial class UpdatePage
             rootOk);
 
         // 补丁是「修复类」动作，不占 §3 主位：拆到详情里，看得见但不跟状态动作抢注意力。
-        var installed = st is not null && StatusPresenter.IsClientInstalled(st.Status);
+        var installed = PathService.ClientConfigured(_cfg);
         if (offline)
         {
             AddDetailLine(det, "客户端补丁", "离线未检查");
         }
         else if (!installed)
         {
-            AddDetailLine(det, "客户端补丁", "客户端未安装，无法打补丁");
+            AddDetailLine(det, "客户端补丁", @"未找到 sail_files\sail_version.dat，请核对上方路径");
         }
         else if (_patch is null)
         {
-            AddDetailLine(det, "客户端补丁", "待检查");
+            AddDetailLine(det, "客户端补丁", st?.Error ?? "待检查");
         }
         else
         {
@@ -101,17 +106,22 @@ public sealed partial class UpdatePage
             var sodium = ClientPatcher.DescribeSodium(_patch.SodiumSize);
             AddDetailLine(det, "sodium 库（必需）", _patch.SodiumApplied ? "已应用" : sodium + " · 未配对", _patch.SodiumApplied);
 
-            var patchRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(118, 6, 0, 0) };
-            patchRow.Children.Add(MakeGhostButton("一键打补丁", RunPatchAsync));
-            patchRow.Children.Add(MakeGhostButton("还原原文件", RestorePatchAsync, danger: true));
-            det.Body.Children.Add(patchRow);
+
         }
+
+        var patchCount = _patch is null ? "待复核" : $"{3 - ClientPatcher.Missing(_patch).Count}/3 项已就绪";
+        AddDetailLine(act, "客户端补丁", patchCount);
+        var patchRow = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(118, 6, 0, 0) };
+        patchRow.Children.Add(MakeGhostButton("云端补丁", () => RunPatchAsync(false)));
+        patchRow.Children.Add(MakeGhostButton("导入补丁包", () => RunPatchAsync(true)));
+        patchRow.Children.Add(MakeGhostButton("还原原文件", RestorePatchAsync, danger: true));
+        act.Body.Children.Add(patchRow);
 
         StartLogBlock(det);
         AddLogLine(offline ? "[UPD-0000] 离线模式：跳过联网检查（清单与上游版本都不请求）"
             : StatusPresenter.ClientLogLine(st));
         if (installed && _patch is { SodiumApplied: false })
-            AddLogLine("[UPD-6003] sodium 未配对：客户端能握手，但登录后第一批加密包会全部 500。点「一键打补丁」即可");
+            AddLogLine("[UPD-6003] sodium 未配对：客户端能握手，但登录后第一批加密包会全部 500。请检查服务端资源后重新应用补丁");
         if (installed && _patch?.Error is { Length: > 0 } pe) AddLogLine("[UPD-5000] 补丁包：" + pe);
         AddLogFooter(det);
     }
@@ -239,23 +249,54 @@ public sealed partial class UpdatePage
         RefreshPanel();
     }
 
-    async Task RunPatchAsync()
+    async Task RunPatchAsync(bool manual)
     {
-        if (_client?.Manifest is null) return;
-        if (!AppServices.Dialog.Confirm(Window.GetWindow(this), "补丁", "对当前客户端应用证书 CA 与 841 启动器补丁？")) return;
+        var owner = Window.GetWindow(this);
+        ReloadUpdateConfig();
+        if (!PathService.ClientConfigured(_cfg))
+        {
+            RefreshPanel();
+            AppServices.Dialog.Info(owner, "补丁", "请先在设置中选取已安装的私服客户端。");
+            return;
+        }
+        var cfg = _cfg;
+        string? archive = null;
+        if (manual)
+        {
+            var picker = new Microsoft.Win32.OpenFileDialog { Filter = "客户端补丁包 (*.zip)|*.zip" };
+            if (picker.ShowDialog(owner) != true) return;
+            archive = picker.FileName;
+        }
+        if (!AppServices.Dialog.Confirm(owner, "补丁", $"对以下客户端应用并复核三项补丁？\n{cfg.ClientRoot}")) return;
+        if (!JobManager.TryStart(JobKind.Check, "应用客户端补丁", out var job))
+        {
+            AppServices.Dialog.Info(owner, "补丁", "请等待当前任务完成。");
+            return;
+        }
         try
         {
-            var before = _patch;
-            await ClientManager.ApplyPatchesOnlyAsync(_cfg, _client.Manifest, (level, code, prefix, message) => AppServices.Log.Info($"{code} {message}"), CancellationToken.None);
-            _patch = await ClientPatcher.CheckAsync(_cfg, _client.Manifest, CancellationToken.None);
-            int n = 0; if (before?.CaApplied != true && _patch.CaApplied) n++; if (before?.LauncherApplied != true && _patch.LauncherApplied) n++;
-            AppServices.Dialog.Info(Window.GetWindow(this), "补丁", $"已应用 {n} 项补丁。");
+            _bottomLog.Text = "正在读取版本清单并校验补丁…";
+            var manifest = await ClientManager.LoadManifestAsync(cfg, job.Token);
+            archive ??= await ClientManager.DownloadPatchArchiveAsync(manifest, job.Token);
+            var before = await Task.Run(() => ClientManager.GetPatchStatusAsync(cfg, manifest, null, job.Token, archive), job.Token);
+            await Task.Run(() => ClientManager.ApplyPatchesOnlyAsync(cfg, manifest,
+                (level, code, prefix, message) => AppServices.Log.Info($"{code} {message}"), job.Token, archive), job.Token);
+            _bottomLog.Text = "正在复核客户端文件…";
+            var result = await Task.Run(() => ClientManager.GetPatchStatusAsync(cfg, manifest, null, job.Token, archive), job.Token);
+            if (cfg.ClientRoot == _cfg.ClientRoot) _patch = result;
             RefreshPanel();
+            if (result.Error is not null || !ClientPatcher.AllApplied(result))
+                throw new InvalidDataException(result.Error ?? "未通过复核：" + string.Join("、", ClientPatcher.Missing(result)));
+            _bottomLog.Text = "补丁复核通过";
+            AppServices.Dialog.Info(owner, "补丁", $"3/3 项已就绪，本次新增就绪 {ClientPatcher.Missing(before).Count} 项。\n目标：{cfg.ClientRoot}\n请退出游戏后从工作台重新启动再验证。");
         }
         catch (Exception ex)
         {
-            AppServices.Dialog.Error(Window.GetWindow(this), "补丁", "打补丁失败：" + ex.Message);
+            _bottomLog.Text = "补丁未完成：" + ex.Message;
+            AppServices.Log.Warn(_bottomLog.Text);
+            AppServices.Dialog.Error(owner, "补丁", _bottomLog.Text);
         }
+        finally { job.Dispose(); }
     }
 
     async Task RestorePatchAsync()
@@ -275,14 +316,22 @@ public sealed partial class UpdatePage
 
     (string Text, string Dir) LocalPatchSet()
     {
+        // 查找顺序必须与 UpdatePipeline.FindPatchScript 一致：补丁由发布包带到
+        // 「程序目录\补丁」，旧布局才是 <私服根>\双服切换\补丁。
+        // 以前只找后者，于是包里明明带着 9 个补丁，版更管理仍报「未找到」，
+        // 用户以为「补丁资源没下发」，实际是这里找错了地方。
         var candidates = new List<string>();
+        candidates.Add(Path.Combine(AppContext.BaseDirectory, "补丁"));
         if (_cfg.PrivateRoot is not null) candidates.Add(Path.Combine(_cfg.PrivateRoot, "双服切换", "补丁"));
         if (_cfg.ServerDir is not null) candidates.Add(Path.Combine(_cfg.ServerDir, "..", "双服切换", "补丁"));
-        var dir = candidates.FirstOrDefault(Directory.Exists) ?? (candidates.Count > 0 ? candidates[0] : "");
+        var dir = candidates.FirstOrDefault(Directory.Exists) ?? candidates[0];
         if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir)) return ("未找到", dir);
+
         var patches = Directory.GetFiles(dir, "*.patch").OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToList();
-        if (patches.Count == 0) return ("0 个", dir);
+        // 只有 .patch 没有脚本 = 一键更新仍然跑不了（UPD-2002）。状态里必须说出来，不能报「9 个」就完事。
+        var apply = File.Exists(Path.Combine(dir, "apply-patches.ps1")) ? "" : " · 缺 apply-patches.ps1";
+        if (patches.Count == 0) return ("0 个" + apply, dir);
         var last = Path.GetFileName(patches[^1]);
-        return ($"01~{patches.Count:00} · {patches.Count} 个（最后：{last}）", dir);
+        return ($"01~{patches.Count:00} · {patches.Count} 个（最后：{last}）" + apply, dir);
     }
 }

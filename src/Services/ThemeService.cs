@@ -39,7 +39,11 @@ public static class ThemeService
 
     public static void Apply(string? mode)
     {
-        string m = mode is Light or System ? mode : Dark;
+        // 忽略大小写与首尾空白：配置/环境变量里 "light"、"LIGHT" 都要认
+        string t = mode?.Trim() ?? "";
+        string m = string.Equals(t, Light, StringComparison.OrdinalIgnoreCase) ? Light
+                 : string.Equals(t, System, StringComparison.OrdinalIgnoreCase) ? System
+                 : Dark;
         bool dark = m switch
         {
             Light => false,
@@ -135,6 +139,14 @@ public static class ThemeService
         res["AccentFillColorSecondaryBrush"] = Brush(dark ? "#3A8BDF" : "#115EA3");
         res["AccentFillColorTertiaryBrush"] = Brush(dark ? "#266DB8" : "#0C5394");
         res["AccentTextFillColorPrimaryBrush"] = Brush("#FFFFFF");
+
+        // Appearance="Primary" 的 ui:Button 走的是 AccentButton* 系列（4.3 源码 Button.xaml
+        // PRIMARY trigger），同样跟随系统强调色——只覆盖上面的 FillColor 系列按钮仍是灰砖。
+        res["AccentButtonBackground"] = Brush(dark ? "#2E7DD1" : "#0F6CBD");
+        res["AccentButtonBackgroundPointerOver"] = Brush(dark ? "#3A8BDF" : "#115EA3");
+        res["AccentButtonBackgroundPressed"] = Brush(dark ? "#266DB8" : "#0C5394");
+        res["AccentButtonForeground"] = Brush("#FFFFFF");
+        res["AccentButtonForegroundPointerOver"] = Brush("#FFFFFF");
     }
 
     private static SolidColorBrush Brush(string hex)

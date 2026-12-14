@@ -33,6 +33,17 @@ public sealed record RemoteText(
 /// </summary>
 public static class RemoteTextLoader
 {
+    /// <summary>
+    /// 去掉 JSON 文本开头的 BOM。
+    ///
+    /// Gitee raw 上的副本可能是带 BOM 写出的（本地交付文件就是这么存的），而
+    /// <c>HttpContent.ReadAsStringAsync</c> 会不会吃掉 BOM 取决于运行时版本——
+    /// <c>JsonSerializer</c> 见到 U+FEFF 则会直接抛 <c>JsonException</c>。
+    /// 与其赌运行时行为，不如统一在解析前削掉。
+    /// </summary>
+    public static string StripBom(string? text) =>
+        string.IsNullOrEmpty(text) ? "" : text.TrimStart('\uFEFF');
+
     /// <summary>给 http(s) URL 加时间戳；本地 file:// 与非法 URL 原样返回。</summary>
     public static string WithCacheBuster(string url, DateTimeOffset now)
     {

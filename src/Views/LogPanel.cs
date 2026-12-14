@@ -28,18 +28,29 @@ public sealed class LogPanel : UserControl
     readonly ObservableCollection<LogEntry> _metricRows = [];
     readonly ObservableCollection<OpRow> _opRows = [];
     readonly DispatcherTimer _timer;
+    int _dbNoiseSuppressed;                     // 被折叠的 SQL 噪音行数
 
     public LogPanel(bool compact = false)
     {
         _compact = compact;
 
         _run.ItemsSource = AppServices.Log.Entries;
-        _server.ItemsSource = _serverRows;
         _ops.ItemsSource = _opRows;
         _metrics.ItemsSource = _metricRows;
 
+        // 2026-12-14 反馈：日志要「实时跟随最新」。运行日志在集合变化时粘底 —— 只有
+        // 用户本来就停在最底部（或刚打开）才自动滚，往上翻阅历史时不抢滚动条。
+        // Entries 的增删都在 UI 线程上（LogService.Write 已调度），这里不用再 Dispatcher。
+        AppServices.Log.Entries.CollectionChanged += (_, _) => StickyScroll(_run);
+
+        // 服务端日志页：EF 的 SQL 噪音在展示层折叠。
+        // 2026-12-14 反馈：撤掉「最新一条」钉顶框 —— 表格本身就粘底跟最新，钉顶纯属重复占地。
+        var serverPane = new DockPanel();
+        serverPane.Children.Add(_server);
+        _server.ItemsSource = _serverRows;
+
         _tabs.Items.Add(Tab("运行日志", _run));
-        _tabs.Items.Add(Tab("服务端日志", _server));
+        _tabs.Items.Add(Tab("服务端日志", serverPane));
         _tabs.Items.Add(Tab("操作记录", _ops));
         _tabs.Items.Add(Tab("运行指标", _metrics));
         _tabs.SelectedIndex = 0;
@@ -68,8 +79,9 @@ public sealed class LogPanel : UserControl
 
         var tools = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         tools.Children.Add(MiniButton("复制", CopyCurrent));
-        tools.Children.Add(MiniButton("导出日志", ExportCurrent));
-        tools.Children.Add(MiniButton("导出诊断包", ExportDiagnostics));
+        // 2026-12-14 反馈：以前「导出日志」只导当前 Tab 的内存片段（服务端页 200 行封顶），
+        // 「导出诊断包」又是另一个按钮 —— 合并成一个：打包就是全量日志文件 + 诊断信息。
+        tools.Children.Add(MiniButton("打包日志与诊断", ExportDiagnostics));
         tools.Children.Add(MiniButton("打开日志目录", () => OpenFolder(ConfigStore.LogDir)));
         tools.Children.Add(MiniButton("清空", () =>
         {
@@ -163,10 +175,14 @@ public sealed class LogPanel : UserControl
         _opRows.Clear();
         foreach (var r in OpLog.Items)
             _opRows.Add(new OpRow(r.Time, r.Action, r.Ok ? LogLevel.Success : LogLevel.Error, r.Detail));
-        ScrollToEnd(_ops);
+        StickyScroll(_ops);
     }
 
-    /// <summary>服务端日志（console.log）按行增量读，级别按关键字粗判，错误码留空——它本身没有码。</summary>
+    /// <summary>
+    /// 服务端日志（console.log）按行增量读。
+    /// 2026-12-14 反馈「不会动态显示 / 颜色没做」：EpinelPS 的 EF 把每条 SQL 都打到 stdout，
+    /// 一秒几十行把真正的业务行淹了 —— 展示层把 SQL 噪音折叠成一条计数，剩下的按级别上色。
+    /// </summary>
     void RefreshServer()
     {
         var file = Path.Combine(ConfigStore.LogDir, "console.log");
@@ -177,31 +193,85 @@ public sealed class LogPanel : UserControl
         if (lines.Count == 0) return;
 
         foreach (var line in lines)
-            _serverRows.Add(new LogEntry(ExtractTime(line), GuessLevel(line), line));
+        {
+            if (IsDbNoise(line)) { _dbNoiseSuppressed++; continue; }
+
+            // 折叠标记：噪音不是丢掉，只是不逐行刷 —— 总量还在文件里，「打包」时原样带走
+            if (_dbNoiseSuppressed > 0)
+            {
+                _serverRows.Add(new LogEntry(default, LogLevel.Debug,
+                    $"···（数据库 SQL 噪音 ×{_dbNoiseSuppressed} 已折叠，文件里仍在）"));
+                _dbNoiseSuppressed = 0;
+            }
+
+            var level = GuessLevel(line);
+            _serverRows.Add(new LogEntry(ExtractTime(line), level, line));
+        }
 
         while (_serverRows.Count > 200) _serverRows.RemoveAt(0);
-        ScrollToEnd(_server);
+        StickyScroll(_server);
+    }
+
+    /// <summary>EpinelPS 的 EF 噪音：SQL 语句与其续行。只影响展示，不动文件。</summary>
+    static bool IsDbNoise(string line)
+    {
+        var t = line.Trim();
+        if (t.Length == 0) return false;
+        return t.StartsWith("Executed DbCommand", StringComparison.Ordinal)
+            || t.StartsWith("SELECT", StringComparison.OrdinalIgnoreCase)
+            || t.StartsWith("FROM ", StringComparison.OrdinalIgnoreCase)
+            || t.StartsWith("WHERE ", StringComparison.OrdinalIgnoreCase)
+            || t.StartsWith("ORDER BY", StringComparison.OrdinalIgnoreCase)
+            || t.StartsWith("GROUP BY", StringComparison.OrdinalIgnoreCase)
+            || t.StartsWith("DELETE FROM", StringComparison.OrdinalIgnoreCase)
+            || t.StartsWith("INSERT INTO", StringComparison.OrdinalIgnoreCase)
+            || t.StartsWith("PRAGMA", StringComparison.OrdinalIgnoreCase)
+            || t.StartsWith("BEGIN", StringComparison.OrdinalIgnoreCase)
+            || t.StartsWith("COMMIT", StringComparison.OrdinalIgnoreCase)
+            // 多行 SQL 的续行：")"、引号开头的列清单
+            || t == ")"
+            || t.StartsWith("\"");
     }
 
     static LogLevel GuessLevel(string line)
     {
-        if (line.Contains("error", StringComparison.OrdinalIgnoreCase) || line.Contains("exception", StringComparison.OrdinalIgnoreCase))
+        var t = line.Trim();
+        if (t.StartsWith("[错误]") || t.StartsWith("fail", StringComparison.OrdinalIgnoreCase)
+            || line.Contains("error", StringComparison.OrdinalIgnoreCase)
+            || line.Contains("exception", StringComparison.OrdinalIgnoreCase)
+            || line.Contains("crash", StringComparison.OrdinalIgnoreCase))
             return LogLevel.Error;
-        if (line.Contains("warn", StringComparison.OrdinalIgnoreCase)) return LogLevel.Warning;
+        if (t.StartsWith("[警告]") || line.Contains("warn", StringComparison.OrdinalIgnoreCase)
+            || line.Contains("Unknown command", StringComparison.OrdinalIgnoreCase)
+            || line.Contains("retry", StringComparison.OrdinalIgnoreCase))
+            return LogLevel.Warning;
+
+        // HTTP 访问行「POST /v1/xxx: 200」：4xx 警告、5xx 错误，2xx/3xx 信息
+        var m = System.Text.RegularExpressions.Regex.Match(line, @":\s*(\d{3})\s*$");
+        if (m.Success && int.TryParse(m.Groups[1].Value, out var code))
+        {
+            if (code >= 500) return LogLevel.Error;
+            if (code >= 400) return LogLevel.Warning;
+        }
         return LogLevel.Info;
     }
 
     static DateTime ExtractTime(string line)
     {
-        // 常见写法：[19:34:16] / 2026-12-10 19:34:16 / 19:34:16.123
-        var m = System.Text.RegularExpressions.Regex.Match(line, @"(\d{1,2}):(\d{2}):(\d{2})");
+        // 常见写法：[19:34:16] / 2026-10 19:34:16 / 19:34:16.123
+        //
+        // 只在行首 24 个字符里找：console.log 是原样接 stdout，JSON 响应体也单独占一行，
+        // 体里到处是时间（"2026-12-03T00:00:00Z"）。以前的整行匹配会把 00:00:00 当成行时间，
+        // 找不到时又退回 DateTime.Now —— 导出的日志每行都显示「导出那一刻」，时间线全错。
+        var head = line.Length <= 24 ? line : line[..24];
+        var m = System.Text.RegularExpressions.Regex.Match(head, @"(\d{1,2}):(\d{2}):(\d{2})");
         if (m.Success
             && int.TryParse(m.Groups[1].Value, out var h)
             && int.TryParse(m.Groups[2].Value, out var mi)
             && int.TryParse(m.Groups[3].Value, out var s)
             && h < 24 && mi < 60 && s < 60)
             return DateTime.Today.AddHours(h).AddMinutes(mi).AddSeconds(s);
-        return DateTime.Now;
+        return default;   // 没有时间戳就是没有，不编一个
     }
 
     static void ScrollToEnd(LogTable table)
@@ -209,12 +279,42 @@ public sealed class LogPanel : UserControl
         if (table.Items.Count > 0) table.ScrollIntoView(table.Items[^1]);
     }
 
-    /// <summary>导出诊断包：日志 + 脱敏配置 + 环境快照 + 版本清单 + 最近操作。</summary>
+    /// <summary>
+    /// 粘底自动滚动：滚动条本来就停在最底部（±40px 容差）时才跟着新行往下走。
+    /// 用户往上翻了就保持原位，不打断翻阅；滚回底部即恢复跟随。
+    /// LogPanel 三页与 ShellWindow 日志抽屉共用。
+    /// </summary>
+    internal static void StickyScroll(LogTable table)
+    {
+        if (table.Items.Count == 0) return;
+        var sv = FindScrollViewer(table);
+        if (sv is null || sv.ExtentHeight <= sv.ViewportHeight) { ScrollToEnd(table); return; }
+        var atBottom = sv.VerticalOffset + sv.ViewportHeight >= sv.ExtentHeight - 40;
+        if (atBottom) ScrollToEnd(table);
+    }
+
+    static ScrollViewer? FindScrollViewer(DependencyObject root)
+    {
+        if (root is ScrollViewer sv) return sv;
+        var n = VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < n; i++)
+        {
+            var found = FindScrollViewer(VisualTreeHelper.GetChild(root, i));
+            if (found is not null) return found;
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// 打包日志与诊断（2026-12-14 起「导出日志」「导出诊断包」合并成这一个）：
+    /// 全量日志文件（runtime/app/console/metrics，不是内存片段）+ 脱敏配置 + 环境快照
+    /// + 版本清单 + hosts + 最近操作，一个 zip 拿走，求助时不用再分两次导。
+    /// </summary>
     void ExportDiagnostics()
     {
         var dlg = new SaveFileDialog
         {
-            Title = "导出诊断包",
+            Title = "打包日志与诊断",
             Filter = "Zip 压缩包 (*.zip)|*.zip",
             FileName = $"Laplacehub-diagnostics-{DateTime.Now:yyyyMMdd_HHmmss}.zip"
         };
@@ -223,15 +323,15 @@ public sealed class LogPanel : UserControl
         try
         {
             var path = DiagnosticsService.Export(dlg.FileName);
-            AppServices.Log.Success($"诊断包已导出：{Path.GetFileName(path)}", "diagnostics exported");
-            AppServices.Toast.Show("诊断包已导出", Path.GetFileName(path));
-            OpLog.Add("导出诊断包", true, path);
+            AppServices.Log.Success($"日志与诊断已打包：{Path.GetFileName(path)}", "diagnostics exported");
+            AppServices.Toast.Show("日志与诊断已打包", Path.GetFileName(path));
+            OpLog.Add("打包日志与诊断", true, path);
         }
         catch (Exception ex)
         {
-            AppServices.Log.Error($"导出诊断包失败：{ex.Message}", "LOG-0402", "diagnostics export failed");
-            AppServices.Toast.Error("导出诊断包失败", ex.Message);
-            OpLog.Add("导出诊断包", false, ex.Message);
+            AppServices.Log.Error($"打包失败：{ex.Message}", "LOG-0402", "diagnostics export failed");
+            AppServices.Toast.Error("打包日志与诊断失败", ex.Message);
+            OpLog.Add("打包日志与诊断", false, ex.Message);
         }
     }
 
@@ -257,51 +357,5 @@ public sealed class LogPanel : UserControl
             AppServices.Toast.Show("已复制", $"{list.Count} 行到剪贴板");
         }
         catch (Exception ex) { AppServices.Log.Warn("复制日志失败：" + ex.Message); }
-    }
-    void ExportCurrent()
-    {        IEnumerable<LogEntry> rows = _tabs.SelectedIndex switch
-        {
-            0 => AppServices.Log.Entries,
-            1 => _serverRows,
-            _ => _opRows.Select(r => new LogEntry(r.Time, r.Level, r.Text))
-        };
-
-        var list = rows.ToList();
-        if (list.Count == 0)
-        {
-            AppServices.Log.Warn("没有可导出的日志", "LOG-0400", "nothing to export");
-            return;
-        }
-
-        var name = _tabs.SelectedIndex switch { 0 => "运行日志", 1 => "服务端日志", _ => "操作记录" };
-
-        // 默认导 .log 纯文本（就是要拿去贴、拿去读的），CSV 留成第二选项。
-        // 2026-12-12 反馈：点「导出」出来的是 CSV，跟「日志」这个词对不上。
-        var dlg = new SaveFileDialog
-        {
-            Title = "导出日志",
-            Filter = "日志文本 (*.log)|*.log|文本文件 (*.txt)|*.txt|CSV 表格 (*.csv)|*.csv",
-            FileName = $"Laplacehub_{name}_{DateTime.Now:yyyyMMdd_HHmmss}.log",
-            DefaultExt = ".log"
-        };
-        if (dlg.ShowDialog() != true) return;
-
-        try
-        {
-            var csv = dlg.FileName.EndsWith(".csv", StringComparison.OrdinalIgnoreCase);
-            if (csv)
-                File.WriteAllText(dlg.FileName, LogService.ToCsv(list), new System.Text.UTF8Encoding(true));
-            else
-                File.WriteAllText(dlg.FileName, LogService.ToText(list, $"{name} · {list.Count} 行"),
-                    new System.Text.UTF8Encoding(false));
-            AppServices.Log.Success($"日志已导出：{Path.GetFileName(dlg.FileName)} ({list.Count} 行)");
-            AppServices.Toast.Show("日志已导出", $"{Path.GetFileName(dlg.FileName)} · {list.Count} 行");
-            OpLog.Add("导出日志", true, $"{name} · {list.Count} 行");
-        }
-        catch (Exception ex)
-        {
-            AppServices.Log.Error($"导出失败：{ex.Message}", "LOG-0401", "log export failed");
-            OpLog.Add("导出日志", false, ex.Message);
-        }
     }
 }

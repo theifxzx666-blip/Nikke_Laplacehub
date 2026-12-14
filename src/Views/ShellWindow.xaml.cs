@@ -230,7 +230,7 @@ public partial class ShellWindow : FluentWindow
         else
         {
             ConnState.Text = "未连接";
-            ConnHint.Text = LauncherState.ServerReady ? "服务端已就绪，点头像登录 GM" : "先启动服务端，再登录 GM";
+            ConnHint.Text = LauncherState.ServerReady ? "服务端已就绪 · 点击此行登录 GM" : "先启动服务端；点击此行也可先填登录信息";
             ConnHint.Visibility = Visibility.Visible;
             ConnDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "StatusBadBrush");
         }
@@ -527,7 +527,8 @@ public partial class ShellWindow : FluentWindow
             {
                 try
                 {
-                    HostsManager.Enable(cfg);
+                    HostsManager.Enable(cfg, CloudCdn.Resolve(cfg)?.Ip,
+                        NetProxy.Current().Proxy is not null);
                     CertManager.Install(cfg);
                     LauncherState.SetEnvReport(await EnvCheckService.RunAsync(cfg, TimeSpan.FromSeconds(8)));
                     AppServices.Log.Info("启动体检发现问题，已自动修复 hosts/证书", "env auto repaired");
@@ -571,6 +572,16 @@ public partial class ShellWindow : FluentWindow
         if (LauncherState.EnvReport is null) return;
         new CheckReportWindow(ConfigStore.Load() ?? new AppConfig()) { Owner = this }.ShowDialog();
         RefreshEnvUi();
+    }
+
+    /// <summary>
+    /// 侧栏「连接状态」行：没连上时点一下直接呼出 GM 登录窗（2026-12-14 反馈）。
+    /// 已连接时点了不动作 —— 那时候该走头像菜单（切账号 / 退出）。
+    /// </summary>
+    private void ConnRow_Click(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        if (AppServices.Session.IsLoggedIn || LauncherState.GmConnecting) return;
+        ShowLogin();
     }
 
     /// <summary>
@@ -927,6 +938,8 @@ public partial class ShellWindow : FluentWindow
             return;
         }
         LastLog.Text = $"{entry.TimeText}  {entry.Text}";
+        // 2026-12-14 反馈：抽屉展开时也要实时跟随最新（用户停在底部才滚，翻历史不抢滚动条）
+        if (LogToggle.IsChecked == true) LogPanel.StickyScroll(LogList);
     }
 
     /// <summary>日志抽屉的展开/折叠：表头本身就是开关，箭头跟着转，不再有一个远离日志的独立按钮。</summary>

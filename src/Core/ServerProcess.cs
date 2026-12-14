@@ -6,8 +6,19 @@ namespace Laplacehub.Core;
 public static class ServerProcess
 {
     /// <summary>结束 EpinelPS 进程；传 dir 时只结束该目录下的。返回结束的进程数。</summary>
+    /// <summary>
+    /// 最近一次「我们自己动手停服务端」的时间。
+    /// 退出码 -1 在 Windows 上既可能是崩溃也可能是被 Kill —— 有这条时间戳，
+    /// <see cref="ServerHost"/> 就能把「按请求停止」记成信息，而不是每次关服都刷一条警告。
+    /// </summary>
+    public static DateTime LastStopAt { get; private set; }
+
+    /// <summary>由 <c>ServerHost.StopOwned</c> 这类「自己手里的进程」调用，只打时间戳不杀进程。</summary>
+    public static void MarkStopRequested() => LastStopAt = DateTime.Now;
+
     public static int Stop(string? dir = null)
     {
+        LastStopAt = DateTime.Now;
         var killed = 0;
         foreach (var p in Process.GetProcessesByName("EpinelPS"))
         {

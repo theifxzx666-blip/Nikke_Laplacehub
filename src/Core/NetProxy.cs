@@ -33,7 +33,11 @@ public static class NetProxy
     [
         "ghfast.top", "gh-proxy.com", "ghproxy.net", "hub.gitmirror.com",
         "mirror.ghproxy.com", "gh.api.99988866.xyz", "gitclone.com",
-        "gitee.com", "gitee.io", "jsdelivr.net"
+        "gitee.com", "gitee.io", "jsdelivr.net",
+        // Gitee 的 raw 会 302 到 raw.giteeusercontent.com（带签名、短时效），
+        // 发行版附件会 302 到 foruda.gitee.com（已被上面的 gitee.com 子域规则覆盖）。
+        // 少了这条，配了代理的机器就是「首页直连、真正下数据又被代理接管」。
+        "giteeusercontent.com"
     ];
 
     static readonly TimeSpan CacheTtl = TimeSpan.FromSeconds(60);
@@ -42,6 +46,41 @@ public static class NetProxy
 
     static IReadOnlyCollection<string>? _extraBypass;
     static DateTime _extraAt = DateTime.MinValue;
+
+    /// <summary>
+    /// 系统代理（WinINET）是否真的开着 —— 只给「cloud 要不要钉 IP」这一个判据用。
+    ///
+    /// 为什么不能复用 <see cref="Current"/>：它把「回环端口在监听」也算成有代理，因为工作台自己的
+    /// HttpClient 可以显式指定出口；但**游戏客户端不是 HttpClient**，它只认 WinINET 的系统代理开关，
+    /// 既不读 <c>HTTPS_PROXY</c> 环境变量，也不认工作台的 <see cref="AppConfig.ProxyUrl"/>。
+    /// 2026-12-14 23:0x 的实况：用户关掉 Clash 的「系统代理」后 Clash 进程仍常驻、7897 仍在监听，
+    /// <see cref="Current"/> 继续报「本机代理」→ cloud 不钉 IP → 客户端只能靠 DNS 拿 CDN 地址，
+    /// 一旦 DNS 缓存里有旧的黑洞记录就 <c>GetVersionAsync failed</c> → 弹「系统错误」。
+    ///
+    /// 判据：<c>ProxyEnable = 1</c> 或配了 <c>AutoConfigURL</c>（PAC）才算走代理；TUN 模式虽然也是
+    /// 系统代理关闭状态，但它在 IP 层劫持，钉不钉 IP 都照样进隧道，所以按本判据钉 IP 不会让 TUN 白开。
+    /// </summary>
+    public static bool SystemProxyEnabled()
+    {
+        try
+        {
+            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(
+                @"Software\Microsoft\Windows\CurrentVersion\Internet Settings");
+            if (key is null) return false;
+
+            if (key.GetValue("ProxyEnable") is int enabled && enabled != 0) return true;
+
+            var pac = key.GetValue("AutoConfigURL") as string;
+            return !string.IsNullOrWhiteSpace(pac);
+        }
+        catch (Exception ex)
+        {
+            // 读不到注册表时按「没开系统代理」处理：宁可钉 IP（可验证、可回滚），
+            // 也不要把 cloud 交给一条可能被劫持的 DNS。
+            LogService.Current?.Warn($"读取系统代理开关失败：{ex.Message}", "NET-0101", "system proxy read failed");
+            return false;
+        }
+    }
 
     /// <summary>当前生效的出口；<c>Proxy</c> 为 null 表示直连。</summary>
     public static (Uri? Proxy, string Source) Current()

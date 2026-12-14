@@ -16,7 +16,7 @@ namespace Laplacehub.Views;
 /// </summary>
 public sealed class LaunchPage : UserControl
 {
-    readonly AppConfig _cfg = ConfigStore.Load() ?? new AppConfig();
+    AppConfig CurrentConfig => ConfigStore.Load() ?? new AppConfig();
     readonly DispatcherTimer _timer;
 
     TextBlock _serverValue = null!, _serverHint = null!;
@@ -35,6 +35,8 @@ public sealed class LaunchPage : UserControl
     string? _clientLocal, _clientTarget;
     LogPanel _logPanel = null!;
     CheckBox _withClient = null!;
+    CheckBox _speedPick = null!;
+    CheckBox _showConsole = null!;
     Border _busyPanel = null!;
     TextBlock _busyText = null!;
     ProgressBar _busyBar = null!;
@@ -58,16 +60,8 @@ public sealed class LaunchPage : UserControl
 
         var title = new TextBlock { Text = "启动" };
         title.Style = (Style)Application.Current.FindResource("LhH1");
-        var sub = new TextBlock
-        {
-            Text = "服务端、客户端与启动器状态放在一起；日志按「运行 / 服务端 / 操作记录」分区，可导出。",
-            FontSize = UiMetrics.F12,
-            Margin = new Thickness(0, 5, 0, 12)
-        };
-        sub.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
         var head = new StackPanel();
         head.Children.Add(title);
-        head.Children.Add(sub);
         root.Children.Add(head);
 
 
@@ -170,7 +164,7 @@ public sealed class LaunchPage : UserControl
         _check.Click += (_, _) =>
         {
             if (!JobManager.TryStart(JobKind.EnvCheck, "一键体检", out var job)) return;
-            try { new CheckReportWindow(_cfg) { Owner = Window.GetWindow(this) }.ShowDialog(); }
+            try { new CheckReportWindow(CurrentConfig) { Owner = Window.GetWindow(this) }.ShowDialog(); }
             finally { job.Dispose(); }
         };
         _playPrivate.Margin = new Thickness(0, 0, 8, 0);
@@ -179,7 +173,7 @@ public sealed class LaunchPage : UserControl
         _withClient = new CheckBox
         {
             Content = "同时启动客户端",
-            IsChecked = _cfg.LaunchClientWithServer,
+            IsChecked = CurrentConfig.LaunchClientWithServer,
             FontSize = UiMetrics.F12,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(8, 0, 0, 0)
@@ -187,8 +181,41 @@ public sealed class LaunchPage : UserControl
         _withClient.Checked += (_, _) => SaveWithClient(true);
         _withClient.Unchecked += (_, _) => SaveWithClient(false);
 
+        // 主动方案：想拿最好线路时手动勾一次（完整实测带吞吐，愿意等），平时关着走缓存零等待。
+        // 首装完成后会自动在后台预热一次，所以不需要常开。
+        _speedPick = new CheckBox
+        {
+            Content = "启动前测速",
+            IsChecked = CurrentConfig.LaunchSpeedPick,
+            FontSize = UiMetrics.F12,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(14, 0, 0, 0),
+            ToolTip = "启动前把线路完整实测一遍（延迟+证书+吞吐，可能多等几十秒）。\n平时不勾：走 12 小时缓存，启动零等待。\n首次安装客户端后会自动在后台预热一次。"
+        };
+        _speedPick.Checked += (_, _) => SaveSpeedPick(true);
+        _speedPick.Unchecked += (_, _) => SaveSpeedPick(false);
+
+        // 2026-12-14 反馈：EpinelPS 之前固定隐藏窗口。想要自己盯服务端控制台的人给一个出口 ——
+        // 勾上后走独立控制台启动（输出不接面板），默认隐藏、日志照旧接入「服务端日志」。
+        _showConsole = new CheckBox
+        {
+            Content = "显示服务端窗口",
+            IsChecked = CurrentConfig.ServerShowConsole,
+            FontSize = UiMetrics.F12,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(14, 0, 0, 0),
+            ToolTip = "勾选：EpinelPS 以独立控制台窗口运行，日志不再接入「服务端日志」面板。\n不勾（默认）：窗口隐藏，stdout 实时进工作台服务端日志。"
+        };
+        _showConsole.Checked += (_, _) => SaveShowConsole(true);
+        _showConsole.Unchecked += (_, _) => SaveShowConsole(false);
+
+        var toggles = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        toggles.Children.Add(_withClient);
+        toggles.Children.Add(_speedPick);
+        toggles.Children.Add(_showConsole);
+
         var openHosts = GhostButton("Hosts 管理", () => new HostsWindow { Owner = Window.GetWindow(this) }.ShowDialog());
-        var openClient = GhostButton("打开客户端目录", () => OpenFolder(_cfg.ClientRoot));
+        var openClient = GhostButton("打开客户端目录", () => OpenFolder(CurrentConfig.ClientRoot));
         var openData = GhostButton("打开数据目录", () => OpenFolder(ConfigStore.DataDir));
         var killAll = GhostButton("一键结束", () => (Window.GetWindow(this) as ShellWindow)?.KillAllProcesses());
         killAll.Margin = new Thickness(8, 0, 0, 0);
@@ -196,10 +223,10 @@ public sealed class LaunchPage : UserControl
         openData.Margin = new Thickness(6, 0, 0, 0);
 
         Grid.SetColumn(_playPrivate, 0); Grid.SetColumn(_playOfficial, 1);
-        Grid.SetColumn(_check, 2); Grid.SetColumn(_withClient, 3);
+        Grid.SetColumn(_check, 2); Grid.SetColumn(toggles, 3);
         Grid.SetColumn(killAll, 4); Grid.SetColumn(openHosts, 5); Grid.SetColumn(openClient, 6); Grid.SetColumn(openData, 7);
         actions.Children.Add(_playPrivate); actions.Children.Add(_playOfficial);
-        actions.Children.Add(_check); actions.Children.Add(_withClient);
+        actions.Children.Add(_check); actions.Children.Add(toggles);
         _envDot = new System.Windows.Shapes.Ellipse { Width = 7, Height = 7, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0,4,4,0), Visibility = Visibility.Collapsed, IsHitTestVisible = false };
         Paint(_envDot, "StatusWarnBrush");
         Grid.SetColumn(_envDot, 2); actions.Children.Add(_envDot);
@@ -343,54 +370,95 @@ public sealed class LaunchPage : UserControl
 
     void SaveWithClient(bool value)
     {
-        _cfg.LaunchClientWithServer = value;
-        ConfigStore.Save(_cfg);
+        var cfg = CurrentConfig;
+        cfg.LaunchClientWithServer = value;
+        ConfigStore.Save(cfg);
         AppServices.Log.Info("同时启动客户端：" + (value ? "开" : "关"));
     }
 
-    void RefreshStatus()
+    void SaveSpeedPick(bool value)
     {
-        var stopped = LauncherState.SimulateStopped;
-        var owner = stopped ? null : NetInfo.ListenerOwner(_cfg.ServerPort);
-        var serverName = _cfg.ServerExePath is null ? null : System.IO.Path.GetFileNameWithoutExtension(_cfg.ServerExePath);
-        var ownerIsServer = owner is not null && (owner.Value.Name.Equals(serverName, StringComparison.OrdinalIgnoreCase) || owner.Value.Name.Equals("EpinelPS", StringComparison.OrdinalIgnoreCase));
-        var client = WorkbenchProbe.ReadClientVersion(_cfg);
-        var launcher = WorkbenchProbe.CheckLauncher(_cfg);
+        var cfg = CurrentConfig;
+        cfg.LaunchSpeedPick = value;
+        ConfigStore.Save(cfg);
+        AppServices.Log.Info("启动前测速：" + (value ? "开（本次启动会先完整实测线路）" : "关"));
+    }
 
-        var serverReady = ownerIsServer;
-        LauncherState.SetServerReady(serverReady);
+    void SaveShowConsole(bool value)
+    {
+        var cfg = CurrentConfig;
+        cfg.ServerShowConsole = value;
+        ConfigStore.Save(cfg);
+        AppServices.Log.Info("显示服务端窗口：" + (value ? "开（下次启动以独立控制台运行，输出不接入面板）" : "关"));
+    }
 
-        _serverValue.Text = !ownerIsServer ? "未运行" : $"运行中（外部启动，PID {owner!.Value.Pid}）";
-        _serverHint.Text = !ownerIsServer ? "点「玩私服」会拉起" : "外部启动，仅状态可见";
-        Paint(_serverDot, !ownerIsServer ? "StatusBadBrush" : "StatusOkBrush");
+    bool _refreshingStatus;
+    bool _initialStatusReady;
 
-        _portValue.Text = owner is null ? "空闲" : owner.Value.Name;
-        _portHint.Text = owner is null ? $"{_cfg.ServerPort} 没有监听" : $"PID {owner.Value.Pid}";
-        Paint(_portDot, owner is null ? "StatusIdleBrush" : "StatusOkBrush");
+    async void RefreshStatus()
+    {
+        if (_refreshingStatus) return;
+        _refreshingStatus = true;
+        if (!_initialStatusReady)
+        {
+            _playPrivate.IsEnabled = false;
+            _playOfficial.IsEnabled = false;
+            _clientHint.Text = "正在检查启动环境…";
+        }
+        try
+        {
+            var stopped = LauncherState.SimulateStopped;
+            var (cfg, owner, client, launcher) = await Task.Run(() =>
+            {
+                var config = CurrentConfig;
+                return (config, stopped ? null : NetInfo.ListenerOwner(config.ServerPort),
+                    WorkbenchProbe.ReadClientVersion(config), WorkbenchProbe.CheckLauncher(config));
+            });
+            _initialStatusReady = true;
+            var serverName = cfg.ServerExePath is null ? null : System.IO.Path.GetFileNameWithoutExtension(cfg.ServerExePath);
+            var ownerIsServer = owner is not null && (owner.Value.Name.Equals(serverName, StringComparison.OrdinalIgnoreCase) || owner.Value.Name.Equals("EpinelPS", StringComparison.OrdinalIgnoreCase));
 
-        _clientValue.Text = client.Version ?? "读不到";
-        _clientHint.Text = client.Version is null ? (client.Error ?? "未读到") : "客户端文件已读取";
-        _clientValue.ToolTip = client.File ?? client.Error;
-        Paint(_clientDot, client.Version is null ? "StatusIdleBrush" : "StatusOkBrush");
+            var serverReady = ownerIsServer;
+            LauncherState.SetServerReady(serverReady);
 
-        _launcherValue.Text = launcher.LauncherVersion ?? "读不到";
-        _launcherHint.Text = launcher.Mismatched
-            ? $"会对不上 · 服务端 {launcher.ServerVersionName ?? launcher.ServerVersionId ?? "?"}"
-            : launcher.Matched ? "与服务端一致" : (launcher.Error ?? "未比对");
-        Paint(_launcherDot, launcher.Mismatched ? "StatusWarnBrush"
-            : launcher.LauncherVersion is null ? "StatusIdleBrush" : "StatusOkBrush");
+            _serverValue.Text = !ownerIsServer ? "未运行" : $"运行中（外部启动，PID {owner!.Value.Pid}）";
+            _serverHint.Text = !ownerIsServer ? "点「玩私服」会拉起" : "外部启动，仅状态可见";
+            Paint(_serverDot, !ownerIsServer ? "StatusBadBrush" : "StatusOkBrush");
 
-        var launchBusy = JobManager.IsRunning(JobKind.Launch);
-        _playOfficial.IsEnabled = !launchBusy;
-        _check.IsEnabled = !launchBusy;
-        _playPrivate.IsEnabled = !launchBusy;
+            _portValue.Text = owner is null ? "空闲" : owner.Value.Name;
+            _portHint.Text = owner is null ? $"{cfg.ServerPort} 没有监听" : $"PID {owner.Value.Pid}";
+            Paint(_portDot, owner is null ? "StatusIdleBrush" : "StatusOkBrush");
+
+            _clientValue.Text = client.Version ?? "读不到";
+            _clientHint.Text = client.Version is null ? (client.Error ?? "未读到") : "客户端文件已读取";
+            _clientValue.ToolTip = client.File ?? client.Error;
+            Paint(_clientDot, client.Version is null ? "StatusIdleBrush" : "StatusOkBrush");
+
+            _launcherValue.Text = launcher.LauncherVersion ?? "读不到";
+            _launcherHint.Text = launcher.Mismatched
+                ? $"会对不上 · 服务端 {launcher.ServerVersionName ?? launcher.ServerVersionId ?? "?"}"
+                : launcher.Matched ? "与服务端一致" : (launcher.Error ?? "未比对");
+            Paint(_launcherDot, launcher.Mismatched ? "StatusWarnBrush"
+                : launcher.LauncherVersion is null ? "StatusIdleBrush" : "StatusOkBrush");
+
+            var launchBusy = JobManager.IsRunning(JobKind.Launch);
+            _playOfficial.IsEnabled = !launchBusy;
+            _check.IsEnabled = !launchBusy;
+            _playPrivate.IsEnabled = !launchBusy;
+        }
+        catch (Exception ex)
+        {
+            _clientHint.Text = "检查失败，等待重试";
+            AppServices.Log.Warn("启动状态检查失败：" + ex.Message);
+        }
+        finally { _refreshingStatus = false; }
     }
 
     async Task RefreshClientGateAsync()
     {
         try
         {
-            var st = await ClientManager.CheckAsync(_cfg, false, CancellationToken.None);
+            var st = await ClientManager.CheckAsync(CurrentConfig, false, CancellationToken.None);
             _clientMissing = st.Status == ClientStatus.NotInstalled;
             _clientMismatch = !_clientMissing && st.VersionMismatch;
             _clientLocal = st.LocalVersion;
@@ -483,7 +551,7 @@ public sealed class LaunchPage : UserControl
     void OpenCheckReport()
     {
         if (!JobManager.TryStart(JobKind.EnvCheck, "一键体检", out var job)) return;
-        try { new CheckReportWindow(_cfg) { Owner = Window.GetWindow(this) }.ShowDialog(); }
+        try { new CheckReportWindow(CurrentConfig) { Owner = Window.GetWindow(this) }.ShowDialog(); }
         finally { job.Dispose(); }
         _envDismissed = false;   // 体检完再刷一次，让状态与结果对齐
         RefreshStatus();
@@ -494,6 +562,8 @@ public sealed class LaunchPage : UserControl
 
     async Task RunEnv(string name, bool privateMode)
     {
+        if (!_initialStatusReady) return;
+        var cfg = CurrentConfig;
         if (privateMode && _patchMissing.Count > 0 && !_patchForce)
         {
             var dlg = new Window
@@ -539,15 +609,28 @@ public sealed class LaunchPage : UserControl
         ShowBusy(privateMode ? $"{name}：正在补齐环境并拉起服务端…" : $"{name}：正在切换 hosts / 证书…");
         var watch = Stopwatch.StartNew();
         AppServices.Log.Info($"{name}：开始", privateMode ? "switch to private server" : "switch to official server");
+
+        // 测速进度逐候选上报（「cloud.nikke-kr.com 5/16 候选 …」）：
+        // 完整实测一个候选最坏 20+ 秒、一次十几秒到几分钟，没反馈就是「卡住的错觉」。
+        // Progress 必须在 UI 线程构造（见 HostsWindow.RunPlanAsync 的教训），消息同步写进运行日志。
+        var progress = new Progress<string>(msg =>
+        {
+            UpdateBusyProgress(msg);
+            AppServices.Log.Info(msg);
+        });
+
         try
         {
             job.SetStep(privateMode ? "拉起服务端" : "切换官服环境");
             await Task.Run(() =>
             {
                 if (privateMode)
-                    EnvController.GoPrivate(_cfg, Log, _cfg.LaunchClientWithServer);
+                    EnvController.GoPrivate(cfg, Log, cfg.LaunchClientWithServer,
+                        captureOutput: !cfg.ServerShowConsole,
+                        forceSpeedPick: cfg.LaunchSpeedPick, progress: progress);
                 else
-                    EnvController.GoOfficial(_cfg, Log);
+                    EnvController.GoOfficial(cfg, Log, forceSpeedPick: cfg.LaunchSpeedPick,
+                        progress: progress);
             });
             job.Report(100, "完成");
             AppServices.Log.Success($"{name}：完成", $"{name} finished");
@@ -603,9 +686,43 @@ public sealed class LaunchPage : UserControl
     /// <summary>显示启动进度（不确定态进度条 + 状态文案）。</summary>
     void ShowBusy(string message)
     {
+        // 勾了「启动前测速」就把预期讲在前面：接下来先是一段逐候选推进的实测，
+        // 不讲的话用户对着不确定态进度条只会得出「卡住了」的结论。
+        if (CurrentConfig.LaunchSpeedPick)
+            message = "启动前测速已开启：先逐候选实测线路（不勾选可跳过，平时走 12h 缓存零等待）…";
         _busyText.Text = message;
         _busyBar.IsIndeterminate = true;
         _busyPanel.Visibility = Visibility.Visible;
+    }
+
+    /// <summary>
+    /// 把测速进度消息反映到 busy 面板：文案实时更新，能解析出「n/total」时切确定态进度条。
+    /// 两种消息格式（来自 <see cref="Core.HostPlanBuilder"/>）：
+    ///   域名级  [2/17] jp-lobby.nikke-kr.com → …   —— 整个域名测完
+    ///   候选级  [jp-lobby.nikke-kr.com] 5/16 候选 … —— 域名内第 5 个候选测完
+    /// </summary>
+    void UpdateBusyProgress(string msg)
+    {
+        _busyText.Text = msg;
+
+        var dom = System.Text.RegularExpressions.Regex.Match(msg, @"^\[(\d+)/(\d+)\]");
+        if (dom.Success)
+        {
+            _busyBar.Maximum = int.Parse(dom.Groups[2].Value);
+            _busyBar.Value = int.Parse(dom.Groups[1].Value);
+            _busyBar.IsIndeterminate = false;
+            return;
+        }
+
+        // 候选级：私服只测 cloud 一个域名，n/N 就是整体进度；官服多域名并发时
+        // 各域名的 n/N 会来回跳，但「在动」本身就是用户要的反馈。
+        var cand = System.Text.RegularExpressions.Regex.Match(msg, @"^\[[^\]]+\] (\d+)/(\d+) ");
+        if (cand.Success)
+        {
+            _busyBar.Maximum = int.Parse(cand.Groups[2].Value);
+            _busyBar.Value = int.Parse(cand.Groups[1].Value);
+            _busyBar.IsIndeterminate = false;
+        }
     }
 
     void HideBusy() => _busyPanel.Visibility = Visibility.Collapsed;

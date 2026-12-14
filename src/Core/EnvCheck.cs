@@ -37,6 +37,7 @@ public sealed class EnvReport
         new("server", "服务端文件", true, "齐全"),
         new("client", "客户端", true, "版本一致"),
         new("hosts", "hosts", true, "私服区块存在"),
+        new("cdn", "官方 CDN", true, "cloud.nikke-kr.com → 真 CDN"),
         new("cert", "证书", true, "根证书已安装"),
         new("port", "端口 443", true, "空闲")
     };
@@ -47,6 +48,7 @@ public sealed class EnvReport
         new("server", "服务端文件", false, "缺：site.pfx"),
         new("client", "客户端", false, "未安装客户端"),
         new("hosts", "hosts", false, "未写入私服区块", true),
+        new("cdn", "官方 CDN", false, "cloud.nikke-kr.com 指到了本机", true),
         new("cert", "证书", true, "根证书已安装"),
         new("port", "端口 443", true, "空闲")
     };
@@ -67,7 +69,13 @@ public static class EnvCheckService
         var clientTask = ClientManager.CheckAsync(cfg, false, cts.Token);
 
         try { await Task.WhenAll(envTask, clientTask).WaitAsync(timeout, cts.Token); }
-        catch (Exception ex) { LogService.Current?.Warn("环境检查超时或失败：" + ex.Message); }
+        catch (Exception ex)
+        {
+            // 限时内没跑完 ≠ 环境有问题：以前这里 Warn，慢机器上每次刷新都刷一条
+            // 「环境检查超时或失败：A task was canceled」，一天十几条全是它（2026-12-14 反馈）。
+            // 没跑完的项各自按「未检测」处理，信息量已经足够，这里降为 Info。
+            LogService.Current?.Info("环境检查限时内未完成（未跑完的项按未检测处理）：" + ex.Message);
+        }
 
         var env = envTask.Status == TaskStatus.RanToCompletion ? envTask.Result : null;
         var client = clientTask.Status == TaskStatus.RanToCompletion ? clientTask.Result : null;
@@ -77,11 +85,19 @@ public static class EnvCheckService
         // 也可能填到它的父目录，只有 Normalize 同时认两种。以前这里手拼
         // 「官方根\NIKKE\sail_files\sail_version.dat」，填到 NIKKE 层就被判无效——
         // 于是同一个目录，一键体检说正常、启动页横幅说无效（2026-12-13 反馈）。
+        //
+        // 2026-12-14 反馈「双端不一定都装齐全了，一直报错很骚扰人」：OfficialRoot 为空
+        // （用户没装/没填官服）是**正常状态**，不算待处理项——只玩私服的机器每天被
+        // 「官服=无效」刷横幅。只有「填了但目录无效」才报。
         bool priv = cfg.Root is not null &&
                     (Directory.Exists(cfg.ClientRoot) || Directory.Exists(cfg.ServerDir));
-        bool offi = OfficialPaths.IsValid(cfg.OfficialRoot);
+        bool offiMissing = string.IsNullOrWhiteSpace(cfg.OfficialRoot);
+        bool offi = offiMissing || OfficialPaths.IsValid(cfg.OfficialRoot);
         issues.Add(new EnvIssue("paths", "路径", priv && offi,
-            priv && offi ? "私服/官服根目录有效" : $"私服={(priv ? "有效" : "无效")}，官服={(offi ? "有效" : "无效")}"));
+            priv && offi
+                ? offiMissing ? "私服有效；官服未配置（只玩私服也算正常）" : "私服/官服根目录有效"
+                : $"私服={(priv ? "有效" : "无效")}" +
+                  (offiMissing ? "" : $"，官服={(offi ? "有效" : "无效")}")));
 
         // 2 服务端文件
         var serverDir = cfg.ServerDir;
@@ -130,6 +146,24 @@ public static class EnvCheckService
         else
         {
             issues.Add(new EnvIssue("hosts", "hosts", env.HostsBlock, env.HostsBlock ? "私服区块存在" : "未写入私服区块", true));
+
+            // 官方 CDN 单独一项：它缺了 lobby 段可能全绿，客户端照样弹「系统错误」。
+            // 但它是「点一下就好」的项，所以只在真的缺/指错时才算待处理。
+            //
+            // 代理模式下**本来就不该**有 cloud 行：钉了 IP，域名在本地就解析成固定地址，
+            // 请求根本不进代理，加速器等于白开（2026-12-13 实测同机同文件差 16 倍）。
+            // 所以这种情况不能报「没指向真 CDN」，否则用户会以为坏了，反复去改 hosts。
+            var cdnOk = env.CdnOk;
+            var (proxy, proxySource) = NetProxy.Current();
+            var byProxy = !cdnOk && proxy is not null;
+            issues.Add(new EnvIssue("cdn", "官方 CDN", cdnOk || byProxy,
+                cdnOk
+                    ? $"cloud.nikke-kr.com → {env.CdnIp}（真 CDN）"
+                    : byProxy
+                        ? $"交给代理（{proxySource}），不钉 IP —— 钉了代理会失效"
+                        : "cloud.nikke-kr.com 没有指向真 CDN —— 首次进游戏会卡在资源校验（弹「无法连线」或「系统错误」）",
+                true));
+
             issues.Add(new EnvIssue("cert", "证书", env.CaInstalled, env.CaInstalled ? "根证书已安装" : "根证书未安装", true));
         }
 

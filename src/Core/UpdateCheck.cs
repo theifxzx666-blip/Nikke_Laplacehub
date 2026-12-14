@@ -50,6 +50,18 @@ public static class UpdateChecker
         CommentHandling = JsonCommentHandling.Skip
     };
 
+    /// <summary>
+    /// 被 GitHub 限流后的静默期。匿名 api.github.com 按<b>出口 IP</b> 计 60 次/小时，
+    /// 共享代理出口会一次打满；而调用方（VersionWatch / 版更页）失败后还会再试一次，
+    /// 等于自己把额度烧得更快 —— 12-13 那台机器三分钟内连撞 5 次 403。
+    /// 冷却期内直接抛 UPD-0003，不再发请求。
+    /// </summary>
+    static DateTimeOffset _coolDownUntil;
+    static string? _coolDownReason;
+
+    /// <summary>当前是否处于限流冷却期（界面据此显示「上游暂缓」而不是「检查失败」）。</summary>
+    public static bool InCooldown => DateTimeOffset.UtcNow < _coolDownUntil;
+
     static UpdateChecker()
     {
         Http.DefaultRequestHeaders.UserAgent.ParseAdd("NikkeWorkbench/1.14");
@@ -81,6 +93,11 @@ public static class UpdateChecker
     {
         if (ConfigStore.Load()?.OfflineMode == true)
             throw new UpdateCheckException("UPD-OFFLINE", "离线模式已开启，跳过检查");
+
+        if (InCooldown)
+            throw new UpdateCheckException("UPD-0003",
+                $"{_coolDownReason}，{_coolDownUntil.ToLocalTime():HH:mm} 后自动重试");
+
         var current = ReadTargetVersion(cfg.GameConfigPath);
 
         // 1) 最新提交
@@ -97,8 +114,19 @@ public static class UpdateChecker
             var body = await resp.Content.ReadAsStringAsync(ct);
 
             if (!resp.IsSuccessStatusCode)
+            {
+                var code = (int)resp.StatusCode;
+                if (code == 403 && body.Contains("rate limit", StringComparison.OrdinalIgnoreCase))
+                {
+                    _coolDownUntil = DateTimeOffset.UtcNow.AddMinutes(10);
+                    _coolDownReason = "GitHub 匿名接口限流（403）";
+                    throw new UpdateCheckException("UPD-0003",
+                        $"{_coolDownReason}：{Shorten(body)}");
+                }
+
                 throw new UpdateCheckException("UPD-0001",
-                    $"GitHub 提交接口返回 {(int)resp.StatusCode}：{Shorten(body)}");
+                    $"GitHub 提交接口返回 {code}：{Shorten(body)}");
+            }
 
             using var doc = JsonDocument.Parse(body);
             if (doc.RootElement.ValueKind != JsonValueKind.Array || doc.RootElement.GetArrayLength() == 0)
@@ -151,6 +179,7 @@ public static class UpdateChecker
         }
 
         var hasUpdate = IsNewer(upstream, current);
+        _coolDownUntil = default;   // 这轮通了就解除冷却
         return new UpdateCheckResult(current, upstream, title, date, sha, hasUpdate);
     }
 
@@ -184,8 +213,17 @@ public static class UpdateChecker
         var apiBody = await apiResp.Content.ReadAsStringAsync(ct);
 
         if (!apiResp.IsSuccessStatusCode)
+        {
+            // raw 也可能被中间设备挡掉，这里是最后一条路：同样按住限流冷却，别反复撞。
+            if ((int)apiResp.StatusCode == 403)
+            {
+                _coolDownUntil = DateTimeOffset.UtcNow.AddMinutes(10);
+                _coolDownReason = "GitHub 匿名接口限流（403）";
+            }
+
             throw new UpdateCheckException("UPD-0001",
                 $"上游 gameconfig 读取失败（raw：{Describe(rawError)}；API {(int)apiResp.StatusCode}）");
+        }
 
         using var doc = JsonDocument.Parse(apiBody);
         if (!doc.RootElement.TryGetProperty("content", out var content) ||

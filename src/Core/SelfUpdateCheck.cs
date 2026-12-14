@@ -137,9 +137,10 @@ public static class SelfUpdateChecker
         string? currentVersion = null,
         CancellationToken ct = default)
     {
-        if (ConfigStore.Load()?.OfflineMode == true)
+        var cfg = ConfigStore.Load();
+        if (cfg?.OfflineMode == true)
             throw new SelfUpdateException("UPD-OFFLINE", "离线模式已开启，跳过检查");
-        var manifest = await LoadAsync(manifestUrl, ct).ConfigureAwait(false);
+        var manifest = await LoadAsync(manifestUrl, cfg?.SelfManifestUrls, ct).ConfigureAwait(false);
 
         if (manifest.Schema != 1)
             throw new SelfUpdateException("UPD-7001", $"manifest schema={manifest.Schema}，只支持 1");
@@ -175,77 +176,140 @@ public static class SelfUpdateChecker
         return new SelfUpdateCheckResult(manifest, asset, current, manifest.Version, hasUpdate, belowMin);
     }
 
-    /// <summary>manifest 自身的回退通道。镜像只代理「资产下载」不够——检查这一步先失败，后面全做不了。</summary>
+    /// <summary>
+    /// manifest 自身的回退通道。镜像只代理「资产下载」不够——检查这一步先失败，后面全做不了。
+    /// 这两条代理的是 GitHub 上的原始地址，内容与直连一致，所以只在「权威源全挂」时才轮到它们。
+    /// </summary>
     static readonly string[] ManifestProxyPrefixes =
     {
         "https://ghfast.top/",
         "https://gh-proxy.com/",
     };
 
-    public static async Task<SelfUpdateManifest> LoadAsync(string? manifestUrl, CancellationToken ct = default)
+    /// <summary>单个源的最长等待。清单只有几 KB，5 秒拿不回来就等于这条源不可用。</summary>
+    static readonly TimeSpan PerSourceTimeout = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// 已有可用清单后，再向权威源「抬版本」时的短超时。
+    /// 国内无代理时 GitHub 直连必挂，这里不能按 5 秒等——等满就等于每次检查白加 5 秒。
+    /// </summary>
+    static readonly TimeSpan ReconcileTimeout = TimeSpan.FromSeconds(4);
+
+    /// <summary>
+    /// 拉自更新清单。顺序：<b>国内副本（Gitee raw）→ GitHub 权威地址 → 前缀式代理</b>。
+    ///
+    /// 为什么要换 Gitee 打头：这里的主地址是 <c>releases/latest/download/manifest.json</c>，
+    /// 国内无代理用户连「检查更新」都点不动，而自更新页只给 15 秒总预算——
+    /// 直连卡死时后面的代理根本轮不上，界面只会显示「检查失败」。
+    ///
+    /// 为什么副本在前还要照样问一次权威源：副本没跟着发版更新时，光看副本会一直说「已是最新」。
+    /// 所以拿到副本后仍向权威源探一次，取<b>版本更高的那份</b>；这一探有短超时、失败也不报错。
+    /// </summary>
+    public static async Task<SelfUpdateManifest> LoadAsync(
+        string? manifestUrl,
+        IReadOnlyList<string>? alternates = null,
+        CancellationToken ct = default)
     {
         var primary = string.IsNullOrWhiteSpace(manifestUrl) ? DefaultManifestUrl : manifestUrl.Trim();
+        var isLocal = TryLocalPath(primary, out _);
 
-        var candidates = new List<string> { primary };
-        if (!TryLocalPath(primary, out _))
-            foreach (var prefix in ManifestProxyPrefixes)
-                candidates.Add(prefix + primary);
+        // 权威源一组：国内副本在前，原地址在后（顺序与 file:// 抑制镜像的规则都复用 MirrorRules.Urls）。
+        var authoritative = MirrorRules.Urls(primary, alternates);
 
         var errors = new List<string>();
-        foreach (var url in candidates)
+        SelfUpdateManifest? best = null;
+
+        foreach (var url in authoritative)
         {
-            try
-            {
-                string body;
-                if (TryLocalPath(url, out var local))
-                {
-                    body = await File.ReadAllTextAsync(local, ct).ConfigureAwait(false);
-                }
-                else
-                {
-                    using var resp = await Http.GetAsync(url, HttpCompletionOption.ResponseContentRead, ct)
-                        .ConfigureAwait(false);
+            var m = await TryFetchAsync(url, best, errors, ct).ConfigureAwait(false);
+            if (m is not null && (best is null || IsNewer(m.Version, best.Version))) best = m;
+        }
 
-                    if (!resp.IsSuccessStatusCode)
-                    {
-                        var hint = resp.StatusCode == HttpStatusCode.NotFound
-                            ? "（404：release / manifest 还没上传）"
-                            : "";
-                        throw new SelfUpdateException("UPD-7001",
-                            $"manifest 获取失败：HTTP {(int)resp.StatusCode}{hint}");
-                    }
-
-                    body = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-                }
-
-                return JsonSerializer.Deserialize<SelfUpdateManifest>(body, JsonOptions)
-                       ?? throw new JsonException("空 manifest");
-            }
-            catch (OperationCanceledException) { throw; }
-            catch (SelfUpdateException ex)
+        // 权威源一条都没成，才轮到代理；已成的话代理只会拿到同样内容，白等两轮。
+        if (best is null && !isLocal)
+        {
+            foreach (var prefix in ManifestProxyPrefixes)
             {
-                // 404 是「版本没发」，不是网络问题，没必要再换通道试
-                if (ex.Message.Contains("404")) throw;
-                errors.Add(Describe(url, ex.Message));
-            }
-            catch (JsonException ex)
-            {
-                errors.Add(Describe(url, "manifest 解析失败：" + ex.Message));
-            }
-            catch (Exception ex)
-            {
-                errors.Add(Describe(url, ex.Message));
+                var m = await TryFetchAsync(prefix + primary, null, errors, ct).ConfigureAwait(false);
+                if (m is not null) { best = m; break; }
             }
         }
 
-        throw new SelfUpdateException("UPD-7001",
-            "manifest 获取失败（直连与镜像通道都不可用）：" + string.Join(" ｜ ", errors));
+        if (best is not null) return best;
+
+        // 全部 404 说明「这个版本还没发」，不是网络问题：调用方靠这句话把界面切成「尚未发布新版本」。
+        var all404 = errors.Count > 0 && errors.All(e => e.Contains("404", StringComparison.Ordinal));
+        var head = all404
+            ? "manifest 获取失败（404：release / manifest 还没上传）"
+            : "manifest 获取失败（直连与镜像通道都不可用）";
+        throw new SelfUpdateException("UPD-7001", head + "：" + string.Join(" ｜ ", errors));
+    }
+
+    /// <summary>
+    /// 取一份清单。<paramref name="best"/> 非空表示「已经有一份可用的了」，
+    /// 此时只做抬版本探测：给短超时，失败只吞掉不记错（不该因为权威源连不上就否定已有结果）。
+    /// </summary>
+    static async Task<SelfUpdateManifest?> TryFetchAsync(
+        string url, SelfUpdateManifest? best, List<string> errors, CancellationToken ct)
+    {
+        var reconcile = best is not null;
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        budget.CancelAfter(reconcile ? ReconcileTimeout : PerSourceTimeout);
+        var token = budget.Token;
+
+        try
+        {
+            string body;
+            if (TryLocalPath(url, out var local))
+            {
+                body = await File.ReadAllTextAsync(local, token).ConfigureAwait(false);
+            }
+            else
+            {
+                using var resp = await Http.GetAsync(url, HttpCompletionOption.ResponseContentRead, token)
+                    .ConfigureAwait(false);
+
+                if (!resp.IsSuccessStatusCode)
+                {
+                    var hint = resp.StatusCode == HttpStatusCode.NotFound
+                        ? "（404：release / manifest 还没上传）"
+                        : "";
+                    throw new SelfUpdateException("UPD-7001",
+                        $"manifest 获取失败：HTTP {(int)resp.StatusCode}{hint}");
+                }
+
+                body = await resp.Content.ReadAsStringAsync(token).ConfigureAwait(false);
+            }
+
+            return JsonSerializer.Deserialize<SelfUpdateManifest>(RemoteTextLoader.StripBom(body), JsonOptions)
+                   ?? throw new JsonException("空 manifest");
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            // 到点没回来。抬版本探测直接放弃；本轮首次尝试则记一笔超时。
+            if (!reconcile) errors.Add(Describe(url, $"超时（{PerSourceTimeout.TotalSeconds:0} 秒无响应）"));
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (SelfUpdateException ex)
+        {
+            if (!reconcile) errors.Add(Describe(url, ex.Message));
+        }
+        catch (JsonException ex)
+        {
+            if (!reconcile) errors.Add(Describe(url, "manifest 解析失败：" + ex.Message));
+        }
+        catch (Exception ex)
+        {
+            if (!reconcile) errors.Add(Describe(url, ex.Message));
+        }
+
+        return null;
     }
 
     static string Describe(string url, string message)
     {
-        var tag = url.StartsWith(DefaultManifestUrl, StringComparison.OrdinalIgnoreCase)
-            ? "直连"
+        var tag = url.Contains("gitee.com") ? "gitee"
+            : url.StartsWith(DefaultManifestUrl, StringComparison.OrdinalIgnoreCase) ? "直连"
             : url.Contains("ghfast.top") ? "ghfast"
             : url.Contains("gh-proxy.com") ? "gh-proxy"
             : "自定义";

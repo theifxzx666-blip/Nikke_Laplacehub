@@ -113,30 +113,33 @@ public static class PathService
     public static string? EnsureConfigured()
     {
         var cfg = Load();
-        if (!IsConfigured(cfg)) return null;
-
-        var needClient = !ClientConfigured(cfg!);
-        var needServer = !ServerConfigured(cfg!);
-        if (!needClient && !needServer) return null;
-
-        var hits = Scan(2, 1500);
-        var notes = new List<string>();
-
-        if (needClient)
-        {
-            var hit = hits.FirstOrDefault(h => h.Kind == PathKind.Client);
-            if (hit is not null && Adopt(hit, out var note)) notes.Add(note);
-        }
-        if (needServer)
-        {
-            var hit = hits.FirstOrDefault(h => h.Kind == PathKind.Server);
-            if (hit is not null && Adopt(hit, out var note)) notes.Add(note);
-        }
-
-        return notes.Count == 0 ? null : "已自动接上原安装：" + string.Join("；", notes);
+        if (cfg?.Root is null || !Directory.Exists(cfg.Root)) return null;
+        if (ClientConfigured(cfg) && ServerConfigured(cfg)) return null;
+        var before = (cfg.ClientRel, cfg.ServerRel, cfg.OfficialRoot);
+        ResolveWorkspace(cfg);
+        if (before == (cfg.ClientRel, cfg.ServerRel, cfg.OfficialRoot)) return null;
+        return Save(cfg, out var error) ? "已更新工作空间内的安装路径" : throw new IOException(error);
     }
 
-    /// <summary>落盘（含目录创建、记忆、根同步）。</summary>
+    public static void ResolveWorkspace(AppConfig cfg)
+    {
+        var root = cfg.Root ?? throw new ArgumentException("请先选择工作空间");
+        var hits = PathProbe.Scan(2, 3000, preferredRoots: [root], includeDrives: false);
+        string? Unique(PathKind kind)
+        {
+            var paths = hits.Where(h => h.Kind == kind).Select(h => h.Dir).Take(2).ToArray();
+            return paths.Length == 1 ? paths[0] : null;
+        }
+
+        var client = ClientConfigured(cfg) ? cfg.ClientRoot : Unique(PathKind.Client);
+        var server = ServerConfigured(cfg) ? cfg.ServerDir : Unique(PathKind.Server);
+        (cfg.ClientRel, cfg.ServerRel) = RootResolver.RelFromDirs(root,
+            client ?? cfg.ClientRel, server ?? cfg.ServerRel);
+        var official = Unique(PathKind.Official);
+        if (cfg.OfficialRoot is null || !Directory.Exists(cfg.OfficialRoot))
+            cfg.OfficialRoot = official ?? cfg.OfficialRoot ?? Path.Combine(root, "official");
+    }
+
     public static bool Save(AppConfig cfg, out string error)
     {
         error = "";

@@ -51,6 +51,12 @@ public sealed partial class UpdatePage : UserControl
     SelfUpdateCheckResult? _self;
     VelopackStatus? _velo;
     UpdateCheckResult? _server;
+
+    /// <summary>
+    /// 上游（GitHub API）没读到时的一句话原因。与「包状态」分开存：上游读不到只说明
+    /// 「最新提交/最新版本」这条信息缺了，不代表本机安装与服务端包检查失败。
+    /// </summary>
+    string? _serverUpstreamNote;
     TextBlock _bottomLog = null!;
     Border _offlineBar = null!;
     TextBlock _offlineText = null!;
@@ -185,6 +191,7 @@ public sealed partial class UpdatePage : UserControl
 
         Loaded += async (_, _) =>
         {
+            var pathsChanged = ReloadUpdateConfig();
             Select(_selected);
             SyncDock();
             SyncOfflineBar();
@@ -193,9 +200,9 @@ public sealed partial class UpdatePage : UserControl
             // 进页面只自动跑一轮；切左列表不再触发检测（以前每次点组件都 CheckSelectedAsync，
             // 三类安装器被反复拉着测，网络与磁盘请求排成队）。
             // 60 秒内重复进出也不重测，用户想刷新点右上「全部检查」。
-            if (DateTime.Now - _lastAutoCheck < TimeSpan.FromSeconds(60)) return;
+            if (!pathsChanged && DateTime.Now - _lastAutoCheck < TimeSpan.FromSeconds(60)) return;
             _lastAutoCheck = DateTime.Now;
-            await CheckAllAsync(force: false);
+            await CheckAllAsync(force: pathsChanged);
         };
     }
 
@@ -354,16 +361,56 @@ public sealed partial class UpdatePage : UserControl
     /// <summary>
     /// 一轮全量检测。<paramref name="force"/>=true 时绕开 60 秒清单缓存
     /// （用户点「全部检查」必须看到当下值，不能是两分钟前那一份）。
+    /// 2026-12-14 反馈「检测逻辑很混乱」：检测期间没有任何过程反馈，三个组件各查各的、
+    /// 结果散在三个面板里 —— 现在头部实时显示「正在检查哪一项」，结束后写一条汇总。
     /// </summary>
+    bool ReloadUpdateConfig()
+    {
+        var latest = ConfigStore.Load() ?? new AppConfig();
+        var pathsChanged = latest.ClientRoot != _cfg.ClientRoot || latest.ServerDir != _cfg.ServerDir;
+        _cfg = latest;
+        if (!pathsChanged) return false;
+
+        _client = null;
+        _patch = null;
+        _serverPkg = null;
+        _server = null;
+        _cache = null;
+        _serverUpstreamNote = null;
+        _lastCheckAt = null;
+        return true;
+    }
+
     async Task CheckAllAsync(bool force)
     {
+        force |= ReloadUpdateConfig();
+        _checkedAt.Text = "正在检查：私服客户端…";
         await CheckClientAsync(verify: false, force);
+        _checkedAt.Text = "正在检查：工作台自更新…";
         await CheckSelfAsync();
+        _checkedAt.Text = "正在检查：EpinelPS 服务端…";
         await CheckServerAsync();
         _lastCheckAt = DateTime.Now;
         _checkedAt.Text = $"{_lastCheckAt:HH:mm:ss} 已检查";
         SyncOfflineBar();
         RefreshPanel();
+
+        // 汇总一行：三个组件的结论放一起，用户不用点开三个面板各看一遍
+        try
+        {
+            var clientText = _client is null ? "未检测" : _client.Status switch
+            {
+                ClientStatus.NotInstalled => "未安装",
+                ClientStatus.UpdateAvailable => $"可更新 {_client.LocalVersion}→{_client.TargetVersion}",
+                ClientStatus.ClientNewer => "客户端过新",
+                ClientStatus.NeedsRepair => "需修复",
+                _ => "一致"
+            };
+            var selfText = _velo is null ? "未检测" : _velo.HasUpdate ? "可更新" : "已是最新";
+            var serverText = _server is null ? "未检测" : _server.HasUpdate ? "可更新" : "已是最新";
+            AppServices.Log.Info($"版更检测汇总：客户端 {clientText} · 工作台 {selfText} · 服务端 {serverText}", "update check summary");
+        }
+        catch { /* 汇总失败不影响检测 */ }
     }
 
     void SetItemStatus(Comp key, string text, Color color)

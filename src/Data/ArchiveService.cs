@@ -47,7 +47,11 @@ public sealed class ArchiveService
         var found = DbLocator.Probe(hint, m => _log.Info(m), maxDepth, scanDrives);
         if (found is null)
         {
-            _log.Warn("未找到 db.json，存档功能不可用");
+            // 启动时先做一次「不扫盘」的快速探测，命中不了紧接着就后台深扫。
+            // 那里报「存档功能不可用」是假警报：12-13 新机日志里它出现在真正扫到
+            // E:\NIKKE\EpinesIPS\db.json 之前，看着像存档坏了。只有扫过盘还没找到才算失败。
+            if (scanDrives) _log.Warn("未找到 db.json，存档功能不可用");
+            else _log.Info("快速探测未命中存档，转入后台扫描");
             return false;
         }
 

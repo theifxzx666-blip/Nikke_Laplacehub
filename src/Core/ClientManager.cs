@@ -45,6 +45,12 @@ public sealed class ClientManifest
     public List<string> Mirrors { get; set; } = new();
 
     /// <summary>
+    /// 下载源改写规则（主源 → 备用源）。主源写 Gitee，规则里指回 GitHub；
+    /// base / files / patches / 每一个分卷都按它展开候选源，见 <see cref="MirrorRules"/>。
+    /// </summary>
+    public List<MirrorRule> MirrorRules { get; set; } = new();
+
+    /// <summary>
     /// 这份清单是怎么取到的（ETag / 远端修改时间 / 是否命中缓存）。
     /// 不进 JSON：它是读取过程的副产物，不是清单内容。
     /// 界面拿它回答「你看的是哪一版、什么时候的」，比只显示版本号更能定位「传了但看不到」。
@@ -114,14 +120,37 @@ public static class ClientManager
 
     public static async Task<ClientManifest> LoadManifestAsync(AppConfig cfg, CancellationToken ct, bool force = false)
     {
-        var url = cfg.ClientManifestUrl;
-        if (string.IsNullOrWhiteSpace(url)) throw new InvalidOperationException("ClientManifestUrl 未配置");
-        var remote = await RemoteTextLoader.FetchAsync(Http, url, TextCache, force, ct).ConfigureAwait(false);
-        var m = JsonSerializer.Deserialize<ClientManifest>(remote.Text, JsonOpt)
-                ?? throw new InvalidOperationException("client-manifest.json 解析失败");
-        m.Remote = remote;
-        ResolveRelative(m, url);
-        return m;
+        var urls = MirrorRules.Urls(cfg.ClientManifestUrl, cfg.ClientManifestUrls);
+        if (urls.Count == 0) throw new InvalidOperationException("ClientManifestUrl 未配置");
+
+        Exception? last = null;
+        ClientManifest? best = null;
+        var sources = 0;
+        foreach (var url in urls)
+        {
+            try
+            {
+                var remote = await RemoteTextLoader.FetchAsync(Http, url, TextCache, force, ct).ConfigureAwait(false);
+                var m = JsonSerializer.Deserialize<ClientManifest>(RemoteTextLoader.StripBom(remote.Text), JsonOpt)
+                        ?? throw new InvalidOperationException("client-manifest.json 解析失败");
+                m.Remote = remote;
+                ResolveRelative(m, url);
+                sources++;
+
+                // 「先成功即返回」会踩一个坑：Gitee 副本没跟着发版更新时，界面会信旧版本说「已是最新」。
+                // 所以多源都取，按版本号取最高的那份；同版本保留先拿到的那份。
+                if (best is null || Compare(m.Version, best.Version) > 0) best = m;
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                // 一个源 404（清单还没推到这个镜像）或超时，都只该换下一条，不该让整页「检查失败」
+                last = ex;
+            }
+        }
+
+        if (best is not null) return best;
+        throw new InvalidOperationException($"清单获取失败（{urls.Count} 个源都不可用）：{last?.Message}", last);
     }
 
     static void ResolveRelative(ClientManifest m, string baseUrl)
@@ -138,7 +167,7 @@ public static class ClientManager
     public static async Task<ClientFilesDoc> LoadFilesAsync(ClientManifest m, CancellationToken ct, bool force = false)
     {
         var remote = await RemoteTextLoader.FetchAsync(Http, m.Files.Url, TextCache, force, ct).ConfigureAwait(false);
-        return JsonSerializer.Deserialize<ClientFilesDoc>(remote.Text, JsonOpt)
+        return JsonSerializer.Deserialize<ClientFilesDoc>(RemoteTextLoader.StripBom(remote.Text), JsonOpt)
                ?? throw new InvalidOperationException("client-files.json 解析失败");
     }
 
@@ -162,7 +191,7 @@ public static class ClientManager
             var local = client.Version;
 
             if (local is null)
-                return new ClientState(ClientStatus.NotInstalled, null, target, manifest, null, [], client.Error);
+                return new ClientState(PathProbe.IsClientDir(root) ? ClientStatus.Unknown : ClientStatus.NotInstalled, null, target, manifest, null, [], client.Error);
 
             if (Compare(local, target) < 0)
                 return new ClientState(ClientStatus.UpdateAvailable, local, target, manifest, null, [], null);
@@ -221,7 +250,6 @@ public static class ClientManager
         Action<LauncherLogLevel, string, string, string>? log, CancellationToken ct)
     {
         var root = Root(cfg);
-        Directory.CreateDirectory(root);
         var scope = LogScope.Begin("install.client", new { version = m.Version, root });
         try
         {
@@ -237,6 +265,12 @@ public static class ClientManager
             await ApplyPatchesAsync(cfg, m, progress, log, ct);
             WriteStamp(root, m.Version, "install");
             log?.Invoke(LauncherLogLevel.Success, "UPD-5000", "OK", $"客户端安装完成 {m.Version}");
+
+            // 首装预热：后台把线路完整实测一遍并缓存（不带吞吐的轻量选优挑不出快节点，
+            // 用户反馈过「没优化导致下载资源非常慢」）。装完就在后台跑，第一次启动零等待。
+            HostPlanBuilder.WarmUpInBackground(cfg, msg =>
+                log?.Invoke(LauncherLogLevel.Normal, "UPD-5000", "..", msg));
+
             scope.End(true);
         }
         catch (Exception ex)
@@ -332,21 +366,40 @@ public static class ClientManager
         }
     }
 
+    internal static Task<string> DownloadPatchArchiveAsync(ClientManifest manifest, CancellationToken ct) =>
+        DownloadAsync(manifest.Patches, "patches-" + manifest.Version, manifest, null, null, ct);
+
+    internal static void VerifyPatchArchive(string path, ClientArtifact expected)
+    {
+        if (expected.Sha256.Length != 64 ||
+            !string.Equals(SelfUpdateDownloader.Sha256File(path), expected.Sha256, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("补丁包与当前版本清单的 SHA-256 不一致，请重新下载对应版本。");
+        using var zip = ZipFile.OpenRead(path);
+        foreach (var name in new[] { "myCA.pem", "Launcher/nikke_launcher.exe" })
+            if (zip.Entries.Count(e => e.FullName.Replace('\\', '/') == name && e.Length > 0) != 1)
+                throw new InvalidDataException("补丁包缺少有效文件或存在重复项：" + name);
+    }
+
     static async Task ApplyPatchesAsync(AppConfig cfg, ClientManifest m, IProgress<SelfUpdateProgress>? progress,
-        Action<LauncherLogLevel, string, string, string>? log, CancellationToken ct)
+        Action<LauncherLogLevel, string, string, string>? log, CancellationToken ct, string? localArchive = null)
     {
         var root = Root(cfg);
         log?.Invoke(LauncherLogLevel.Normal, "UPD-6000", "..", "读取补丁包（证书 CA / 启动器 841）");
-        var zipPath = await DownloadAsync(m.Patches, "patches-" + m.Version, m, progress, log, ct);
-        // 注意：解压目录不能和下载目录同名，否则会把刚下好的 pkg.zip 一起删掉
-        var temp = Path.Combine(Path.GetTempPath(), "Laplacehub-update", "client-patches-extract-" + m.Version);
-        if (Directory.Exists(temp)) Directory.Delete(temp, true);
-        ZipFile.ExtractToDirectory(zipPath, temp);
+        var zipPath = localArchive ?? await DownloadAsync(m.Patches, "patches-" + m.Version, m, progress, log, ct);
+        using var archiveLock = File.OpenRead(zipPath);
+        VerifyPatchArchive(zipPath, m.Patches);
+        foreach (var target in new[] { @"Launcher\nikke_launcher.exe", @"Launcher\intl_service\intl_cacert.pem",
+            @"NIKKE\game\nikke_Data\Plugins\x86_64\intl_cacert.pem" })
+            if (!File.Exists(Path.Combine(root, target)))
+                throw new FileNotFoundException("目标文件缺失，请核对客户端目录：" + Path.Combine(root, target));
+        var temp = Path.Combine(Path.GetTempPath(), "Laplacehub-update", "verified", m.Patches.Sha256);
+        ZipFile.ExtractToDirectory(zipPath, temp, overwriteFiles: true);
 
         var caPath = Path.Combine(temp, "myCA.pem");
         if (File.Exists(caPath))
         {
             var ca = File.ReadAllText(caPath).Trim();
+            if (ca.Length == 0) throw new InvalidDataException("补丁包内的证书为空");
             foreach (var rel in new[]
             {
                 @"NIKKE\game\nikke_Data\Plugins\x86_64\intl_cacert.pem",
@@ -376,7 +429,7 @@ public static class ClientManager
         if (File.Exists(launcherSrc) && File.Exists(launcherDst))
         {
             var ver = FileVersionInfo.GetVersionInfo(launcherDst).FileVersion ?? "";
-            if (!ver.Contains("841", StringComparison.Ordinal))
+            if (SelfUpdateDownloader.Sha256File(launcherDst) != SelfUpdateDownloader.Sha256File(launcherSrc))
             {
                 Backup(launcherDst);
                 File.Copy(launcherSrc, launcherDst, true);
@@ -384,7 +437,7 @@ public static class ClientManager
             }
             else
             {
-                log?.Invoke(LauncherLogLevel.Normal, "UPD-6002", "..", "启动器已是 841，跳过替换");
+                log?.Invoke(LauncherLogLevel.Normal, "UPD-6002", "..", "启动器与补丁包一致，跳过替换");
             }
         }
 
@@ -400,24 +453,29 @@ public static class ClientManager
     }
 
     public static async Task<ClientPatchStatus> GetPatchStatusAsync(AppConfig cfg, ClientManifest m,
-        Action<LauncherLogLevel, string, string, string>? log, CancellationToken ct)
+        Action<LauncherLogLevel, string, string, string>? log, CancellationToken ct, string? localArchive = null)
     {
         var root = Root(cfg);
         try
         {
-            var zipPath = await DownloadAsync(m.Patches, "patches-" + m.Version, m, null, log, ct);
-            var temp = Path.Combine(Path.GetTempPath(), "Laplacehub-update", "client-patches-extract-" + m.Version);
-            if (Directory.Exists(temp)) Directory.Delete(temp, true);
-            ZipFile.ExtractToDirectory(zipPath, temp);
-            var ca = Path.Combine(temp, "myCA.pem");
-            var caText = File.Exists(ca) ? File.ReadAllText(ca).Trim() : "";
+            var zipPath = localArchive ?? await DownloadAsync(m.Patches, "patches-" + m.Version, m, null, log, ct);
+            using var archiveLock = File.OpenRead(zipPath);
+            VerifyPatchArchive(zipPath, m.Patches);
+            using var archive = ZipFile.OpenRead(zipPath);
+            using var reader = new StreamReader(archive.GetEntry("myCA.pem")!.Open());
+            var caText = (await reader.ReadToEndAsync(ct)).Trim();
             bool caApplied = caText.Length > 0 &&
                 CaContains(Path.Combine(root, @"NIKKE\game\nikke_Data\Plugins\x86_64\intl_cacert.pem"), caText) &&
                 CaContains(Path.Combine(root, @"Launcher\intl_service\intl_cacert.pem"), caText);
             bool launcherApplied = false;
             var launcher = Path.Combine(root, "Launcher", "nikke_launcher.exe");
             if (File.Exists(launcher))
-                launcherApplied = (FileVersionInfo.GetVersionInfo(launcher).FileVersion ?? "").Contains("841", StringComparison.Ordinal);
+            {
+                var entry = archive.Entries.Single(e => e.FullName.Replace('\\', '/') == "Launcher/nikke_launcher.exe");
+                using var expectedLauncher = entry.Open();
+                var expectedHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(expectedLauncher));
+                launcherApplied = string.Equals(expectedHash, SelfUpdateDownloader.Sha256File(launcher), StringComparison.OrdinalIgnoreCase);
+            }
             var sodium = Path.Combine(root, @"NIKKE\game\nikke_Data\Plugins\x86_64\sodium.dll");
             // 一次读取拿全「体积 + sha16 + 公钥命中」，判据只看命中次数（尺寸只是构建差异）
             var fp = ClientPatcher.Probe(sodium);
@@ -431,9 +489,9 @@ public static class ClientManager
     }
 
     public static async Task ApplyPatchesOnlyAsync(AppConfig cfg, ClientManifest m,
-        Action<LauncherLogLevel, string, string, string>? log, CancellationToken ct)
+        Action<LauncherLogLevel, string, string, string>? log, CancellationToken ct, string? localArchive = null)
     {
-        await ApplyPatchesAsync(cfg, m, null, log, ct);
+        await ApplyPatchesAsync(cfg, m, null, log, ct, localArchive);
     }
 
     public static Task<int> RestorePatchesAsync(AppConfig cfg)
@@ -502,10 +560,11 @@ public static class ClientManager
             Size = artifact.Size,
             Sha256 = artifact.Sha256
         };
-        foreach (var prefix in m.Mirrors)
+        // 候选源 = 主源（Gitee）→ 规则展开（GitHub）→ 前缀镜像（ghfast / gh-proxy）；主源不重复塞进 Mirrors
+        foreach (var url in MirrorRules.Candidates(artifact.Url, m.MirrorRules, m.Mirrors))
         {
-            if (string.IsNullOrWhiteSpace(prefix)) continue;
-            asset.Mirrors.Add(prefix.TrimEnd('/') + "/" + artifact.Url);
+            if (string.Equals(url, artifact.Url, StringComparison.OrdinalIgnoreCase)) continue;
+            asset.Mirrors.Add(url);
         }
         return await SelfUpdateDownloader.DownloadAsync(asset, "client-" + tag, progress, log, ct);
     }
@@ -513,7 +572,8 @@ public static class ClientManager
 
     public static async Task<string> DownloadPartsAsync(ClientArtifact artifact, string tag,
         Action<LauncherLogLevel, string, string, string>? log,
-        IProgress<SelfUpdateProgress>? progress, CancellationToken ct)
+        IProgress<SelfUpdateProgress>? progress, CancellationToken ct,
+        IReadOnlyList<MirrorRule>? rules = null)
     {
         var dir = Path.Combine(Path.GetTempPath(), "Laplacehub-update", "client-" + tag);
         Directory.CreateDirectory(dir);
@@ -534,6 +594,13 @@ public static class ClientManager
 
                 log?.Invoke(LauncherLogLevel.Normal, "UPD-7002", "..", $"第 {i + 1}/{artifact.Parts.Count} 卷 · {part.Size / 1048576.0:0.0} MB");
                 var asset = new SelfUpdateAsset { Os = "win-x64", Url = part.Url, Size = part.Size, Sha256 = part.Sha256 };
+                // 分卷同样要能吃备用源：Gitee 单仓附件 1 GB + 单文件 100 MB，主力必然在 Gitee，
+                // 而 Gitee 挂掉/限流时只能靠规则展开的 GitHub 卷兜底（此前这里只传 Url，等于单点）
+                foreach (var url in MirrorRules.Candidates(part.Url, rules))
+                {
+                    if (string.Equals(url, part.Url, StringComparison.OrdinalIgnoreCase)) continue;
+                    asset.Mirrors.Add(url);
+                }
                 await SelfUpdateDownloader.DownloadAsync(asset, $"client-{tag}-p{index:D3}",
                     new Progress<SelfUpdateProgress>(p =>
                     {

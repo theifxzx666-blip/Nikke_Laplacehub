@@ -4,14 +4,41 @@
 
 ## 零、接手先读（2026-12-13 整理）
 
-> 交接全文：`核心目录\方案_接手交接_v1_20261213.md`（会话 ID / 文件地图 / 门禁 / 待裁决 / 第一小时清单）
+> 交接全文：`核心目录\方案_接手交接_v2_20261214.md`（会话 ID / 仓库与令牌 / 未完成事项 / 文件地图 / 门禁 / 待裁决 / 第一小时清单）
+> 上一版：`核心目录\方案_接手交接_v1_20261213.md`（架构分层与六条坑仍有效）
 
-- **版本**：csproj `<Version>` = **1.40.9**（未发布）；`<FileVersion>` 仍是 1.40.8.0，**发版前必须同步**。
-- **最新已发布**：v1.40.8（2026-12-13 05:35，Release 已上线）。
-- **HEAD**：工位仓 `93cf5d9`（版更看板改版落地 UV-01~04）；根仓 `aa83a08`。
-- **门禁**：`dotnet build src\Laplacehub.sln -c Release -warnaserror`（0/0）→ `dotnet test`（182）→ `python 核心目录\工具\架构体检.py --gate`（[GATE] 通过）。
-- **还剩什么**：路线图 P0/P1/P2 全结项；只剩「发 v1.40.9」与「大包下载实测」，都不是开发任务。
+- **版本**：csproj `<Version>` = **1.40.15**（已打包上机测试，**未发布**）；`<FileVersion>` 已同步 1.40.15.0。
+- **最新已发布**：v1.40.14（2026-12-14 11:55，GitHub Release + Gitee release + raw 清单双通道验证通过）。
+- **HEAD**：工位仓 `ae8683d`（日志粘底滚动 / 服务端窗口开关 / agent 错误记录）；根仓 `cdcdbb9`。
+- **门禁**：`dotnet build src -c Release`（0/0）→ `dotnet test tests\Laplacehub.Tests`（**291**）→ `python "00_规范\工具\校验工位结构.py"`。
+- **还剩什么**：① 1.40.15 等用户实测六点后发双通道；② Gitee 服务端 zip 仍是 r4，需从 r5 重打重传；③ hosts P2/P3（`方案_HostsTool0.6借鉴_20261214.md`）。
+- **服务端现状**：r5 已部署 `F:\[Game]Nikke_Local\EpinelPS\EpinelPS.exe`（PID 16564，443 监听，探针 `ArenaHelper=1`）。
 - **两条会话分工**：本会话只碰 `Nikke_Laplacehub`，EpinelPS 侧交 DSH（`session-fb7d5ab2-…`），别越界。
+
+## 零五、错误记录与硬约束（防上下文折叠，持续追加）
+
+> 用户反复强调的约束 + 已修 BUG 的判据。上下文折叠后先读这节，别再踩已修过的坑。
+
+**反复强调的约束（用户明确要求过）**
+
+| 约束 | 内容 | 来源 |
+| :-: | :--- | :--- |
+| 时间线 | 2026-12-14：hosts 选优落地（多 DNS+v6 边缘）、启动动线测速进度可视化（CHG-76）、代理模式清残留 cloud 钉行（CHG-77）、服务端补丁框架与 r5（上游/双服切换仓管） | 多轮反馈 |
+| 反馈闭环 | 用户给的诊断包/截图里的现象（卡顿、文案与实际不符等）都是实锤线索，先复现定位再改，不许猜 | 12-14 多轮 |
+| 日志可见性 | 凡耗时操作（测速/下载/更新）必须有逐项进度反馈，「卡住错觉」= 事故；日志面板要实时跟随最新 | 12-14 |
+| 服务端窗口 | EpinelPS 默认隐藏窗口、stdout 接面板；「显示服务端窗口」开关（ServerShowConsole）勾上走独立控制台 | 12-14 |
+| 每个开关可解释 | 勾选项（同时启动客户端/启动前测速/显示服务端窗口）都要 ToolTip 说清开与关各自的后果 | 12-14 |
+
+**已修 BUG 的判据（回归时先查这些）**
+
+| BUG | 判据/根因 | 修法 |
+| :-: | :--- | :--- |
+| 服务端日志假白/不跟随 | LogPanel 服务端页曾有「最新一条」钉顶框，重复占地已移除；自动滚动=粘底（StickyScroll，±40px 容差），翻历史不抢滚动条 | LogPanel / ShellWindow 抽屉 |
+| hosts「提示不钉却仍钉」 | 文案对了但旧行没清：`# op_game` 等区块外生效 cloud 行架空「代理不钉」 | cdnByProxy 判据，五个写块入口全传 |
+| 启动测速 165s 零日志 | 12:05:33→12:08:18 无任何输出 = 卡住错觉实锤 | ProbeDomainAsync 逐候选 IProgress 全链路透传 |
+| 竞技场「被封锁」 | 从**单补丁树**构建服务端 → 09 号补丁其余部分全丢（exe 探针 ArenaHelper=0） | 构建只许从套完全部补丁的树走；build-server.ps1 逐补丁探针断言（上游双服切换仓） |
+| 洗练丢锁 | 洗练窗口点锁不走 unlockoption，随 ReqAwakeningResetOption.Slot1..3 内联传，服务端必须合并 | 服务端 ResetOption 处理（上游双服切换仓） |
+| 服务端日志被 SQL 淹没 | EpinelPS 的 EF 每条 SQL 都进 stdout | 展示层折叠（IsDbNoise），文件里仍全量 |
 
 ## 一、来历（2026-12-10）
 
@@ -560,6 +587,20 @@ WinForms 那版仍留在 `02_工位\50_客户端运维\双服切换\`，作为�
 | CHG-20261213-48 | 版更看板原型 + 大包下载通道分流 + 未登记目录归档 | Core/NetProxy · ClientManager · ServerPackageManager · UpdatePipeline · SelfUpdater · SelfUpdateMirrors · AppConfig · 核心目录/原型_版更看板_v1_20261213.html | P0 | **已完成（12:35）** | ① 原型：单文件 HTML 出 A~F 六图 + 深/浅 + L1/L2/L3 标注层 + 1280/1100 两档，`?s=C&t=light&a=1&w=1100` 可直达；② 大包：五处裸 HttpClient 改 `NetProxy.Handler()`，`DynamicWebProxy` 按宿主分流（github 走代理、ghfast/gh-proxy/ghproxy/gitee/jsdelivr 直连），新增 `AppConfig.ProxyBypassHosts`、下载日志多一行「出口 …」，177 测试绿；③ 归档：`EpinelPS-Dev`/`EpinelPS-Patched`（893 MB 上游克隆）与域级 `临时车间`（107 MB）移入 `03_归档`，`EpinelPS-运维` 迁到 `单机版处理\核心目录\方案文档\EpinelPS运维\`，`校验工位结构.py` 由 FATAL 转为通过 | 回退点：五处 HttpClient 恢复裸构造（回到只吃系统代理）、删 `ProxyBypassHosts`、原型文件可直接删；归档目录 `mv` 回原位即还原 |
 | CHG-20261213-49 | 版更看板改版落地（UV-01~04 = S2–S6） | Views/UpdatePage.cs · UpdatePage.Ui.cs · UpdatePage.Client.cs · UpdatePage.Self.cs · UpdatePage.Server.cs · Core/StatusPresenter.cs · Views/SettingsView.xaml(.cs) · Views/ShellWindow.xaml.cs · Core/Updates/VelopackUpdateService.cs | P0 | **已完成（13:30）** | ① S6 离线开关迁设置页「数据与缓存」（前置，否则 header 删不掉）；② S2 header 降噪 + 离线 InfoBar；③ S3 左列表 64px 卡行 + 描边淡底选中；④ S4 右面板四节（结论/关键数据/操作/详情）+ PathRow 单行；⑤ S5 按钮「≤1 主 + ≤2 描边 + 更多▾」，新增 `Ghost` 分组与 `ShortChip` 短文案；182 测试绿（+5）、gate 通过 | 回退点：`UpdatePage.Ui` 单文件可整体回旧版；S6 只删设置页那行 + 恢复本页勾选框 |
 | CHG-20261213-50 | 交接整理：契约 / 记忆 / 台账对齐 | AGENTS.md · agent.md · PROJECT_STATUS.md · 新建 `方案_接手交接_v1_20261213.md` | P1 | **已完成（13:40）** | ① 交接文档给出两条会话 ID 与文件路径（本会话 `259d44ab-…` jsonl；DSH `session-fb7d5ab2-…` zstd + 解压命令）、职责边界、文件地图、门禁、六条坑、待裁决 6 项、第一小时清单；② `AGENTS.md` 新增「协作分工」「交接入口」，版本行改 1.40.9 并标注 `FileVersion` 未跟上；③ `agent.md` 顶部加「零、接手先读」，§四待办按路线图改真；④ 根台账 Laplacehub 行记到 12-13、§六·B 条数 2→0、合计 55→53 | 纯文档，回退=删交接文档 + 还原四处文字；无代码依赖 |
+| CHG-20261213-51 | 三资源接入 Gitee 国内直连源（清单多源 + 分卷换源 + 自更新清单） | Core/MirrorRules.cs(新) · ClientManager · ServerPackageManager · SelfUpdateCheck · RemoteText · NetProxy · SelfUpdateMirrors · AppConfig · tests/ManifestSourcesTests.cs(新) · MirrorRulesTests.cs(新) · scripts/打包客户端.ps1 · 上传Gitee.ps1 · 发布.ps1 · 上传清单.ps1(新) · 三份清单 | P0 | **已完成（12-13 收尾）** | ① `MirrorRules` 规则式换源：base/files/patches **与每一个分卷**都按 from→to 展开候选源（此前 `DownloadPartsAsync` 只传 `part.Url`，分卷是单点；`ServerManifest.Mirrors` 声明了从没被读过）；② 三份清单多源候选：国内 raw 在前、GitHub 兜底，多源都取**按版本取最高**（先成功即返回会让滞后副本误报「已是最新」）；③ 自更新清单同病同治——`SelfManifestUrls` 指 gitee raw 固定路径，两阶段取源（权威对取高版本→两个都挂才用 ghfast/gh-proxy），单源 5s、抬版本探测 4s，因为自更新页只有 15s 总预算；④ `RemoteTextLoader.StripBom`：清单带 BOM 会让 `JsonSerializer` 直接抛；⑤ `DomesticHosts` 补 giteeusercontent；通道名 gitee 直连；⑥ 发布流程自动同步包+清单（缺 token 黄字给补发命令）。实测：15 条 Gitee 直链逐条 HEAD 200 且 `Content-Length` 与清单 `size` 逐字节一致（客户端 9 卷 / 服务端 3 卷 / 工作台 72,475,023），raw 清单回读 3729/1606/1736 B 一致；build 0/0、201 测试绿、gate 通过 | 回退：删 MirrorRules 与两个新字段（`ClientManifestUrls`/`ServerManifestUrls`/`SelfManifestUrls` 置空即恢复单源）、自更新 `LoadAsync` 回到「primary+前缀镜像」、删 上传清单.ps1 |
+| CHG-20261213-52 | v1.40.9 发布（Release 已上线，Latest） | CHANGELOG · agent.md · 20_交付/velopack-1.40.9 | P0 | **已完成（15:12）** | tag `v1.40.9` 非草稿，8 个资产：zip 72,554,899 B / sha256 `1976296d…`；Setup 83,480,486；Portable 75,569,752；full 75,768,230；**delta 1,261,480 B（1.40.8 → 1.40.9，0005 patched / 0264 unchanged）**；`releases.win.json` / `assets.win.json`；Gitee `nikke_laplacehub` release id 1445998 同包 69.2 MB，raw `manifests/manifest.json` 已覆盖为 1.40.9（回读 1,904 B 一致）；GitHub `releases/latest/download/manifest.json` 已指向 1.40.9，mirrors 首位是 Gitee；15 条直链复验全 200 | 回退：`gh release delete v1.40.9` + Gitee 删该发行版 + raw 清单回退到上一版 |
+| CHG-20261213-53 | 另一台设备实机日志核对 + 补丁集随包下发（v1.40.10 待发） | scripts/发布.ps1 · Views/UpdatePage.Client.cs · Views/UpdatePage.Server.cs · Views/UpdatePage.cs · Views/CheckReportWindow.cs · Views/LogPanel.cs · Core/UpdatePipeline.cs · Core/UpdateCheck.cs · Core/ServerHost.cs · Core/ServerProcess.cs · Core/Models.cs · Services/LogService.cs · App.xaml.cs · Laplacehub.csproj · tests/LogExportTimeTests.cs(新) · 核心目录/工具/校验发布包.py(新) | P0 | **已修复（v1.40.10 已打包未发布）** | ① **补丁集从来没被下发**：`发布.ps1` 只 `New-Item` 一个空 `补丁\` 目录，`Compress-Archive` 又把空目录静默丢掉 —— 1.37.0 之后每个包都不含补丁（1.29.5 及更早还有 10 个）。后果：版更管理 · EpinelPS 的补丁集在任何机器上都「未找到」，T2 一键更新在 UPD-2002「找不到 补丁\apply-patches.ps1」处直接失败。改为真复制 9 个 `.patch` + 脚本，缺件 `throw`，打完 zip 用 `ZipFile` 回读校验；`LocalPatchSet` 与 `FindPatchScript` 查找顺序统一（程序目录 → 私服根\双服切换 → 服务端目录\..）；`8 个本地补丁` 写死改按目录计数；新增 `校验发布包.py`。 ② **上游 403 误判检查失败**：`api.github.com` 匿名按出口 IP 限 60/h，共享代理出口三分钟连撞 5 次；新增 `UPD-0003` + 10 分钟冷却，版更页只在上游失败时记「上游暂缓」，不再把整行标红（包状态改由 Gitee 清单回答）。 ③ **导出日志时间线是假的**：`ExtractTime` 整行找 `h:mm:ss`，响应体 `T00:00:00Z` 会命中，找不到又退 `DateTime.Now` —— 200 行全显示「导出那一刻」。改为行首 24 字符内匹配、无戳留空（表格/文本/CSV 三处）。 ④ 未观察 Task 异常改为 Flatten 取真实异常 + 栈顶（原来只有 AggregateException 的套话，12-13 记了 10 条等于白记）；⑤ 主动停服不再刷 `SRV-0002 exit -1` 警告（`ServerProcess.LastStopAt` 10 秒窗口）；⑥ 一键体检关窗取消后不再记「成功」（jobs 说 Canceled/0%、ops 说 成功） | 实测：1.40.10 包 72,624,346 B，包内 `补丁/` 9 个 `.patch` + `apply-patches.ps1`，包内清单 `patches=9`，`校验发布包.py` OK；`--page update --update-component server` 截图，「补丁集」由「未找到」变 `01~09 · 9 个（最后：09-g…）`；build 0/0、208 测试绿（+4）、gate 通过。回退：`发布.ps1` 恢复空目录建法、`LocalPatchSet` 去掉程序目录候选、删 `校验发布包.py`、`UpdateCheck` 去掉冷却（UPD-0003 分支整段） |
+| CHG-20261213-54 | 新机启动私服崩（no such table: Triggers）→ 服务端包补 epinelps.db | 20_交付/server/*（包 + 清单 + 分卷 + 存档说明） · Core/EnvController.cs · Data/ArchiveService.cs · tests/ServerExitDiagnosisTests.cs(新) · 核心目录/工具/校验服务端包.py(新) | P0 | **已修复（资源包已换，v1.40.10 待发）** | ① 根因：`Program.Main` 先 `CreateAllEligibleOpeners`（查 `context.Triggers`）后 `CreateDbIfNotExists→Migrate()`，全新机器无 `epinelps.db` → 空库查表 → SqliteException → fatal（catch 后仍 exit 0）。② 包内一向只有 `db.json`，`epinelps.db` 虽在 `BuiltInKeep` 但全新安装无备份可还原。③ 修法=包内加 32 KB schema-only `epinelps.db`（4 条迁移 + 三张空表 + 索引），不动二进制。④ 整包 226,497,922 B / sha256 `8750b7ad…`，Gitee 三卷重传 + GitHub 同名覆盖 + raw 清单同步。⑤ 版本仍 `154.8.6`，已崩机器需点一次「修复」。⑥ 提示按输出分类（no such table→epinelps.db）、exit 0 说明、存档定位不再在快速探测阶段喊「不可用」。⑦ 新工具对旧包 FAIL「包内缺 epinelps.db」。 |
+| CHG-20261213-55 | 重装时丢弃 0 字节 epinelps.db（崩过的机器「修复」起不来） | Core/ServerPackageManager.cs · tests/ServerKeepTests.cs(新) | P1 | **已修复（v1.40.10 待发）** | ① SQLite 打开不存在的库会留 0 字节文件，而 `epinelps.db` 在 `BuiltInKeep` 里 → 重装时被当存档还原，`CopyDirOverlay` 见目标存在就跳过，包内种子库进不来。② `IsEmptyDbFile` 判空壳并剔出保留名单，有内容的库照旧保留。③ `EffectiveKeep` 抽成可测函数，+6 条回归（218 测试绿）。 |
+| CHG-20261214-82 | 项目垃圾清理（约 13.6 GB 入回收站）+ 接手交接 v2 | `回收站/cleanup_20261214-{1455,1500}` · `核心目录/方案_接手交接_v2_20261214.md`(新) · AGENTS.md · agent.md · `临时车间/cleanup_1214{,b}.py`(新) | P1 | **已完成（15:20）** | ① **清理**：`Laplacehub/临时车间` 13,174→2,246 MB、`单机版处理/临时车间` 7,431→6,350 MB、`双服切换/临时车间` 1,627→约 1 MB、全项目 `__pycache__` 13 个，合计约 **13.6 GB** 全部**移入项目回收站（可逆）**并留 `清理清单.md` 全量明细；清掉诊断解压副本 9 个、打包中间物 4 个、一次性验证 13 个、历史实验 7 个、作废 `server-r4`（779 MB）、release 历史版本（保留 1.40.14/1.40.15）、旧 exe 副本 2×147 MB、根层截图 20 张、一次性脚本与散落日志；**保留** `build_154`（r5 源码树，禁删）、`server-r3/r2/old/stage`、`velopack`、`hoststool-v2`、根 `log` 审计清单、`03_归档`。② **交接 v2**：两条会话 ID 与文件路径（本会话 `f79c4701-…` 27.6 MB jsonl；DSH `session-fb7d5ab2-…` zstd 7.6 MB）、GitHub `theifxzx666-blip/Nikke_Laplacehub` + Gitee `kabosu666/nikke_laplacehub` + 令牌、本地源码/部署/服务端树路径、未完成 5 项、P0–P3 待办、8 条已知问题（沙箱 neuter 子进程 PowerShell、方括号路径、根仓 189 条未提交…）、验证态 291 测试 + r5 在线、下一步 5 条；`AGENTS.md` 与本文「零」入口改指 v2 | 回退：清理项按 `回收站\cleanup_20261214-1455\清理清单.md` 原位还原；文档删 v2 + 入口回指 v1 |
+
+| CHG-20261214-83 | 换机「双击完全没反应」：Main 阶段兜底 + `--diag-info` + 双布局产物 | `src/Program.cs` · `src/CHANGELOG.md` · `src/scripts/pack-release.py`(新) · `src/scripts/diag.bat`(新) · `src/scripts/retry.bat`(新) · `临时车间/release/1.40.15/*` | P0 | **已完成（16:45）· 待另一台 Win10 重跑 diag v3** | ① 实锤：1.40.15 单文件包在另一台 Win10 上双击**完全没反应**——无窗口、无弹窗、无日志。② 根因级缺口：Dispatcher / AppDomain / Task 三处钩子都挂在 `App.OnStartup`，进程若死在 `Main → VelopackApp.Run() → App 构造` 这一段，一条日志都不会写。③ `Main` 第一行落 `boot`（版本/pid/OS/目录），钩子提前到 Main，Velopack+App 构造整体 try/catch（失败写日志并弹 MessageBox 报路径）；日志落点三级降级（exe\logs → %LOCALAPPDATA% → %TEMP%）、512 KB 轮转。④ 新增 `--diag-info`：不开界面写 `logs\diag.txt`（版本/OS build/位数/目录可写性/TEMP/单文件解压目录/补丁与 docs 是否存在/文件数）。⑤ 同批双产物：`Laplacehub-v1.40.15-win-x64-r2.zip` 72,821,750 B / sha `9f50784b…`（单文件自包含）与 `Laplacehub-v1.40.15-win-x64-folder.zip` 70,116,744 B / sha `af5cd8df…`（多文件自包含 157 MB 解压即用，绕开单文件自解压被拦/临时目录不可写）；两包均带 `diag.bat`（系统版本/exe sha/MOTW/TEMP/进程存活/启动日志/事件日志）。⑥ 解压冒烟：两包 `--diag-info` 均 exit 0 并落 `logs\startup.log`。⑦ **自审出的坑**：`diag.bat` 旧版第 18 行 `>>diag.txt certutil … | findstr` 对同一文件既重定向又走管道，cmd 第二次打不开即整段中止 → 目标机 `diag.txt` 只到 `exe_size` 就断。全脚本改为最朴素 `命令 >> 文件`（不碰管道/for/if），本地实跑 13 秒、17.5 KB 全流程；打包脚本移入 `src/scripts/`（不再放临时车间，避免清理时连工具一起回收），并加回读断言「包内 diag/retry 与源逐字节一致」；当前两包 sha：folder `d359e06c…`、r2 `f6f20f27…`。 | 回退：`git revert` 本提交回到旧 `Program.Main`；包名换回 `...-win-x64.zip`；不涉配置与数据结构 |
+| CHG-20261214-84 | 单实例冲突静默自杀：双击必须看得见反应 | `src/App.xaml.cs` · `src/Program.cs` · `src/CHANGELOG.md` · `src/scripts/run-trace.bat`(新) · `临时车间/release/1.40.15/*` | P0 | **已完成（16:55）· 已本地复现并验证修复** | ① 复现：本机已有实例（PID 22300）时再启 `_lt` 多文件版 → 13 秒后以 `0xC000027B` 退出，且原 PID 22300 被带走。② 三处硬伤：`GetProcessesByName("Laplacehub")` **含自身**（自身还没窗口 → 被当成「卡死实例」）；询问走 `AppServices.Dialog`（未 Init、自绘无边框透明窗，弹不出＝零反馈）；`Kill(entireProcessTree)` 连正常运行的同名实例一起杀。③ 修复：排除自身 PID → 有可见窗口就 `ShowWindow(SW_RESTORE)+SetForegroundWindow` 激活并静默退出 → 无窗口才用系统 `MessageBox` 询问（默认「否」）→ 锁被占但无同名进程先重试抢锁；每一步落 `startup.log`（`single · …`）。④ 验证：已有实例在跑时再启动 **1.3 s、退出码 0**，日志「已有实例 PID 28888 在运行，已切到前台」，原实例无影响。⑤ `--diag-info` 增 `sameNameProcs` / `singleMutexFree`。⑥ 新增 `run-trace.bat`：同名进程 + 关键文件 + MOTW + `COREHOST_TRACE=1` 自检（`host-trace.log`）+ 15 s 存活判定。 | 回退：`git revert` 回到旧单实例分支（会恢复「问一句就可能杀自己」的旧行为，不建议） |
+| CHG-20261214-85 | 多文件自包含变体下线，只发单文件 | `src/Program.cs` · `src/CHANGELOG.md` · `src/scripts/pack-release.py` · `.gitignore` · `临时车间/release/1.40.15/Laplacehub-v1.40.15-win-x64.zip` | P0 | **已完成（17:05）· 单文件包实测起界面** | ① 实锤：`PublishSingleFile=false` 产物卡死在 `VelopackApp.Build()`（CPU 0.06 s / 7 线程 / 无窗口 / 日志停在 `velopack-before`），计划任务在 `F:\LH-nor2r`（ASCII 路径）复现，加不加 R2R 都一样；同一时刻单文件包 `velopack-ok` 秒过、窗口 308 MB 正常。② 措施：`pack-release.py` 只出 `Laplacehub-v<VER>-win-x64.zip`；`Velopack` 加 8 s 超时护栏（`Task.Run`+`Wait`，超时记 `velopack-timeout` 继续起界面）。③ 交付：单文件包 72,831,432 B / sha `f3ecd5d0…`，已部署 `[Game]`（PID 17296，`velopack-ok`）与 `临时车间\release\1.40.15\`。 | 回退：`git revert`；包名/脚本恢复 folder 变体（不建议，已验证会卡死） |
+| CHG-20261214-86 | 路径保存后立即生效并在重启后保留 | 启动页、根路径解析 | P0 | 已核对 | 启动读取新目录，重启保留已配置子目录 | 回滚本次代码改动 |
+| CHG-20261214-87 | 单工作空间、扫描与补丁回读、兼容评估 | 引导、路径服务、版更、测试 | P0 | 已构建待实机 | 297 条测试、62 项自检、深浅色截图；旧 Win10 待复测 | 退回 pathfix 测试包及原配置备份 |
+| CHG-20261214-88 | 1.40.16 启动响应、扫描结果与补丁入口 | 客户端 | P0 | 已构建待实机 | 297 条测试、62 项自检，版本回读 1.40.16.0 | 恢复上一测试包 |
+| CHG-20261214-89 | 私服启动弹「系统错误」：hosts 漏 SDK 配置域名 + 代理判据改看系统开关 | `src/Core/AppConfig.cs` · `src/Core/NetProxy.cs` · `src/Core/CloudCdn.cs` · `src/CHANGELOG.md` · `tests/Laplacehub.Tests/PrivateHostsTemplateTests.cs` | P0 | **已完成（23:15）· 待实测** | ① 证据：`Player.log` 里 `INTL-HTTPPost-10013` 回 `ret=23111202 no matched config` → `OnGameNativeSDKError 101002` → `SystemDialogBeforeInstall`；该文案在 `EpinelPS.exe` 里 ASCII/UTF-16LE 均 0 命中 → 请求打到线上。② 根因：SDK 硬编码 `https://pass.levelinfinite.com/`，与 `intlgame.com` 不同域，`DefaultHosts` 一直漏收，公网解析 `43.174.52.35`；此前被 `INTL\29080\NIKKE\*RemoteConfig` 缓存掩盖，缓存过期即复现。③ 修复：补 `pass.levelinfinite.com` + `levelinfinite.com`（`HealPrivateHosts` 自动补旧配置）；`CloudCdn.Resolve` 改用新的 `NetProxy.SystemProxyEnabled()`（按 `ProxyEnable`/`AutoConfigURL`），不再把「Clash 进程常驻/端口在听」当成游戏会走代理，避免 cloud 交给 DNS。④ 实测：`curl --noproxy` 直连 `18.239.69.41/43.174.108.150` 的 `latest-659.txt` 均 200（139 B，revision 589048 与 D 盘 patch 一致）；297 单测绿。⑤ 手工把两行加进本机 hosts（备份 `回收站/hosts-20261214-2312/hosts.bak`）供立即验证。 | 回退：删两行域名 + `git revert` 本提交；hosts 用备份覆盖 |
 
 ### 普查方法备忘（下次直接复用）
 
@@ -1527,3 +1568,96 @@ DSH 侧把剩余待办收到只剩 B13（MVVM 切片）与 B14（签名/arm64）
 
 - 文档改动不进 `dotnet` 门禁；跑 `校验工位结构.py`（退出 0）与 `架构体检 --gate`（通过）确认没引入路径/结构问题。
 - 行尾：四处文档全 CRLF，`git diff --numstat` 只报真实行数，无整文件改写（脚本收尾统一 `\n → \r\n` 并自检双 CR）。
+
+
+## 2026-12-13 19:3x · v1.40.12：把「对面那台机器的三层故障」变成模板与判据（CHG-58~62）
+
+### 结论先写
+
+对面 `E://NIKKE` 的答案不是「一个 bug」，是三层：
+① hosts 少 `global-match` / `cloud`（两者都被官方 CNAME 到 `black.nikke-kr.com`）→ `NameResolutionFailure`、弹「无法连线」；
+② 补上后 `cloud` 被指 127.0.0.1 → 私服 `cache\prdenv\<hash>\...\pck\` 空目录 → `pck/latest-659.txt` **500 空 body** → 弹「系统错误」；
+③ 修完②首次进入要下 **27.7 GB**（`[Patch] Plan completed ... downloadBytes=29797761783B`），进度页停 1.8 小时属正常。
+
+①② 是**我们模板自己的缺口**，任何一台干净机器都会复现。③ 是包形态（客户端只带 1.1 GB 最小资源）决定的，不是故障。
+
+### 代码落点
+
+| 文件 | 改法 |
+| :--- | :--- |
+| `src/Core/AppConfig.cs` | `DefaultHosts()` 补 `global-match`；新增 `CloudCdnCandidates`（默认 `43.174.108.150`）与 `HealPrivateHosts()`（存量 `PrivateHosts` 是持久化数组，改默认值对老用户无效）；`Load()` 里调用并记日志 |
+| `src/Core/CloudCdn.cs` | **新建**。cloud 的定位：沿用 hosts 已有可用地址 → 逐个候选 TLS 实测（SNI=`cloud.nikke-kr.com`，签发者**不能**是 EpinelPS）→ 再退 DNS；`IsUsable` 把 `0.0.0.1` 也算不能用 |
+| `src/Core/HostsManager.cs` | `ExpectedEntries()` / `BuildBlock()`（抽出来才能单测，写 hosts 要管理员权限）；`Enable(cfg, cdnIp)`；cloud 行写进区块并附 **ASCII** 注释；区块外「cloud → 回环」的历史手误按 `#NIKKE-PRIV-OFF#` 注释掉，切官服自动还原；`CountLiveConflicts` 不再把「同名 cloud」一律算冲突（同 IP 的 `# op_game` 行是正常的） |
+| `src/Core/EnvController.cs` | `EnvStatus` 增 `CdnOk` / `CdnIp`；`GoPrivate` 先 `CloudCdn.Resolve` 再写 hosts；`envReady` 与 `todo` 都算上 CDN；探不到就不写 cloud 行（绝不拿 127.0.0.1 顶） |
+| `src/Core/EnvCheck.cs` | 体检 6→7 项，新增「官方 CDN」 |
+| `src/Core/ClientResourceState.cs` | **新建**。补丁库为空 → 「首次约 28 GB」；磁盘 <60 GB → 提示腾空间；扫描封顶 20000 个文件 |
+| `src/Core/ConnectivityProbe.cs` | `HostProbe` 增 `ExpectedRemote` / `AddressedRight`；`Verdict` 单独判「该走真网的被指到回环」 |
+| `src/Core/DiagnosticsService.cs` | `connectivity.json` 增 `cloudCdn` 段与 `expectedRemote`；新增 `client-logs/Player.log`、`Player-prev.log`、`client-resource.json`；README 的 hints 全部改口径 |
+| `src/Core/ServerPreflight.cs` | **认知修正**：`Request starting` 在这版 EpinelPS 里永远不会出现（文件日志由 `EpinelPS.Utils.Logging` 写），保留写入但不再承诺；`RequestLogState` 只报配置值（机器读） |
+| `tests/Laplacehub.Tests/PrivateHostsTemplateTests.cs` | **新建** 24 条：模板含 match、自愈幂等、cloud 不进 127.0.0.1 那批、区块 ASCII-only、方向判据、补丁库探测 |
+| `临时车间/修复包/*` | 采集脚本修三处误判（`sodium.dll`、CA 用 `myCA.pem` base64 比对、15 域名 + 方向判词），转 UTF-8 BOM；md / AGENTS.md 补「零之二 定案」；参考样本重生成 |
+
+### 四个坑（都会再踩）
+
+1. **hosts 是 Latin1 读写**（为了逐字节保住用户原有中文注释），所以**区块里不能出现中文** —— 我第一次写的注释在 `--env-fix hosts` 实跑后变成一串 `?`，加 `BuildBlock_IsAsciiOnly` 锁住。
+2. **`JsonSerializer` 只在键缺失时才用默认值**：存量 `PrivateHosts` 13 条 → 改 `DefaultHosts()` 等于没改。这与 `HealMirrorSources` 是同一个坑，修法也必须一样（加载时补）。
+3. **`Request starting` 不是「没开日志」，是这版根本不打**：`appsettings.json` 里那一行 Information 写进去了也没用。判据换成 `POST /v1/...`、`Game is requesting`、`Player.log`。
+4. **验证要真跑**：单元测试全绿也证明不了 hosts 写对（要管理员权限），`--env-fix hosts` 跑一遍再看落盘字节，才发现 `?` 那件事。
+
+### 验证
+
+- `dotnet build -warnaserror` 0/0；`dotnet test` **247** 通过（原 223 + 24）；`架构体检 --gate` 通过。
+- 本机实跑 `Laplacehub.exe --env-fix hosts`：区块 15 条 + `43.174.108.150 cloud.nikke-kr.com`，注释为纯 ASCII；`cloud` 的证书实测 `CN=DigiCert Secure Site OV G5 ...`（不是 EpinelPS）。
+- 处置包重建：`20_交付\NIKKE私服连线-对面处置包-20261213.zip`（4 文件 20 KB，回读校验通过）。
+
+
+## 2026-12-13 21:50 · hosts 从「钉一个 IP」改成「按本机网络逐域名选优」（1.40.14）
+
+用户给了社区工具 `beijie318/nikke-hosts-tool`，要求「按设备网络分配最优 host，同时适配私服与国际服」。读源码对照后，我们原来的做法有两个硬伤：**所有 lobby 共用一个 IP**、**只测 TCP 通不通**。社区工具的两个数据点是决定性的 ——「延迟 64 ms 的节点只有 819 KB/s，170 ms 的反而 6.7 MB/s」、「18.65.x 那批证书 2023-07 就过期了，选了会能启动、能选服、登录时 TLS 直接抛错」。
+
+### 判据（三样，缺一不可）
+
+| 判据 | 做法 | 为什么 |
+| :--- | :--- | :--- |
+| 延迟 | TCP 443 **预热 1 次**再测 4 次取最优 | 不预热含路由/缓存未命中，实测虚高 50%~100% |
+| 证书 | SAN 匹配 + 严格链 + 有效期，**并排除签发者 EpinelPS** | 我们装了私服根证书，私服那张链是验得过的；不排除就会把私服地址当 CDN 选出来 → 500 空包 |
+| 吞吐 | 2 MB 采样两次取最好，**只对资源域名** | 延迟低 ≠ 下得动；两次取最好是为了挡瞬时卡顿 |
+
+排序：证书过关才算候选 → 有吞吐按吞吐降序 → 否则按延迟升序。**不能加权**（加权还会选 64ms/819KB 那个）。
+
+### 私服特有的三个坑（这一版全踩了）
+
+1. **`Enable` 必须连官服区块一起摘**。官服区块里是 `*-match.nikke-kr.com`，它不在 `PrivateHosts` 里，`ShadowConflicts` 的「同名」判据管不到。留着就是「lobby→127.0.0.1、match→公网」，表现是登录后立刻断线，而 hosts 看着全绿。
+2. **检测到代理就不钉 cloud 行**。钉了域名在本地就解析完，请求根本不进代理：同机同文件直连 0.3 MB/s、走代理 4.9 MB/s（16 倍）。所以 `CloudCdn.Resolve` 返回 `Source="proxy"`、`Ip=""`（不写行），`EnvCheck` 与 `envReady` 必须同步认这个状态 —— 否则体检天天报「没指向真 CDN」，用户会去乱改。
+3. **私服的 cloud 不测吞吐**。它只用来拿 pck 清单 / catalogue（几百字节到几十 MB）；**真正 28 GB 资源走 `sg-gamenative*.file.myqcloud.com`（腾讯云），那个域名由游戏自己解析，hosts 改不到**。在 cloud 上测吞吐是测一条用不上的链路，还要多等 20~70 秒。私服的 cloud 走 `withSpeed:false`，点「玩私服」仍是秒级。
+
+### 代码落点
+
+| 文件 | 改法 |
+| :--- | :--- |
+| `src/Core/HostCatalog.cs` | **新建**。按域名分组的候选池（内置 17 条 + `HostSeeds` 用户追加 + DNS + hosts 现有）；`IntlTargets` 标 role（cdn/gateway/main）；测速路径表（会失效，靠 Range 探活） |
+| `src/Core/HostPlan.cs` | **新建**。`LatencyAsync` / `TlsAsync` / `ThroughputAsync` / `Rank` / `Build` / 缓存（`host-plan.json`，12 小时 TTL，命中时仍做一次 TCP 连通验证） |
+| `src/Core/HostsManager.cs` | `Enable` 改成 `StripOfficial(StripBlock(...))`；新增 `BuildOfficialBlock`（每域名一行、ASCII-only）、`EnableOfficial(cfg, HostPlan)`、`OfficialDomains()`；`IsBlockCurrent` 排除官服区块（否则每次点都判「有变」重写） |
+| `src/Core/CloudCdn.cs` | `Resolve` 加两条：代理分支（`Source="proxy"`）、实测选优分支（`Source="picked"`）；`AutoPickCdn=false` 时仍走老的候选顺序 |
+| `src/Core/AppConfig.cs` | 新增 `HostSeeds` / `HostPlanCacheHours`(12) / `AutoPickCdn`(true) |
+| `src/Views/HostsWindow.cs` | 「测速选优」按钮 + 只读结果区（最优 IP/延迟/速度/证书 + 淘汰候选前三条 + 代理提示）；`LH_HOST_PLAN_AUTO` 配合截图验收 |
+| `src/App.xaml.cs` | 隐藏 CLI：`--host-plan [--intl]`（输出 `proxy=` / `resolve=` / 候选表）、`--ui hosts`（配 `LH_WINDOW_SHOT` 截图） |
+| `tests/.../HostPlanTests.cs` | **新建** 16 条：吞吐优先于延迟、证书不过关不选、官服区块每域名独立 IP、区块 ASCII-only、用户候选只追加不覆盖 |
+
+### 会新增的条目（用户会问）
+
+- **私服区块：不变**。仍是 13 条 `127.0.0.1` + `cloud`（代理模式下连 cloud 都不写 = 13 条）。
+- **官服区块：6 → 14 条**。原来只写 6 个 lobby，现在写 6 lobby + 6 match + cloud + cos-dev，每条各自的实测 IP。切回私服时整段摘掉，不留残留。
+
+### 验证
+
+- `dotnet build -warnaserror` 0/0；`dotnet test` **269**（原 253 + 16）；`架构体检 --gate` 通过。
+- 本机 `--host-plan --intl` 实跑：**17/17 域名选到可用 IP**；`cloud` 6 个候选全部证书 OK，当天直连都只有 0.2~0.6 MB/s。
+- 本机（有代理）`resolve=source=proxy ip=(不写)` —— 代理分支生效，hosts 不钉。
+- `--ui hosts` + `LH_HOST_PLAN_AUTO=1` 截图验收：工具栏 6 个按钮不挤、结果区正常滚动。
+- **「最优」只能是「当下最优」**：同一个 `43.174.12.42` 半小时内 96ms/0.2 → 48ms/0.6。缓存 12 小时就是要它过期。
+
+
+## 2026-12-15 · HostsTool 对照
+
+CHG-20261215-01 已核对。目标是同步分段测速。影响范围为 HostPlan，验收为分段响应检查及现有私服回归，回滚仅撤销本次测速改动。

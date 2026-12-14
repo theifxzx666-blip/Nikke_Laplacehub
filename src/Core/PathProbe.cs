@@ -40,7 +40,11 @@ public static class PathProbe
         "System Volume Information", "Users", "AppData", "Recovery", "PerfLogs",
         "$WinREAgent", "MSOCache", "Config.Msi", "Windows.old", "node_modules", ".git",
         "packages", "Microsoft", "NVIDIA", "AMD", "Intel", "Temp", "tmp",
-        "[AI]Workbuddy", ".pnpm-store"
+        "[AI]Workbuddy", ".pnpm-store",
+        // WinXP 时代的兼容 junction：不是真目录，钻进去只会 AccessDenied（2026-12-14 反馈）
+        "Documents and Settings", "Application Data", "Local Settings",
+        "My Documents", "Cookies", "NetHood", "PrintHood", "Recent", "SendTo",
+        "Templates", "Start Menu", "desktop.ini"
     };
 
     // ---------------------------------------------------------------- 单点判定
@@ -76,14 +80,27 @@ public static class PathProbe
     /// <summary>
     /// 扫各固定盘：先看盘根，再按层往下（默认 2 层）。
     /// 有界：最多 <paramref name="maxDirs"/> 个目录，跳过系统/缓存目录，网络盘不扫。
+    /// <paramref name="preferredRoots"/>（2026-12-14）是用户配置/记忆过的目录：
+    /// 它们先扫、且允许更深两层 —— 用户的装法千奇百怪，全盘浅扫常常够不着，
+    /// 而「重新扫描」在最该扫的地方（自己配的目录）反而只扫两层，等于没扫。
     /// </summary>
-    public static List<PathHit> Scan(int maxDepth = 2, int maxDirs = 4000, CancellationToken ct = default)
+    public static List<PathHit> Scan(int maxDepth = 2, int maxDirs = 4000, CancellationToken ct = default,
+        IEnumerable<string>? preferredRoots = null, bool includeDrives = true)
     {
         var hits = new List<PathHit>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var visited = 0;
 
-        foreach (var start in CandidateRoots())
+        var starts = new List<(string Dir, int Depth)>();
+        if (preferredRoots is not null)
+            foreach (var p in preferredRoots)
+                if (!string.IsNullOrWhiteSpace(p) && Directory.Exists(p))
+                    starts.Add((p, maxDepth + 2));
+        if (includeDrives)
+            foreach (var start in CandidateRoots())
+                starts.Add((start, maxDepth));
+
+        foreach (var (start, budget) in starts)
         {
             if (ct.IsCancellationRequested) break;
             var queue = new Queue<(string Dir, int Depth)>();
@@ -97,10 +114,10 @@ public static class PathProbe
 
                 AddHits(dir, hits, seen);
 
-                if (depth >= maxDepth) continue;
+                if (depth >= budget) continue;
                 foreach (var sub in SafeDirs(dir, 400))
                 {
-                    if (Skip.Contains(Path.GetFileName(sub))) continue;
+                    if (IsBackupName(sub) || Skip.Contains(Path.GetFileName(sub))) continue;
                     queue.Enqueue((sub, depth + 1));
                 }
             }
@@ -138,7 +155,9 @@ public static class PathProbe
         if (IsClientDir(dir))
         {
             var version = WorkbenchProbe.ReadClientVersion(Path.Combine(dir, ClientMark)).Version;
-            var kind = LooksPrivate(dir) ? PathKind.Client : PathKind.Official;
+            var official = dir.Split(Path.DirectorySeparatorChar).Any(part =>
+                part.Equals("official", StringComparison.OrdinalIgnoreCase) || part.Contains("官服"));
+            var kind = !official && LooksPrivate(dir) ? PathKind.Client : PathKind.Official;
             hits.Add(new PathHit(kind, dir, version, version is null ? null : "v" + version));
         }
     }
@@ -163,6 +182,13 @@ public static class PathProbe
             foreach (var d in Directory.EnumerateDirectories(path))
             {
                 if (list.Count >= cap) break;
+                // junction / 符号链接不进队列：Documents and Settings 这类兼容跳转
+                // 指回 Users，既会 AccessDenied 刷日志，也可能成环把扫描拖死。
+                try
+                {
+                    if ((new DirectoryInfo(d).Attributes & FileAttributes.ReparsePoint) != 0) continue;
+                }
+                catch { continue; }
                 list.Add(d);
             }
         }

@@ -12,7 +12,11 @@ param(
     [string]$Owner = 'kabosu666',
     [string]$Repo = 'nikke-client',
     [string]$PartsDir = '',
-    [string]$Tag = ''
+    [string]$Tag = '',
+    # 只传匹配的文件（默认全传）；分卷目录里常混着整包，整包 >100 MB 会被 Gitee 拒绝，所以默认只取 .0xx 分卷
+    [string]$Include = '*.0*',
+    # 额外要带上的小文件（在 $PartsDir 或其父目录里找），例如客户端清单与补丁包
+    [string[]]$ExtraFiles = @()
 )
 
 $ErrorActionPreference = 'Stop'
@@ -26,9 +30,22 @@ $token = $env:GITEE_TOKEN
 if (-not $token) { throw '缺少 GITEE_TOKEN 环境变量（Gitee → 设置 → 私人令牌，勾选 projects）' }
 if (-not (Test-Path -LiteralPath $PartsDir)) { throw "分卷目录不存在：$PartsDir" }
 
-$parts = Get-ChildItem -LiteralPath $PartsDir -File | Sort-Object Name
-if ($parts.Count -eq 0) { throw "分卷目录里没有文件：$PartsDir" }
-Write-Host ("发现 {0} 个分卷，合计 {1} MB" -f $parts.Count, [math]::Round(($parts | Measure-Object Length -Sum).Sum / 1MB, 1))
+$parts = @(Get-ChildItem -LiteralPath $PartsDir -File | Where-Object { $_.Name -like $Include } | Sort-Object Name)
+if ($ExtraFiles.Count -gt 0) {
+    $candidates = @(Get-ChildItem -LiteralPath $PartsDir -File) + @(Get-ChildItem -LiteralPath (Split-Path -Parent $PartsDir) -File -ErrorAction SilentlyContinue)
+    foreach ($pat in $ExtraFiles) {
+        $parts += @($candidates | Where-Object { $_.Name -like $pat } | Sort-Object Name -Descending | Select-Object -First 1)
+    }
+    $parts = @($parts | Where-Object { $_ } | Sort-Object Name -Unique)
+}
+if ($parts.Count -eq 0) { throw "目录里没有匹配 $Include 的文件：$PartsDir" }
+
+# Gitee 硬限制：单附件 100 MB、单仓附件总量 1 GB（社区版）。超限要提前炸，不能等传到一半。
+$oversize = @($parts | Where-Object { $_.Length -gt 100MB })
+if ($oversize.Count -gt 0) { throw ("超过 Gitee 单附件 100 MB：" + (($oversize | ForEach-Object { "$($_.Name) $([math]::Round($_.Length/1MB,1))MB" }) -join ', ')) }
+$totalMB = [math]::Round(($parts | Measure-Object Length -Sum).Sum / 1MB, 1)
+Write-Host ("发现 {0} 个文件，合计 {1} MB" -f $parts.Count, $totalMB)
+if ($totalMB -gt 900) { Write-Host "⚠ 该仓附件将超过 900 MB（上限 1 GB）：下一版上传前要先删旧版附件" -ForegroundColor Yellow }
 
 $api = "https://gitee.com/api/v5/repos/$Owner/$Repo"
 
@@ -67,4 +84,4 @@ foreach ($p in $parts) {
     }
 }
 
-Write-Host "完成。把上面的直链按 001…009 顺序写进 client-manifest.json 的 parts。"
+Write-Host "完成。清单本身不放附件（走仓库 raw 的 manifests/），直链前缀应与清单里的 url 前缀一致。"

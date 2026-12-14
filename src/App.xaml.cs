@@ -58,7 +58,8 @@ public partial class App : Application
             {
                 var cfg = ConfigStore.Load() ?? new AppConfig();
                 var lines = new List<string> { $"mode={mode}", $"elevated={Elevation.IsElevated()}", $"time={DateTime.Now:O}" };
-                if (mode is "hosts" or "all") lines.Add("hosts=" + HostsManager.Enable(cfg));
+                if (mode is "hosts" or "all") lines.Add("hosts=" + HostsManager.Enable(cfg, CloudCdn.Resolve(cfg)?.Ip,
+                    NetProxy.Current().Proxy is not null));
                 if (mode is "cert" or "all") lines.Add("cert=" + CertManager.Install(cfg));
                 lines.Add("ok=true");
                 File.WriteAllLines(logPath, lines);
@@ -71,6 +72,101 @@ public partial class App : Application
             }
             return;
         }
+        // 验收入口：直接打开某个窗口，配合 LH_WINDOW_SHOT 截图后自动退出。
+        //   set LH_WINDOW_SHOT=%TEMP%\hosts.png && Laplacehub.exe --ui hosts
+        //   set LH_WINDOW_SHOT=%TEMP%\login.png && Laplacehub.exe --ui login
+        //   LH_THEME=dark/light 指定主题；LH_FORCE_SOLID=1 模拟 Win10 实色兜底（Mica 机器上
+        //   RenderTargetBitmap 抓不到 DWM 合成层，透明窗口截出来全是假白色，实色分支才截得真）。
+        // 不开主界面、不加载业务，只为了看排版（卡片被压成缝这类问题截图一眼就能看出来）。
+        // login/hosts 之外没有业务窗口可以独立打开 —— ShellWindow 依赖完整初始化，走正常启动。
+        if (e.Args.Length >= 2 && e.Args[0].Equals("--ui", StringComparison.OrdinalIgnoreCase))
+        {
+            // 深色验收：LH_THEME=dark/light 可指定主题，缺省跟随配置（登录窗深色异常要在深色下看）。
+            try
+            {
+                var theme = Environment.GetEnvironmentVariable("LH_THEME");
+                if (string.IsNullOrWhiteSpace(theme)) theme = ThemeService.Dark;
+                ThemeService.Apply(theme);
+            }
+            catch { /* 验收路径，主题失败不阻塞 */ }
+            if (Environment.GetEnvironmentVariable("LH_FORCE_SOLID") == "1")
+                BackdropService.ForceSolid = true;
+
+            if (e.Args[1].Equals("workspace", StringComparison.OrdinalIgnoreCase))
+            {
+                var workspace = new Views.FirstRunWindow(null);
+                Views.UiShot.Arm(workspace);
+                workspace.ShowDialog();
+                Shutdown();
+                return;
+            }
+
+            // LoginWindow 等业务窗口要读设置/日志服务：无 DI 的轻初始化（与单测同路径）。
+            try { AppServices.Init(); } catch { /* 验收路径失败不阻塞 */ }
+
+            Window window = e.Args[1].ToLowerInvariant() switch
+            {
+                "hosts" => new Laplacehub.Views.HostsWindow(),
+                "login" => new Laplacehub.Views.LoginWindow("验收模式：这是状态栏示例文案"),
+                _ => new Laplacehub.Views.HostsWindow()
+            };
+            window.Show();
+            return;
+        }
+
+        // hosts 选优自检（HS-01 的验证入口）：把每个域名的候选表打出来，不写 hosts、不开界面。
+        // 用户报「又卡在 4/7」时，一条命令就能分清是延迟高、证书不对、还是根本没有吞吐。
+        //
+        //   Laplacehub.exe --host-plan                只测 cloud
+        //   Laplacehub.exe --host-plan --intl          测国际服全部域名（官服模式用）
+        //   Laplacehub.exe --host-plan %TEMP%\hp.log   指定输出位置
+        if (e.Args.Length >= 1 && e.Args[0].Equals("--host-plan", StringComparison.OrdinalIgnoreCase))
+        {
+            var outPath = e.Args.Skip(1).FirstOrDefault(a => !a.StartsWith("--", StringComparison.Ordinal))
+                          ?? Path.Combine(Path.GetTempPath(), "laplacehub-hostplan.log");
+            var lines = new List<string> { $"time={DateTime.Now:O}" };
+            var code = 0;
+            try
+            {
+                var cfg = ConfigStore.Load() ?? new AppConfig();
+                var intl = e.Args.Any(a => a.Equals("--intl", StringComparison.OrdinalIgnoreCase));
+                IReadOnlyList<(string Domain, string Role)> targets = intl
+                    ? HostCatalog.IntlTargets
+                    : new List<(string Domain, string Role)> { (CloudCdn.Host, HostCatalog.RoleCdn) };
+
+                // 先跑一遍「点玩私服时实际会怎么做」：它是唯一会考虑代理的地方。
+                // 输出的 source 有三种：picked（钉实测最优）/ proxy（不钉，走代理）/ hosts（沿用）。
+                lines.Add("proxy=" + NetProxy.Describe());
+                lines.Add("resolve=" + (CloudCdn.Resolve(cfg, s => lines.Add("resolve.log " + s)) is { } pin
+                    ? $"source={pin.Source} ip={(pin.Ip.Length == 0 ? "(不写)" : pin.Ip)} {pin.Detail}"
+                    : "null（探不到可用地址，只写 lobby 段）"));
+
+                // CLI 是排障入口：必须看到本机此刻的真实线路，不认 12 小时缓存。
+                var plan = HostPlanBuilder.Build(targets, cfg, s => lines.Add("log " + s), withSpeed: true,
+                    allowCache: false);
+                lines.Add("verdict=" + plan.Verdict);
+                foreach (var p in plan.Picks)
+                {
+                    lines.Add($"[{p.Domain}] role={p.Role} best={p.Ip ?? "无"} {p.Summary}");
+                    foreach (var r in p.Rows)
+                    {
+                        var speed = r.Kbps is { } k ? $"{k / 1024.0:N1} MB/s" : "-";
+                        lines.Add($"    {r.Ip,-16} {(r.LatencyMs?.ToString() ?? "-"),-6} {r.CertText,-6} {r.Source,-10} {speed,-10} {r.Note}");
+                    }
+                }
+                lines.Add("ok=true");
+            }
+            catch (Exception ex)
+            {
+                lines.Add("ok=false");
+                lines.Add(ex.ToString());
+                code = 1;
+            }
+            try { File.WriteAllLines(outPath, lines); } catch (Exception ex) { Console.WriteLine(ex); }
+            Environment.Exit(code);
+            return;
+        }
+
         // 更新检查自检（UP-02 的验证入口）：解析代理出口 → 逐通道实测 → 跑一次真实检查 → 写文件后退出。
         // 不开界面、不联网（除非 --net-check 就是来联网的），排查「为什么更新检查报错」时一条命令出结论。
         if (e.Args.Length >= 1 && e.Args[0].Equals("--net-check", StringComparison.OrdinalIgnoreCase))
@@ -215,7 +311,23 @@ public partial class App : Application
             args.SetObserved();
             try
             {
-                LogService.Current?.Warn("未观察的 Task 异常（已忽略，不影响界面）：" + args.Exception?.Message,
+                // 2026-12-14 反馈「大量报错日志」：一天 132 条全是同一句话 ——
+                // 测速/探测的 TCP 连接被取消时，Socket 抛「由于线程退出或应用程序请求，
+                // 已中止 I/O 操作」，没人 await 就落进这里。这类是良性噪音，静默计数即可；
+                // 每 50 条报一次汇总，其余不进日志。
+                if (IsBenignTaskNoise(args.Exception))
+                {
+                    var n = ++_benignTaskNoise;
+                    if (n % 50 == 1)
+                        LogService.Current?.Info(
+                            $"已静默 {n} 条探测取消噪音（TCP 探测被取消时的良性异常，非故障）", "benign unobserved noise");
+                    return;
+                }
+
+                // AggregateException.Message 永远是那句「A Task's exception(s) were not observed…」，
+                // 一个字都不说哪个 Task 炸了 —— 12-13 的日志里有 10 条这种，等于白记。
+                // 取 Flatten 后的第一条真实异常 + 栈顶，才能定位。
+                LogService.Current?.Warn("未观察的 Task 异常（已忽略，不影响界面）：" + DescribeTaskException(args.Exception),
                     "LOG-TASK", "unobserved task exception");
             }
             catch (Exception ex)
@@ -228,7 +340,7 @@ public partial class App : Application
         // 离线自检：不开界面、不联网，验证核心逻辑并写报告
         if (e.Args.Contains("--selftest", StringComparer.OrdinalIgnoreCase))
         {
-            int code = SelfTest.Run(null);
+            int code = SelfTest.Run(e.Args.Length == 2 ? e.Args[1] : null);
             Environment.ExitCode = code;
             Shutdown();
             return;
@@ -246,21 +358,81 @@ public partial class App : Application
         {
             if (Process.GetProcessesByName("NikkeDualClient").Length > 0)
             {
-                AppServices.Dialog.Info(null, "Laplacehub", "旧版工作台还开着，请先关闭。\r\n\r\n旧版进程名：NikkeDualClient.exe；关掉它再启动 Laplacehub。");
+                NativeInfo("Laplacehub", "旧版工作台还开着，请先关闭。\r\n\r\n旧版进程名：NikkeDualClient.exe；关掉它再启动 Laplacehub。");
                 Shutdown();
                 return;
             }
 
-            _singleMutex = new Mutex(true, "Laplacehub.SingleInstance", out var created);
+            _singleMutex = new Mutex(true, SingleMutexName, out var created);
             if (!created)
             {
-                // 以前体检卡死会留下一个「活着但没窗口」的进程，单实例锁一直被它占着，
-                // 用户再点就一直提示「已经在运行」。这里先问能不能收掉没响应的那个。
-                if (!TryClearHungInstance())
+                // CHG-84（2026-12-14 二次反馈「双击毫无反应、管理员权限也一样」）：三条硬伤叠在一起，
+                // 每一条都能造成「点了没反应」：
+                // ① GetProcessesByName 把自己也算进 others，自身还没窗口时 target 就是自己；
+                // ② 询问走 AppServices.Dialog（此刻未 Init，且是自绘无边框透明窗），弹不出来＝零反馈；
+                // ③ Kill(entireProcessTree) 会把同名但正常的实例一起带走。
+                // 现在：排除自身 → 有窗口就激活它并静默退出 → 真要询问用系统 MessageBox（默认「否」）
+                // → 每一步都写 startup.log，绝不再静默退出。
+                var me = Environment.ProcessId;
+                var others = SameNameProcesses(me);
+                Program.Trace("single", $"单实例锁已被占用 · 同名进程 {others.Length} 个（已排除自身 {me}）");
+
+                var windowed = others.FirstOrDefault(HasVisibleWindow);
+                if (windowed is not null)
                 {
-                    AppServices.Dialog.Info(null, "Laplacehub", "Laplacehub 已经在运行，请不要重复打开。");
+                    var ok = ActivateWindow(windowed);
+                    Program.Trace("single", $"已有实例 PID {windowed.Id} 在运行，{(ok ? "已切到前台" : "激活窗口失败（前台锁）")}，本次启动直接退出");
                     Shutdown();
                     return;
+                }
+
+                if (others.Length == 0)
+                {
+                    // 锁被占但找不到同名进程：另一个用户会话 / 刚退出的残留句柄
+                    Program.Trace("single", "锁被占用但无同名进程，尝试一次性重新抢锁");
+                    if (!ReacquireMutex(6))
+                    {
+                        Program.Trace("single", "重新抢锁失败，提示用户后退出");
+                        NativeInfo("Laplacehub",
+                            "Laplacehub 已经在另一个会话里运行，或者上次退出时锁没释放。\r\n\r\n" +
+                            "请稍等几秒再试；仍不行就注销/重启一次。");
+                        Shutdown();
+                        return;
+                    }
+                }
+                else
+                {
+                    var text = $"Laplacehub 有一个没有窗口的进程（PID {string.Join("、", others.Select(p => p.Id))}）。\r\n\r\n" +
+                               "这通常是上次异常退出留下的：它占着单实例锁，所以现在双击没有任何反应。\r\n" +
+                               "结束它并继续启动吗？";
+                    if (!NativeAsk("Laplacehub", text))
+                    {
+                        Program.Trace("single", "用户选择不结束旧进程，退出");
+                        foreach (var p in others) { try { p.Dispose(); } catch { /* ignore */ } }
+                        Shutdown();
+                        return;
+                    }
+
+                    foreach (var p in others)
+                    {
+                        try
+                        {
+                            Program.Trace("single", $"结束旧进程 PID {p.Id}");
+                            p.Kill(entireProcessTree: true);
+                            p.WaitForExit(3000);
+                        }
+                        catch (Exception ex) { Program.Trace("single", $"结束 PID {p.Id} 失败：{ex.Message}"); }
+                        finally { try { p.Dispose(); } catch { /* ignore */ } }
+                    }
+
+                    if (!ReacquireMutex(20))
+                    {
+                        Program.Trace("single", "旧进程已结束但锁仍被占用，退出");
+                        NativeInfo("Laplacehub", "旧进程已经结束，但单实例锁还没有释放。\r\n请等两三秒再双击一次。");
+                        Shutdown();
+                        return;
+                    }
+                    Program.Trace("single", "已接管单实例锁，继续启动");
                 }
             }
         }
@@ -327,12 +499,6 @@ public partial class App : Application
             catch (Exception ex) { ShowStartupError(ex); }
         }
 
-        // 配置里有根、但客户端/服务端已经挪走的机器：扫一次并把找到的位置接上，别让用户去猜。
-        string? repairNote = null;
-        try { repairNote = RepairMissingPaths(); } catch { /* ignore: 清理/探测失败不影响主流程（I2 统一标注） */ }
-
-        // 初始化可能要读客户端目录/名称字典，慢的时候界面会像卡死。
-        // 先popping一个置顶的「正在初始化」小窗，并把各步骤耗时写日志，便于定位真正的瓶颈。
         var splash = BuildSplash();
         splash.Show();
         var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -341,6 +507,10 @@ public partial class App : Application
         try
         {
             Mark("init:start");
+            string? repairNote = null;
+            try { repairNote = await Task.Run(() => RepairMissingPaths()); }
+            catch (Exception ex) { TryLog("startup.paths", ex); }
+            Mark("init:paths");
             _services = BuildServices();
             AppServices.Bind(_services);
             AppServices.Init();
@@ -420,56 +590,75 @@ public partial class App : Application
         return services.BuildServiceProvider();
     }
 
+    const string SingleMutexName = "Laplacehub.SingleInstance";
+
     /// <summary>
-    /// 单实例锁被占时调用：如果占着的是「没有响应 / 没有窗口」的旧进程，
-    /// 征得同意后结束它并重新抢锁，返回 true。
+    /// 同名进程（**排除自身**）。CHG-84：老逻辑直接 GetProcessesByName("Laplacehub")，
+    /// 自己也在里面 —— 自身窗口还没创建时 MainWindowHandle 是 0，就被当成「卡死的旧实例」，
+    /// 用户点「是」等于让程序杀掉自己；同时 Velopack 的 stub 与 current\Laplacehub.exe 同名，
+    /// Kill(entireProcessTree) 会连正在正常运行的实例一起带走。
     /// </summary>
-    static bool TryClearHungInstance()
+    static Process[] SameNameProcesses(int selfPid)
     {
-        Process[] others;
-        try { others = Process.GetProcessesByName("Laplacehub"); }
+        try
+        {
+            return Process.GetProcessesByName("Laplacehub")
+                          .Where(p => { try { return p.Id != selfPid; } catch { return false; } })
+                          .ToArray();
+        }
+        catch { return Array.Empty<Process>(); }
+    }
+
+    static bool HasVisibleWindow(Process p)
+    {
+        try { return p.MainWindowHandle != IntPtr.Zero; } catch { return false; }
+    }
+
+    /// <summary>把已有实例的窗口还原并切到前台：双击就应当「看得见」有反应。</summary>
+    static bool ActivateWindow(Process p)
+    {
+        try
+        {
+            var h = p.MainWindowHandle;
+            if (h == IntPtr.Zero) return false;
+            ShowWindow(h, 9 /* SW_RESTORE */);
+            return SetForegroundWindow(h);
+        }
         catch { return false; }
-        if (others.Length == 0) return false;
+    }
 
-        Process? target = null;
-        foreach (var p in others)
-        {
-            try { if (p.MainWindowHandle == IntPtr.Zero) { target = p; break; } }
-            catch { /* ignore: 进程已退出 */ }
-        }
-        target ??= others[0];
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern bool SetForegroundWindow(IntPtr hWnd);
 
-        var hasWindow = false;
-        try { hasWindow = target.MainWindowHandle != IntPtr.Zero; } catch { /* ignore */ }
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 
-        var text = hasWindow
-            ? $"Laplacehub 已经在运行（PID {target.Id}）。\r\n\r\n要结束它并继续启动吗？"
-            : $"Laplacehub 有一个没有响应的窗口（PID {target.Id}）。\r\n\r\n" +
-              "这是上次卡死留下的进程，单实例锁还被它占着。\r\n结束它并继续启动吗？";
+    /// <summary>
+    /// 启动早期询问框：走系统 MessageBox，不用自绘透明窗 —— 此刻 AppServices 还没 Init、
+    /// 主题资源也没载入，自绘窗在部分机器上会「弹不出来」，用户看到的就是双击毫无反应。
+    /// 默认按钮固定为「否」，避免回车/失焦误杀正在运行的实例。
+    /// </summary>
+    static bool NativeAsk(string title, string text) =>
+        System.Windows.MessageBox.Show(text, title, System.Windows.MessageBoxButton.YesNo,
+            System.Windows.MessageBoxImage.Warning, System.Windows.MessageBoxResult.No)
+        == System.Windows.MessageBoxResult.Yes;
 
-        if (!AppServices.Dialog.Confirm(null, "Laplacehub", text, danger: true))
-        {
-            foreach (var p in others) { try { p.Dispose(); } catch { /* ignore */ } }
-            return false;
-        }
+    static void NativeInfo(string title, string text) =>
+        System.Windows.MessageBox.Show(text, title, System.Windows.MessageBoxButton.OK,
+            System.Windows.MessageBoxImage.Information);
 
-        // Velopack 的 stub 和真正的 current\Laplacehub.exe 同名：全部结束，避免只杀掉一个空壳
-        foreach (var p in others)
-        {
-            try { p.Kill(entireProcessTree: true); p.WaitForExit(3000); }
-            catch { /* ignore: 已退出或权限不足 */ }
-            finally { try { p.Dispose(); } catch { /* ignore */ } }
-        }
-
-        for (var i = 0; i < 20; i++)
+    /// <summary>抢锁重试：旧进程退出后内核对象释放有延迟。</summary>
+    static bool ReacquireMutex(int tries)
+    {
+        for (var i = 0; i < tries; i++)
         {
             try
             {
                 _singleMutex?.Dispose();
-                _singleMutex = new Mutex(true, "Laplacehub.SingleInstance", out var created);
+                _singleMutex = new Mutex(true, SingleMutexName, out var created);
                 if (created) return true;
             }
-            catch { /* ignore: 锁还没释放，继续等 */ }
+            catch { /* 锁还没释放，继续等 */ }
             Thread.Sleep(150);
         }
         return false;
@@ -536,6 +725,46 @@ public partial class App : Application
         };
         w.Content = card;
         return w;
+    }
+
+    /// <summary>已静默的良性「探测取消」异常计数（每次会话独立）。</summary>
+    private static int _benignTaskNoise;
+
+    /// <summary>
+    /// TCP 探测被取消 / 套接字在挂起时被释放，都会抛「由于线程退出或应用程序请求，
+    /// 已中止 I/O 操作」（OperationAborted）——这是主动取消的正常表现，不是故障。
+    /// finalizer 路径上还会被包一层 AggregateException，所以要 Flatten 后逐条看。
+    /// </summary>
+    private static bool IsBenignTaskNoise(AggregateException? ex)
+    {
+        if (ex is null) return false;
+        var inners = ex.Flatten().InnerExceptions;
+        if (inners.Count == 0) return false;
+        return inners.All(e =>
+            e is OperationCanceledException ||
+            (e is System.Net.Sockets.SocketException se &&
+             (se.SocketErrorCode == System.Net.Sockets.SocketError.OperationAborted ||
+              se.SocketErrorCode == System.Net.Sockets.SocketError.ConnectionAborted ||
+              se.SocketErrorCode == System.Net.Sockets.SocketError.ConnectionReset)) ||
+            e.Message.Contains("中止 I/O 操作", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// 把 AggregateException 拆成一条能定位的说明：真实异常类型 + 消息 + 栈顶一行。
+    /// 直接打 AggregateException.Message 只会得到「A Task's exception(s) were not observed…」。
+    /// </summary>
+    private static string DescribeTaskException(AggregateException? ex)
+    {
+        var inner = ex?.Flatten().InnerExceptions.FirstOrDefault() ?? (Exception?)ex;
+        if (inner is null) return "未知异常";
+
+        var line = (inner.StackTrace ?? "")
+            .Split('\n')
+            .Select(x => x.Trim())
+            .FirstOrDefault(x => x.Length > 0) ?? "";
+
+        var text = $"{inner.GetType().Name}: {inner.Message}";
+        return line.Length > 0 ? text + " @" + line : text;
     }
 
     private static void TryLog(string source, Exception? ex)

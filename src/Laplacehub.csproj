@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
@@ -11,8 +11,8 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <!-- exe / 任务栏 / 资源管理器显示的图标 -->
     <ApplicationIcon>Resources\laplacehub.ico</ApplicationIcon>
-    <Version>1.40.9</Version>
-    <FileVersion>1.40.8.0</FileVersion>
+    <Version>1.40.17</Version>
+    <FileVersion>1.40.17.0</FileVersion>
     <Product>Laplacehub</Product>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <PublishSingleFile>true</PublishSingleFile>
@@ -24,6 +24,11 @@
     <StartupObject>Laplacehub.Program</StartupObject>
     <SatelliteResourceLanguages>zh-Hans;en</SatelliteResourceLanguages>
   </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 单测要直接测 HostsManager.CountLiveConflicts 等内部判定（真 hosts 文件没法在测试机写） -->
+    <InternalsVisibleTo Include="Laplacehub.Tests" />
+  </ItemGroup>
 
   <ItemGroup>
     <!-- Velopack：App.xaml 不再生成 Main，改由 Program 调用 -->

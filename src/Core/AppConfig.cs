@@ -43,6 +43,19 @@ public sealed class AppConfig
     public bool LaunchClientWithServer { get; set; } = true;
 
     /// <summary>
+    /// 启动前强制把线路完整实测一遍（延迟+证书+吞吐）。默认关 —— 平时启动走 12h 缓存零等待，
+    /// 想要最好线路时手动勾一次；首装完成后会自动在后台预热一次，不必常开。
+    /// </summary>
+    public bool LaunchSpeedPick { get; set; } = false;
+
+    /// <summary>
+    /// 拉起 EpinelPS 时是否显示它的控制台窗口。默认关 = 窗口隐藏、stdout 重定向进
+    /// 「服务端日志」面板（以前的唯一行为）。勾上 = 进程以独立控制台窗口运行，
+    /// 输出不经过工作台，「服务端日志」面板不会再增长（文件日志 logs\app-*.log 仍在服务端目录）。
+    /// </summary>
+    public bool ServerShowConsole { get; set; } = false;
+
+    /// <summary>
     /// 服务端控制台日志单文件上限（MB）。超过就改名归档、另起一份。
     /// 之前没有上限，EpinelPS 的 stdout 一路追加到 200 多 GB。
     /// </summary>
@@ -58,6 +71,32 @@ public sealed class AppConfig
 
     /// <summary>工作台自身更新的 manifest 地址；支持 https 和 file:// 本地测试。</summary>
     public string SelfUpdateManifestUrl { get; set; } = SelfUpdateChecker.DefaultManifestUrl;
+
+    /// <summary>
+    /// 自更新清单的国内副本（Gitee raw）。语义同 <see cref="ClientManifestUrls"/>：这里列的在先。
+    ///
+    /// 与另两个资源不同，自更新清单的主地址是 <c>releases/latest/download/manifest.json</c>——
+    /// 它随每个发行版变路径，国内 raw 副本没法用固定路径偷偷落后（发布脚本每次覆盖同一个 manifests/manifest.json），
+    /// 所以副本可以放第一顺位；拿到副本后仍会向主地址探一次，版本更高的那份才算数。
+    /// </summary>
+    public string[] SelfManifestUrls { get; set; } = DefaultSelfManifestUrls();
+
+    // 默认 Gitee raw 副本都放方法里返回新数组：属性初始值会被多个实例共享，
+    // 一旦调用方原地改数组，默认值就跟着被改掉了。
+    static string[] DefaultClientManifestUrls() => new[]
+    {
+        "https://gitee.com/kabosu666/nikke-client/raw/master/manifests/client-manifest.json"
+    };
+
+    static string[] DefaultServerManifestUrls() => new[]
+    {
+        "https://gitee.com/kabosu666/nikke_-epine-ips/raw/master/manifests/server-manifest.json"
+    };
+
+    static string[] DefaultSelfManifestUrls() => new[]
+    {
+        "https://gitee.com/kabosu666/nikke_laplacehub/raw/master/manifests/manifest.json"
+    };
 
     /// <summary>启动时自动检查工作台更新。</summary>
     public bool SelfUpdateAutoCheck { get; set; } = true;
@@ -83,6 +122,15 @@ public sealed class AppConfig
     public string ClientManifestUrl { get; set; } =
         "https://github.com/theifxzx666-blip/Nikke_Laplacehub/releases/download/client-154.8.6/client-manifest.json";
 
+    /// <summary>
+    /// 客户端清单的优先镜像（放 Gitee raw 副本）。顺序：这里列的在先，<see cref="ClientManifestUrl"/> 兜底。
+    /// 404/超时自动换下一条；主地址是 file:// 沙箱时不掺镜像。
+    /// </summary>
+    public string[] ClientManifestUrls { get; set; } = DefaultClientManifestUrls();
+
+    /// <summary>服务端清单的优先镜像；语义同 <see cref="ClientManifestUrls"/>。</summary>
+    public string[] ServerManifestUrls { get; set; } = DefaultServerManifestUrls();
+
     public string[] PrivateHosts { get; set; } = DefaultHosts();
 
     /// <summary>
@@ -99,12 +147,70 @@ public sealed class AppConfig
     /// </summary>
     public string[] LobbyCandidates { get; set; } = DefaultLobbyCandidates();
 
+    /// <summary>
+    /// 官方 CDN <c>cloud.nikke-kr.com</c> 的候选 IP（私服要把它钉到真 CDN，见 <see cref="CloudCdn"/>）。
+    ///
+    /// 为什么写死：2026-12-13 实测，这个域名已被全球 CNAME 到 <c>black.nikke-kr.com</c>，
+    /// 阿里/腾讯/Google 公共 DNS 一致给黑洞地址，靠解析拿不到真地址。
+    ///
+    /// 为什么不能指本机：私服 cache 里没有补丁包，指到回环会让 <c>pck/latest-659.txt</c>
+    /// 变成 500 空响应，客户端弹「系统错误」（另一台机器就是这么卡住的）。
+    ///
+    /// IP 会漂（CDN 边缘节点）。失效时到能正常进服的机器上看
+    /// <c>Resolve-DnsName cloud.nikke-kr.com</c> 的 A 记录填进来，不用等新版本。
+    /// </summary>
+    public string[] CloudCdnCandidates { get; set; } = DefaultCloudCdnCandidates();
+
+    public static string[] DefaultCloudCdnCandidates() => new[]
+    {
+        // 2026-12-13 两台机器实测一致（本机 DNS + 参考机 hosts），证书为 DigiCert 真证书。
+        "43.174.108.150"
+    };
+
     public static string[] DefaultLobbyCandidates() => new[]
     {
         "124.156.233.126",
         "43.169.55.10",
         "43.152.186.225"
     };
+
+    /// <summary>
+    /// 每个域名的额外候选 IP（域名 → IP 数组）。内置池见 <see cref="HostCatalog"/>，
+    /// 这里只用来**追加**，不会覆盖内置 —— 用户知道自己那条线路哪个节点好时填这里。
+    ///
+    /// 加了这个是因为「钉一个万能 IP」根本行不通：日服、北美、东南亚的大厅是不同的机房，
+    /// 同一个 IP 不可能同时最优（2026-12-13 实测：延迟 64 ms 的节点只有 819 KB/s，
+    /// 170 ms 的反而 6.7 MB/s）。选哪个由本机实测决定，不该写死在代码里。
+    /// </summary>
+    public Dictionary<string, string[]> HostSeeds { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// 选优结果缓存多少小时。0 = 每次都重新测。
+    ///
+    /// 默认 12：CDN 边缘节点一到两周才漂一次，但网络状况一天内会变好几次（晚高峰）。
+    /// 太短会让「玩私服」每次都等十秒，太长会把晚高峰测出来的烂结果留到第二天。
+    /// </summary>
+    public int HostPlanCacheHours { get; set; } = 12;
+
+    /// <summary>
+    /// 是否在启动时按本机网络自动选 CDN 节点。关掉就用 <see cref="CloudCdnCandidates"/> 的第一个。
+    /// </summary>
+    public bool AutoPickCdn { get; set; } = true;
+
+    /// <summary>
+    /// 是否允许「系统代理开着时，把 <c>cloud.nikke-kr.com</c> 交给 DNS、不钉 IP」。
+    ///
+    /// 默认 <c>false</c>（永远钉 IP）。2026-12-15 00:18 实况：Clash Verge 又开了系统代理，
+    /// 工作台按「代理模式」把 cloud 钉行省掉，可 DNS 那边官方早就 CNAME 到
+    /// <c>black.nikke-kr.com</c>（黑洞），客户端资源校验直接
+    /// <c>NameResolutionFailure</c> → 弹「系统错误」。
+    /// 判定用的 <c>DnsReachable</c> 只能反映「这一刻的 DNS 缓存」，跟几分钟后游戏自己解析的结果
+    /// 根本不是一回事 —— 拿它当开关等于把稳定性赌在缓存 TTL 上。
+    ///
+    /// 钉 IP 的代价只是「cloud 的几十 MB 清单不走代理」（加速器实测 4.9 MB/s 降到 0.3 MB/s，
+    /// 几十 MB 也就多等一两分钟），但换来的是必然能解析。要恢复走代理请把这里改 true。
+    /// </summary>
+    public bool CloudViaProxy { get; set; }
 
     // ---------------------------------------------------------------- 外观
 
@@ -246,8 +352,65 @@ public sealed class AppConfig
         "common-web.intlgame.com",
         "li-sg.intlgame.com",
         "data-aws-na.intlgame.com",
-        "www.jupiterlauncher.com"
+        "www.jupiterlauncher.com",
+        // Level Infinite SDK 的配置/规则下发域名。2026-12-14 23:0x 定位：
+        // hosts 漏了它 → SDK 的 `INTL-HTTPPost-10013` 直接打到线上 LI 服务器，
+        // 拿到 `{"ret":23111202,"msg":"no matched config error( [match logic]no match )"}`
+        // → `OnGameNativeSDKError {"code":101002}` → 启动页弹「系统错误」，游戏停在安装提示。
+        // SDK 的 banner/远程配置里硬编码 `https://pass.levelinfinite.com/`，与 intlgame 不是一套域名，
+        // 之前一直靠 SDK 本地缓存（INTL/29080/NIKKE/*RemoteConfig）掩盖，缓存一过期就复现。
+        "pass.levelinfinite.com",
+        "levelinfinite.com",
+        // 私服 ResGetServerInfo 下发的 matchUrl，客户端进大厅后做匹配/共斗时用。
+        // v1.40.11 及更早的模板漏了它：那台机器上它解析失败（NXDOMAIN），
+        // 卡在 InitializeWorldRegistry → GetConfigInternalAsync，弹「无法连线到服务器」。
+        "global-match.nikke-kr.com"
     };
+
+    /// <summary>
+    /// 必写域名自愈：把 <see cref="DefaultHosts"/> 里缺的补回 <see cref="PrivateHosts"/>。
+    ///
+    /// 和 <see cref="HealMirrorSources"/> 同一个坑：<c>JsonSerializer</c> 只在 JSON 里没有这个键时
+    /// 才用属性初始值 —— 老用户的配置里 PrivateHosts 是 13 条存下来的，改默认值对他们**完全无效**，
+    /// 于是「模板补了 global-match」这个修复永远到不了存量机器上。表现就是升级之后依旧弹「无法连线」。
+    ///
+    /// 只补不删：用户自己加的条目原样保留；顺序也保留（新增的接在末尾）。
+    /// </summary>
+    public void HealPrivateHosts()
+    {
+        var current = PrivateHosts ?? Array.Empty<string>();
+        var have = new HashSet<string>(current.Where(h => !string.IsNullOrWhiteSpace(h)), StringComparer.OrdinalIgnoreCase);
+        var added = DefaultHosts().Where(d => !have.Contains(d)).ToArray();
+        if (added.Length > 0)
+            PrivateHosts = current.Concat(added).ToArray();
+
+        // CDN 候选同样是「存过空数组就永远空」的坑（JsonSerializer 只在缺键时才用默认值）。
+        // 空了就没有可钉的地址 → 1.40.12 会静默少写 cloud 行 → 客户端拿不到 pck 清单。
+        if (CloudCdnCandidates is null || CloudCdnCandidates.All(string.IsNullOrWhiteSpace))
+            CloudCdnCandidates = DefaultCloudCdnCandidates();
+    }
+
+    static bool HasSource(string[]? urls)
+    {
+        if (urls is null) return false;
+        foreach (var u in urls) if (!string.IsNullOrWhiteSpace(u)) return true;
+        return false;
+    }
+
+    /// <summary>
+    /// 镜像源列表为空时补回默认 Gitee 副本。
+    ///
+    /// <c>JsonSerializer</c> 只在「JSON 里没有这个键」时才用属性初始值——只要存过一次空数组，
+    /// 之后无论代码默认值改成什么，读出来永远是空。表现是「兜底看着写了，实际一条都不试」：
+    /// 12-13 冒烟把清单主地址指到死端口，报的是「1 个源都不可用」，就是踩了这个。
+    /// 想禁用国内副本请把主地址设成 <c>file://</c>（沙箱语义），不要靠清空数组。
+    /// </summary>
+    public void HealMirrorSources()
+    {
+        if (!HasSource(ClientManifestUrls)) ClientManifestUrls = DefaultClientManifestUrls();
+        if (!HasSource(ServerManifestUrls)) ServerManifestUrls = DefaultServerManifestUrls();
+        if (!HasSource(SelfManifestUrls)) SelfManifestUrls = DefaultSelfManifestUrls();
+    }
 
     public AppConfig Clone() =>
         JsonSerializer.Deserialize<AppConfig>(JsonSerializer.Serialize(this))!;
@@ -401,6 +564,14 @@ public static class ConfigStore
                 var cfg = JsonSerializer.Deserialize<AppConfig>(migration.Json);
                 if (cfg is null) continue;
                 RepairServerPath(cfg);
+                cfg.HealMirrorSources();
+
+                // 老配置里 PrivateHosts 是存下来的旧模板（13 条），改默认值对它们无效 ——
+                // 不补 global-match 就会一直复现「无法连线到服务器」，见 HealPrivateHosts 注释。
+                var hostsBefore = cfg.PrivateHosts?.Length ?? 0;
+                cfg.HealPrivateHosts();
+                if ((cfg.PrivateHosts?.Length ?? 0) != hostsBefore)
+                    AppServices.Log?.Info($"hosts 模板已补齐到 {cfg.PrivateHosts!.Length} 条（新增 global-match 等）", "hosts healed");
 
                 // 旧配置：PrivateRoot → Root + 相对段；不移动文件
                 if (string.IsNullOrWhiteSpace(cfg.Root) && !string.IsNullOrWhiteSpace(cfg.LegacyPrivateRoot))

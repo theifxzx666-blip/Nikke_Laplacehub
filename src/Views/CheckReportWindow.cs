@@ -37,6 +37,9 @@ public sealed class CheckReportWindow : Window
     readonly Wpf.Ui.Controls.Button _close;
     VersionRepair.Status? _probe;
 
+    /// <summary>窗口已关闭（= 本次体检被取消）。异步段结束后据此不再记「成功」。</summary>
+    bool _closed;
+
     static Brush Th(string key, Brush fallback)
     {
         try { return (Brush)(Application.Current?.TryFindResource(key) ?? fallback); }
@@ -47,7 +50,15 @@ public sealed class CheckReportWindow : Window
     {
         _cfg = cfg;
         Title = "一键体检 · Laplacehub";
-        Closed += (_, _) => { JobManager.Cancel(JobKind.EnvCheck); JobManager.Cancel(JobKind.Check); };
+        Closed += (_, _) =>
+        {
+            // 关窗 = 取消（JobKind.Check/EnvCheck 是共享作业槽）。记账要一起停：
+            // 12-13 那台机器上「一键体检」被取消后，check.report 仍跑完并写了 OpLog「成功」，
+            // 于是 jobs.json 说 Canceled/0%，ops.json 说 成功 —— 两处自相矛盾。
+            _closed = true;
+            JobManager.Cancel(JobKind.EnvCheck);
+            JobManager.Cancel(JobKind.Check);
+        };
         Width = 780;
         Height = 680;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -166,7 +177,8 @@ public sealed class CheckReportWindow : Window
                 }
                 else
                 {
-                    HostsManager.Enable(_cfg); CertManager.Install(_cfg);
+                    HostsManager.Enable(_cfg, CloudCdn.Resolve(_cfg)?.Ip,
+                        NetProxy.Current().Proxy is not null); CertManager.Install(_cfg);
                 }
                 Report("一键修复", true, "hosts / 证书已修复，正在重新自检", "ENV-0000");
                 _ = ReloadAsync();
@@ -294,6 +306,8 @@ public sealed class CheckReportWindow : Window
 
         _fixAll.IsEnabled = true;
         _rerun.IsEnabled = true;
+
+        if (_closed) { scope.End(false); return; }   // 关窗即取消：不写「成功」
 
         OpLog.Add("一键体检", true, $"安全项 {snap.Audit.Count} 条，风险 {riskCount} 条");
         scope.End(true);

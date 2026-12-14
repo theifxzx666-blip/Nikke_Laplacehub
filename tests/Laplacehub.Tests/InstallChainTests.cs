@@ -14,8 +14,18 @@ public class InstallChainTests
     public async Task InstallAsync_DownloadsExtractsAndStamps()
     {
         using var server = new LoopbackServer();
-        var baseZip = MakeZip(new Dictionary<string, string> { ["probe.txt"] = "hello-laplacehub" });
-        var patchesZip = MakeZip(new Dictionary<string, string>());
+        var baseZip = MakeZip(new Dictionary<string, string>
+        {
+            ["probe.txt"] = "hello-laplacehub",
+            ["Launcher/nikke_launcher.exe"] = "test-old",
+            ["Launcher/intl_service/intl_cacert.pem"] = "test",
+            ["NIKKE/game/nikke_Data/Plugins/x86_64/intl_cacert.pem"] = "test"
+        });
+        var patchesZip = MakeZip(new Dictionary<string, string>
+        {
+            ["myCA.pem"] = "fixture",
+            ["Launcher/nikke_launcher.exe"] = "test-new"
+        });
         server.Add("/base.zip", baseZip);
         server.Add("/patches.zip", patchesZip);
         server.Start();
@@ -41,6 +51,7 @@ public class InstallChainTests
             Assert.True(File.Exists(Path.Combine(root, "NIKKE", "probe.txt")));
             Assert.Equal("hello-laplacehub", File.ReadAllText(Path.Combine(root, "NIKKE", "probe.txt")));
 
+            Assert.Contains("fixture", File.ReadAllText(Path.Combine(cfg.ClientRoot!, "Launcher/intl_service/intl_cacert.pem")));
             var stamp = Path.Combine(root, "NIKKE", ".laplacehub-client.json");
             Assert.True(File.Exists(stamp));
             Assert.Contains("9.9.9", File.ReadAllText(stamp));
@@ -48,6 +59,26 @@ public class InstallChainTests
             Assert.Contains(logs, l => l.Code == "UPD-5000" && l.Message.Contains("安装完成"));
         }
         finally { Directory.Delete(dir, true); }
+    }
+
+    [Fact]
+    public async Task LocalArchiveChecksTargetBeforeWriting()
+    {
+        using var tmp = new TempDir();
+        var cfg = new AppConfig { Root = tmp.Path };
+        var zip = Path.Combine(tmp.Path, "patch.zip");
+        File.WriteAllBytes(zip, MakeZip(new Dictionary<string, string>
+        {
+            ["myCA.pem"] = "fixture",
+            ["Launcher/nikke_launcher.exe"] = "test"
+        }));
+        var manifest = new ClientManifest { Patches = new ClientArtifact { Sha256 = SelfUpdateDownloader.Sha256File(zip) } };
+        var target = tmp.MakeFile(@"client\NIKKEG\Launcher\nikke_launcher.exe", "unchanged");
+        await Assert.ThrowsAsync<FileNotFoundException>(() =>
+            ClientManager.ApplyPatchesOnlyAsync(cfg, manifest, null, CancellationToken.None, zip));
+        Assert.Equal("unchanged", File.ReadAllText(target));
+        var status = await ClientManager.GetPatchStatusAsync(cfg, manifest, null, CancellationToken.None, zip);
+        Assert.False(ClientPatcher.AllApplied(status));
     }
 
     [Fact]

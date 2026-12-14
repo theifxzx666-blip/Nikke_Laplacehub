@@ -42,7 +42,8 @@
                         PlaceholderText="管理员邮箱" />
 
             <TextBlock Text="密码" FontSize="{StaticResource F12}" Opacity="0.7" Margin="0,14,0,5" LineHeight="19" LineStackingStrategy="MaxHeight" />
-            <PasswordBox x:Name="TxtPass" Height="34" Padding="10,0" VerticalContentAlignment="Center" />
+            <!-- 必须用 ui:PasswordBox：原生 PasswordBox 不吃 WPF-UI 主题，深色模式下是刺眼白框 -->
+            <ui:PasswordBox x:Name="TxtPass" Height="34" VerticalContentAlignment="Center" ClearButtonEnabled="False" />
 
             <Grid Margin="0,18,0,0">
                 <Grid.ColumnDefinitions>

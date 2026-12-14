@@ -213,6 +213,12 @@ public sealed class UpdatePipeline
             else
             {
                 CleanupWorkDir();
+
+                // 服务端刚换过包：清掉线路选优缓存，下一次启动私服 / 切官服会重新实测
+                // （cloud 的静态表路径在包更新后常变，旧选优记录不再可信）。
+                // 只删 host-plan.json，不动测速路径缓存 —— 路径与线路无关，仍然有效。
+                HostPlanBuilder.Invalidate();
+                Log(LauncherLogLevel.Normal, "UPD-0000", "OK", "已清线路选优缓存，下次启动将重新实测 CDN 节点");
             }
 
             Log(LauncherLogLevel.Success, "UPD-0000", "OK",
@@ -410,7 +416,9 @@ public sealed class UpdatePipeline
         if (!File.Exists(Path.Combine(_sourceRoot, "EpinelPS", "Utils", "ForceReloginTracker.cs")))
             throw new UpdateStepException("UPD-2002", "补丁没有落盘：缺少 ForceReloginTracker.cs");
 
-        Log(LauncherLogLevel.Success, "UPD-2001", "OK", "8 个本地补丁已按序应用");
+        // 不写死数字：补丁集从 08 长到 09，日志还在说「8 个」
+        var applied = Directory.GetFiles(Path.GetDirectoryName(script)!, "*.patch").Length;
+        Log(LauncherLogLevel.Success, "UPD-2001", "OK", $"{applied} 个本地补丁已按序应用");
         ReportStep(1, "补丁完成");
         return Task.CompletedTask;
     }
@@ -607,7 +615,8 @@ public sealed class UpdatePipeline
                 $"部署后 gameversion.json 的 launcher_version_info.version_name 不是 {RequiredLauncherVersionName}");
 
         Log(LauncherLogLevel.Normal, "UPD-6001", "..", "重启服务端…");
-        var pid = ServerHost.Shared.Start(_cfg);
+        // 跟随「显示服务端窗口」开关：勾上时部署后的重启也以独立控制台跑，输出不接面板。
+        var pid = ServerRunner.Start(_cfg, out _, capture: !_cfg.ServerShowConsole);
         Log(LauncherLogLevel.Normal, "UPD-6001", "..", $"服务端 PID {pid}，等待 {_cfg.ServerPort}…");
 
         if (!ServerRunner.WaitPort(_cfg.ServerPort, _cfg.ServerReadyTimeoutSec))
