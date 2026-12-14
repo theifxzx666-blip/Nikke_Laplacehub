@@ -7,7 +7,7 @@
 
 ## 1.40.15 — 2026-12-14（未发布）
 
-### 私服启动弹「系统错误」：hosts 漏了 SDK 配置域名（CHG-20261214-88）
+### 私服启动弹「系统错误」：hosts 漏了 SDK 配置域名（CHG-20261214-89）
 
 > 22:37 起每次启动都停在启动页弹窗。23:05 用 `Player.log` 的 `GameNative` 链路定死：
 > `INTL-HTTPPost-10013` 的响应体是 `{"ret":23111202,"msg":"no matched config error( [match logic]no match )"}`，
