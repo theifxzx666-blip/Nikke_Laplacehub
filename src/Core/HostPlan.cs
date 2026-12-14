@@ -271,6 +271,37 @@ public static class HostPlanBuilder
         // hosts 里现有的那条：可能用户手工填过好地址，值得一起测
         foreach (var ip in new[] { CloudCdn.IpFromHostsLine(SafeHostsLines()) }) Add(ip, "hosts", all);
 
+        // 多 DNS 视角合并（2026-12-14，借鉴 nikke-hosts-tool 0.6）：
+        // 本地 DNS 被污染（black CNAME）或只看到半个世界时，公共 DNS 能补出别的边缘节点
+        try
+        {
+            var before = all.Count;
+            foreach (var ip in await MultiDns.ResolveAsync(domain, ct).ConfigureAwait(false))
+                Add(ip, "mdns", all);
+            if (all.Count > before)
+                log?.Invoke($"  多 DNS 为 {domain} 补充 {all.Count - before} 个候选");
+        }
+        catch (Exception ex) { LogService.Current?.Warn("已忽略非关键异常：" + ex.Message); }
+
+        // 动态 v6 边缘：只在本机真有 v6 出口时才值得测（没出口的 v6 每个白等 7.5 秒）
+        if (MultiDns.HasLiveV6())
+        {
+            try
+            {
+                var pools = await MultiDns.DiscoverV6EdgesAsync(ct).ConfigureAwait(false);
+                foreach (var ip in MultiDns.V6PoolFor(domain, cfg, pools)) Add(ip, "v6", all);
+            }
+            catch (Exception ex) { LogService.Current?.Warn("已忽略非关键异常：" + ex.Message); }
+        }
+
+        // 探测耗时 ∝ 候选数，超上限按优先级裁（前面的来源优先级更高）
+        const int maxCandidates = 16;
+        if (all.Count > maxCandidates)
+        {
+            log?.Invoke($"  候选 {all.Count} 个超出上限，裁到 {maxCandidates}");
+            all.RemoveRange(maxCandidates, all.Count - maxCandidates);
+        }
+
         if (all.Count == 0)
             return new DomainPick { Domain = domain, Role = role, Rows = Array.Empty<IpScore>(), Best = null };
 

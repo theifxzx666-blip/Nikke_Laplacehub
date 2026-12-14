@@ -59,6 +59,14 @@
 
 - 用户反馈「DSH 那边修过的词条锁定打完补丁还是不生效」。定位：09 补丁的 LockOption 处理器挂在**协议里不存在**的 `/inventory/equipment/lockoption` 路由上（proto 只有 `unlockoption`），客户端点锁永远打不到处理器——纯死代码。补丁重写：改挂 `unlockoption`，洗练新旧双记录（`EquipmentAwakenings` 的 `IsNewData` 机制）一起切锁，`dotnet build` 0 错误验证后重建服务端包（r4：单文件 exe 151,722,830 B / zip 226,134,157 B / 三分卷 78,643,200+78,643,200+68,847,757 B），`server-manifest.json`（totalSize / sha256 / parts / releasedAt / notes）与 `20_交付` 同步，`校验发布包.py` OK。
 
+### hosts 选优候选池扩容：多 DNS 合并 + 动态 v6 边缘发现（CHG-20261214-73）
+
+- 解剖社区工具 nikke-hosts-tool 0.6.0（PyInstaller/Python3.12，解包在 `临时车间\hoststool-v2\`）后落地两项 P1 借鉴：**多公共 DNS 并行合并**（`Core/MultiDns.cs`，自写裸 UDP DNS 报文拼装/解析，不引包）——12 台 v4 + 4 台 v6 公共 DNS（Cloudflare/Google/Quad9/阿里/腾讯/114/OpenDNS/AdGuard）并发查 A+AAAA 合并去重（v4 优先），绕过本地 DNS 污染（black CNAME）与单视角漏边缘；实测 cloud.nikke-kr.com 候选从 ~6 提到 **12 个**（新发现 18.239.69.* / 18.245.60.* 两组 CloudFront 边缘），耗时 2.4s，进程内缓存。
+- **动态 IPv6 边缘发现**：NIKKE 域名常不回 AAAA，改查「捐献者」——CloudFront 问 d1.awsstatic.com 等拿 2600:9000:* 池、EdgeOne 问 edgeone.ai 拿 2402:4e00:* 池（前缀过滤兼做污染防线，本地 DNS 解出的 240e: 国内节点直接被剔）；按域名内置候选的 v4 归属配池（108.156.*→CloudFront，43.174.*→EdgeOne），池内地址仍过严格 TLS 校验。`HasLiveV6()` 先查网卡全局单播再拿 Cloudflare v6 任播 2 秒试连，**有地址没出口（隧道网络）不白测**——本机实测无 v6 出口时池发现 2ms 直接空手而回。
+- 候选来源扩展为 5 路（candidate/dns/hosts/mdns/v6），单域名上限 16 超出按优先级裁；日志报告「多 DNS 为 X 补充 N 个候选」。探废成本受控：死候选的探测白等约 7.5s，被 HasLiveV6 门与池配额（每池 ≤4）压住。
+- 测试 +9（报文编解码/压缩指针/CNAME 链/v6 池归属/坏包不抛），全量 283 绿；真实网络冒烟带 `LH_NET_SMOKE=1` 开关（`MultiDnsNetSmokeTests`）。
+
+
 ### 验证
 
 - build 0 警告 0 错误；`dotnet test` **274** 通过（新增 21 条：吞吐优先于延迟、证书不过关不选、官服区块每域名独立 IP、区块 ASCII-only、用户候选只追加不覆盖、有代理时不钉资源 CDN、IPv6 公网放行 / 私有链路本地剔除、NewTcp 协议族选择等）；`架构体检 --gate` 通过。
