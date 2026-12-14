@@ -14,6 +14,7 @@
 - 新增 `Laplacehub.exe --diag-info`：**不开界面**，把版本 / OS build / 位数 / 目录可写性 / TEMP / 单文件解压目录 / 补丁与 docs 是否存在 / 文件数写到 `logs\diag.txt`，换机器排障直接让对方发这个文件。
 - 日志落点三级降级：exe 同目录 `logs\` → `%LOCALAPPDATA%\Laplacehub\logs` → `%TEMP%`，超过 512 KB 自动轮转。
 - 同批出两种产物（`临时车间\pack_14015_r2.py`）：`...-r2.zip` 单文件自包含（原布局，72.8 MB）、`...-folder.zip` 多文件自包含（157 MB 解压即用，不走单文件自解压，规避自解压被拦截/临时目录不可写）。两者都带 `diag.bat`（双击即生成 `diag.txt`：系统版本、exe sha256、MOTW、TEMP、进程存活判定、启动日志、事件日志最近 4 条）。
+- `diag.bat` 自审出的坑：第 18 行写成 `>>diag.txt certutil … | findstr`，**同一条命令既重定向同一文件又走管道**，cmd 第二次打不开文件即整段中止，目标机跑出的 `diag.txt` 只到 `exe_size` 就断了。全脚本改为最朴素的 `命令 >> 文件`（不碰管道、不用 for/if 块），本地实跑 13 秒、17.5 KB 完整输出；两个 zip 已重打回读校验（包内 `diag.bat` 与源 2,063 B 逐字节一致）。
 
 ### 日志面板：粘底自动滚动 + 撤「最新一条」钉顶（CHG-20261214-79）
 
