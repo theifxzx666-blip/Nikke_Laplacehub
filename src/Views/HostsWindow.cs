@@ -377,8 +377,11 @@ public sealed class HostsWindow : Window
                 var (hasPrivate, _, _) = HostsManager.Describe();
                 if (hasPrivate)
                 {
-                    var cloudIp = NetProxy.Current().Proxy is null ? plan.IpOf(CloudCdn.Host) : null;
-                    var bak = HostsManager.Enable(cfg, cloudIp);
+                    var byProxy = NetProxy.Current().Proxy is not null;
+                    var cloudIp = byProxy ? null : plan.IpOf(CloudCdn.Host);
+                    // 代理模式要把区块外残留的生效 cloud 钉行一并注释（# op_game 等），
+                    // 否则「不钉、走代理」的设计被那行旧映射整个架空 —— cloud 仍被钉死在直连上。
+                    var bak = HostsManager.Enable(cfg, cloudIp, byProxy);
                     writeNote = cloudIp is null
                         ? $"√ 已写入私服区块（检测到代理，{CloudCdn.Host} 不钉，流量走代理）"
                         : $"√ 已写入私服区块，{CloudCdn.Host} → {cloudIp}（备份 {Path.GetFileName(bak)}）";

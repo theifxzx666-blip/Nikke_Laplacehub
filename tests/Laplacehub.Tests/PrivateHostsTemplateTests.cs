@@ -125,6 +125,59 @@ public class PrivateHostsTemplateTests
     }
 }
 
+/// <summary>
+/// 2026-12-14 用户反馈：hosts 里残留着官服客户端写的
+/// <c>43.174.108.150 cloud.nikke-kr.com # op_game</c>，「玩私服」检测到代理后
+/// 故意不写 cloud 行让流量走代理，但那行旧映射把域名钉死在本机解析上 ——
+/// 请求照样直连 43.174.108.150（实测 0.3 MB/s），代理白开。
+/// 这组测试锁住：代理模式下区块外任何生效的 cloud 映射都算冲突。
+/// </summary>
+public class CdnPinProxyConflictTests
+{
+    static readonly AppConfig Cfg = new() { PrivateHosts = new[] { "global-lobby.nikke-kr.com" } };
+
+    // 只放区块外的行：CountLiveConflicts 本身不管区块（区块行由调用方传 skip 区间排除）
+    static List<string> HostsWithStalePin() => new()
+    {
+        "43.174.108.150 cloud.nikke-kr.com # op_game"
+    };
+
+    [Fact]
+    public void ProxyMode_StaleCdnPin_CountsAsConflict()
+    {
+        // 代理模式下不钉（cdnIp=null）：那行残留也必须判冲突
+        var n = HostsManager.CountLiveConflicts(HostsWithStalePin(), Cfg, null, cdnByProxy: true);
+        Assert.Equal(1, n);
+    }
+
+    [Fact]
+    public void DirectMode_StaleCdnPinUsable_DoesNotCountAsConflict()
+    {
+        // 直连模式下用户已有可用的真 CDN 映射时不要动它（沿用旧行为）
+        var n = HostsManager.CountLiveConflicts(HostsWithStalePin(), Cfg, null, cdnByProxy: false);
+        Assert.Equal(0, n);
+    }
+
+    [Fact]
+    public void ProxyMode_LoopbackPin_CountsAsConflict_InBothModes()
+    {
+        var lines = new List<string> { "127.0.0.1 cloud.nikke-kr.com" };
+        Assert.Equal(1, HostsManager.CountLiveConflicts(lines, Cfg, null, cdnByProxy: true));
+        Assert.Equal(1, HostsManager.CountLiveConflicts(lines, Cfg, null, cdnByProxy: false));
+    }
+
+    [Fact]
+    public void ProxyMode_CommentedPin_IsNotAConflict()
+    {
+        // 幂等：Enable 注释过一次之后，下次启动不能再把注释行算成新冲突（否则每次都重写 hosts）
+        var lines = new List<string>
+        {
+            "#NIKKE-PRIV-OFF# 43.174.108.150 cloud.nikke-kr.com # op_game"
+        };
+        Assert.Equal(0, HostsManager.CountLiveConflicts(lines, Cfg, null, cdnByProxy: true));
+    }
+}
+
 /// <summary>cloud.nikke-kr.com 的定位判据：只认「公网地址 + 不是我们自己的 CA」。</summary>
 public class CloudCdnTests
 {

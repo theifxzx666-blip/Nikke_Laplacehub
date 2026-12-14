@@ -181,7 +181,8 @@ public static class EnvController
     // ---------------------------------------------------------------- 单机
 
     public static void GoPrivate(AppConfig cfg, Action<string> log, bool startClient = true,
-                                 bool captureOutput = true, bool forceSpeedPick = false)
+                                 bool captureOutput = true, bool forceSpeedPick = false,
+                                 IProgress<string>? progress = null)
     {
         if (cfg.ServerExePath is null || !File.Exists(cfg.ServerExePath))
             throw new EnvException(
@@ -220,11 +221,12 @@ public static class EnvController
 
         // 勾选「启动前测速」：先完整实测一遍 cloud（延迟+证书+吞吐）并把结果写进缓存，
         // 后面 CloudCdn.Resolve 直接命中新缓存。平时不勾 —— 走 12h 缓存零等待。
+        // progress 逐候选上报（「cloud.nikke-kr.com 5/16 …」），界面上能看到在动，不是卡死。
         if (forceSpeedPick)
         {
             log("  已勾选「启动前测速」：先实测线路（视候选数可能要等几十秒）…");
             HostPlanBuilder.Build(new[] { (CloudCdn.Host, HostCatalog.RoleCdn) },
-                cfg, log, withSpeed: true, allowCache: false);
+                cfg, log, withSpeed: true, allowCache: false, progress);
         }
 
         var s = Check(cfg);
@@ -257,7 +259,7 @@ public static class EnvController
 
         var envReady = s.PortOpen && s.HostsBlock && s.CaInstalled
                        && (cdnByProxy || s.CdnOk)
-                       && !s.NewsPolluted && HostsManager.IsBlockCurrent(cfg, cdn?.Ip)
+                       && !s.NewsPolluted && HostsManager.IsBlockCurrent(cfg, cdn?.Ip, cdnByProxy)
                        // sodium 不对，前面全绿也白搭：登录后第一批加密包必失败
                        && ClientPatcher.SodiumPatched(cfg);
 
@@ -310,12 +312,17 @@ public static class EnvController
 
         log(todo.Count == 0 ? "环境已就绪" : $"自动补齐：{string.Join("、", todo)}");
 
-        if (!s.HostsBlock || !HostsManager.IsBlockCurrent(cfg, cdn?.Ip))
+        if (!s.HostsBlock || !HostsManager.IsBlockCurrent(cfg, cdn?.Ip, cdnByProxy))
         {
             // 探不到真 CDN 时退化成「只写 lobby 段」，绝不拿 127.0.0.1 顶上去：
             // 那会让 client 的 pck 清单请求打到私服空目录，变成更难认的 500「系统错误」。
-            HostsManager.Enable(cfg, cdn?.Ip);
+            // 代理模式额外把区块外生效的 cloud 钉行一并注释（官服客户端的 # op_game、老工具残留）：
+            // 留着它，cloud 就被钉死在直连上绕过代理 —— 实测同机 0.3 MB/s vs 走代理 4.9 MB/s。
+            var hadCdnPin = cdnByProxy && CloudCdn.IpFromHostsLine(HostsManager.ReadLines()) is not null;
+            HostsManager.Enable(cfg, cdn?.Ip, cdnByProxy);
             log(s.HostsBlock ? "  hosts 区块内容有变，已重写" : "  hosts 私服区块已写入");
+            if (hadCdnPin)
+                log($"  已把残留的 {CloudCdn.Host} 钉行注释掉（代理模式下 cloud 流量走代理，钉 IP 反而更慢）");
             if (cdn is null)
                 log($"  [注意] 探不到 {CloudCdn.Host} 的可用地址：本次只写 lobby 段。" +
                     "首次进入客户端会在资源校验处失败（弹「无法连线」或「系统错误」），" +
@@ -394,7 +401,8 @@ public static class EnvController
 
     // ---------------------------------------------------------------- 官服
 
-    public static void GoOfficial(AppConfig cfg, Action<string> log, bool forceSpeedPick = false)
+    public static void GoOfficial(AppConfig cfg, Action<string> log, bool forceSpeedPick = false,
+                                  IProgress<string>? progress = null)
     {
         // 先确认官服入口在，别清完环境才发现没得开。
         // 官服根可能被填到 Launcher 那一层（D:\NIKKE\Launcher），也可能填盘符，
@@ -478,7 +486,7 @@ public static class EnvController
                     .ToArray();
 
                 HostPlan? plan = null;
-                try { plan = HostPlanBuilder.Build(targets, cfg, log, withSpeed: true); }
+                try { plan = HostPlanBuilder.Build(targets, cfg, log, withSpeed: true, allowCache: true, progress); }
                 catch (Exception ex) { log("  测速失败：" + NetDiagnostics.Explain(ex)); }
 
                 if (plan is { UsableCount: > 0 })

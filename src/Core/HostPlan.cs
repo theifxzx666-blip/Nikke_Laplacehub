@@ -188,7 +188,7 @@ public static class HostPlanBuilder
             await gate.WaitAsync(ct).ConfigureAwait(false);
             try
             {
-                results[index] = await ProbeDomainAsync(t.Domain, t.Role, cfg, speedPath, log, ct)
+                results[index] = await ProbeDomainAsync(t.Domain, t.Role, cfg, speedPath, log, ct, progress)
                     .ConfigureAwait(false);
                 var n = Interlocked.Increment(ref done);
                 progress?.Report($"[{n}/{targets.Count}] {t.Domain} → {results[index].Summary}");
@@ -224,9 +224,11 @@ public static class HostPlanBuilder
     /// <summary>单域名选优。私服模式下只用到这一个（cloud）。</summary>
     public static DomainPick? PickOne(string domain, string role, AppConfig? cfg = null,
                                       Action<string>? log = null, bool withSpeed = true,
-                                      CancellationToken ct = default)
+                                      CancellationToken ct = default,
+                                      IProgress<string>? progress = null)
     {
-        var plan = Build(new[] { (domain, role) }, cfg, log, withSpeed, allowCache: true, ct: ct);
+        var plan = Build(new[] { (domain, role) }, cfg, log, withSpeed, allowCache: true,
+            progress: progress, ct: ct);
         return plan.For(domain);
     }
 
@@ -285,8 +287,15 @@ public static class HostPlanBuilder
 
     // ------------------------------------------------------------------ 单域名探测
 
+    /// <summary>
+    /// 单域名探测。progress 逐候选上报 —— 一次完整实测最坏要 20+ 秒/候选
+    /// （预热+4 次延迟 + TLS + 2×2 MB 吞吐），没有逐候选反馈时用户只会看到
+    /// 几分钟一动不动，误以为程序卡死（2026-12-14 用户实测反馈）。
+    /// </summary>
     static async Task<DomainPick> ProbeDomainAsync(string domain, string role, AppConfig? cfg,
-                                                   string? speedPath, Action<string>? log, CancellationToken ct)
+                                                   string? speedPath, Action<string>? log,
+                                                   CancellationToken ct,
+                                                   IProgress<string>? progress = null)
     {
         var candidates = new List<string>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -342,14 +351,17 @@ public static class HostPlanBuilder
             return new DomainPick { Domain = domain, Role = role, Rows = Array.Empty<IpScore>(), Best = null };
 
         var rows = new List<IpScore>(all.Count);
-        foreach (var (ip, source) in all)
+        for (var ci = 0; ci < all.Count; ci++)
         {
+            var (ip, source) = all[ci];
             ct.ThrowIfCancellationRequested();
 
+            progress?.Report($"[{domain}] {ci + 1}/{all.Count} 候选 {ip}（{source}）：测延迟…");
             var ms = await LatencyAsync(ip, ct: ct).ConfigureAwait(false);
             if (ms is null)
             {
                 rows.Add(new IpScore(ip, null, CertState.Unreachable, null, null, source));
+                progress?.Report($"[{domain}] {ci + 1}/{all.Count} 候选 {ip}：连不上，跳过");
                 continue;
             }
 
@@ -358,9 +370,16 @@ public static class HostPlanBuilder
 
             // 只有资源域名、且证书过关、且找到了可测的大文件，才值得花 6 秒测吞吐
             if (state == CertState.Ok && role == HostCatalog.RoleCdn && speedPath is not null)
+            {
+                progress?.Report($"[{domain}] {ci + 1}/{all.Count} 候选 {ip}：{ms}ms，证书 OK，测吞吐…");
                 kbps = await ThroughputAsync(ip, domain, speedPath, ct).ConfigureAwait(false);
+            }
 
             rows.Add(new IpScore(ip, ms, state, note, kbps, source));
+
+            var speed = kbps is { } k ? $" · {k / 1024.0:N1} MB/s" : "";
+            var verdict = state == CertState.Ok ? "✓" : $"{state switch { CertState.Expired => "过期", CertState.Mismatch => "证书不符", CertState.Untrusted => "不受信", _ => "不通" }}";
+            progress?.Report($"[{domain}] {ci + 1}/{all.Count} 候选 {ip}：{ms}ms{speed} {verdict}");
         }
 
         var best = Rank(rows, role == HostCatalog.RoleCdn);

@@ -155,7 +155,8 @@ public static class CloudCdn
     /// </summary>
     public static CdnPin? Resolve(AppConfig cfg, Action<string>? log = null,
                                   Func<string, CdnPin?>? probe = null,
-                                  IEnumerable<string>? hostsLines = null)
+                                  IEnumerable<string>? hostsLines = null,
+                                  IProgress<string>? progress = null)
     {
         List<string>? lines;
         if (hostsLines is not null) lines = hostsLines.ToList();
@@ -192,7 +193,8 @@ public static class CloudCdn
             //      那个域名由游戏自己解析，hosts 改不到 —— 在 cloud 上测吞吐是在测一条用不上的链路。
             // 实测代价：测 6 个候选的吞吐要多等 20~70 秒，而点「玩私服」不该让人干等。
             // 想看吞吐就点 Hosts 窗口的「测速选优」（主动操作，愿意等）。
-            var pick = HostPlanBuilder.PickOne(Host, HostCatalog.RoleCdn, cfg, log, withSpeed: false);
+            var pick = HostPlanBuilder.PickOne(Host, HostCatalog.RoleCdn, cfg, log, withSpeed: false,
+                progress: progress);
             if (pick?.Best is { } best)
             {
                 var same = existing is not null && existing.Equals(best.Ip, StringComparison.OrdinalIgnoreCase);

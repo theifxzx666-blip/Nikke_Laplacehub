@@ -565,6 +565,16 @@ public sealed class LaunchPage : UserControl
         ShowBusy(privateMode ? $"{name}：正在补齐环境并拉起服务端…" : $"{name}：正在切换 hosts / 证书…");
         var watch = Stopwatch.StartNew();
         AppServices.Log.Info($"{name}：开始", privateMode ? "switch to private server" : "switch to official server");
+
+        // 测速进度逐候选上报（「cloud.nikke-kr.com 5/16 候选 …」）：
+        // 完整实测一个候选最坏 20+ 秒、一次十几秒到几分钟，没反馈就是「卡住的错觉」。
+        // Progress 必须在 UI 线程构造（见 HostsWindow.RunPlanAsync 的教训），消息同步写进运行日志。
+        var progress = new Progress<string>(msg =>
+        {
+            UpdateBusyProgress(msg);
+            AppServices.Log.Info(msg);
+        });
+
         try
         {
             job.SetStep(privateMode ? "拉起服务端" : "切换官服环境");
@@ -572,9 +582,10 @@ public sealed class LaunchPage : UserControl
             {
                 if (privateMode)
                     EnvController.GoPrivate(_cfg, Log, _cfg.LaunchClientWithServer,
-                        forceSpeedPick: _cfg.LaunchSpeedPick);
+                        forceSpeedPick: _cfg.LaunchSpeedPick, progress: progress);
                 else
-                    EnvController.GoOfficial(_cfg, Log, forceSpeedPick: _cfg.LaunchSpeedPick);
+                    EnvController.GoOfficial(_cfg, Log, forceSpeedPick: _cfg.LaunchSpeedPick,
+                        progress: progress);
             });
             job.Report(100, "完成");
             AppServices.Log.Success($"{name}：完成", $"{name} finished");
@@ -630,9 +641,43 @@ public sealed class LaunchPage : UserControl
     /// <summary>显示启动进度（不确定态进度条 + 状态文案）。</summary>
     void ShowBusy(string message)
     {
+        // 勾了「启动前测速」就把预期讲在前面：接下来先是一段逐候选推进的实测，
+        // 不讲的话用户对着不确定态进度条只会得出「卡住了」的结论。
+        if (_cfg.LaunchSpeedPick)
+            message = "启动前测速已开启：先逐候选实测线路（不勾选可跳过，平时走 12h 缓存零等待）…";
         _busyText.Text = message;
         _busyBar.IsIndeterminate = true;
         _busyPanel.Visibility = Visibility.Visible;
+    }
+
+    /// <summary>
+    /// 把测速进度消息反映到 busy 面板：文案实时更新，能解析出「n/total」时切确定态进度条。
+    /// 两种消息格式（来自 <see cref="Core.HostPlanBuilder"/>）：
+    ///   域名级  [2/17] jp-lobby.nikke-kr.com → …   —— 整个域名测完
+    ///   候选级  [jp-lobby.nikke-kr.com] 5/16 候选 … —— 域名内第 5 个候选测完
+    /// </summary>
+    void UpdateBusyProgress(string msg)
+    {
+        _busyText.Text = msg;
+
+        var dom = System.Text.RegularExpressions.Regex.Match(msg, @"^\[(\d+)/(\d+)\]");
+        if (dom.Success)
+        {
+            _busyBar.Maximum = int.Parse(dom.Groups[2].Value);
+            _busyBar.Value = int.Parse(dom.Groups[1].Value);
+            _busyBar.IsIndeterminate = false;
+            return;
+        }
+
+        // 候选级：私服只测 cloud 一个域名，n/N 就是整体进度；官服多域名并发时
+        // 各域名的 n/N 会来回跳，但「在动」本身就是用户要的反馈。
+        var cand = System.Text.RegularExpressions.Regex.Match(msg, @"^\[[^\]]+\] (\d+)/(\d+) ");
+        if (cand.Success)
+        {
+            _busyBar.Maximum = int.Parse(cand.Groups[2].Value);
+            _busyBar.Value = int.Parse(cand.Groups[1].Value);
+            _busyBar.IsIndeterminate = false;
+        }
     }
 
     void HideBusy() => _busyPanel.Visibility = Visibility.Collapsed;

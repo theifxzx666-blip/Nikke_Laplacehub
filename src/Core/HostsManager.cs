@@ -74,7 +74,7 @@ public static class HostsManager
     }
 
     /// <summary>区块内容与当前配置一致，且区块外不再有名为同一域名的生效条目。</summary>
-    public static bool IsBlockCurrent(AppConfig cfg, string? cdnIp = null)
+    public static bool IsBlockCurrent(AppConfig cfg, string? cdnIp = null, bool cdnByProxy = false)
     {
         var lines = ReadLines();
         var (start, end) = FindBlock(lines);
@@ -88,7 +88,7 @@ public static class HostsManager
         // 不排除的话：玩过官服 → 那几个 -match 域名一直被当冲突 → 每次点「玩私服」
         // 都判「内容有变」重写一遍 hosts，白产备份、白刷 DNS。
         var (oStart, oEnd) = FindOfficial(lines);
-        if (CountLiveConflicts(lines, cfg, cdnIp, start, end, oStart, oEnd) != 0) return false;
+        if (CountLiveConflicts(lines, cfg, cdnIp, start, end, oStart, oEnd, cdnByProxy) != 0) return false;
 
         return true;
     }
@@ -104,13 +104,20 @@ public static class HostsManager
     /// <summary>
     /// 这一行是不是「不该存在的 cloud 映射」：生效、域名是 cloud、IP 要么不可用（回环/黑洞），
     /// 要么与要钉的 IP 不同。
+    ///
+    /// <paramref name="cdnByProxy"/>：代理模式下我们<b>故意不写</b> cloud 行，让流量走代理
+    /// （实测同机同文件：钉 IP 直连 0.3 MB/s，走代理 4.9 MB/s）。但外部来源留下的生效映射
+    /// —— 官服客户端自己写的 <c>IP cloud.nikke-kr.com # op_game</c>、老版本工具的残留 ——
+    /// 会把域名钉死在本机解析上，请求根本进不了代理，「不钉」等于白设计。
+    /// 所以代理模式下，<b>任何</b>区块外生效的 cloud 行都算冲突，一律注释掉。
     /// </summary>
-    static bool IsConflictingCdnLine(string line, string? cdnIp)
+    static bool IsConflictingCdnLine(string line, string? cdnIp, bool cdnByProxy = false)
     {
         var t = line.Trim();
         if (t.Length == 0 || t.StartsWith('#')) return false;
         var parts = t.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
         if (parts.Length < 2 || !parts[1].Equals(CloudCdn.Host, StringComparison.OrdinalIgnoreCase)) return false;
+        if (cdnByProxy) return true;
         if (!CloudCdn.IsUsable(parts[0])) return true;
         return !string.IsNullOrWhiteSpace(cdnIp) && !parts[0].Equals(cdnIp, StringComparison.OrdinalIgnoreCase);
     }
@@ -152,10 +159,11 @@ public static class HostsManager
         return list;
     }
 
-    /// <summary>区块外的生效条目里，与 <see cref="AppConfig.PrivateHosts"/> 同名、或与 cloud 的钉法冲突的条数。</summary>
-    static int CountLiveConflicts(List<string> lines, AppConfig cfg, string? cdnIp,
+    /// <summary>区块外的生效条目里，与 <see cref="AppConfig.PrivateHosts"/> 同名、或与 cloud 的钉法冲突的条数。internal 供单测直接锁判据。</summary>
+    internal static int CountLiveConflicts(List<string> lines, AppConfig cfg, string? cdnIp,
                                   int skipFrom = -1, int skipTo = -1,
-                                  int skipFrom2 = -1, int skipTo2 = -1)
+                                  int skipFrom2 = -1, int skipTo2 = -1,
+                                  bool cdnByProxy = false)
     {
         var set = new HashSet<string>(cfg.PrivateHosts ?? Array.Empty<string>(), StringComparer.OrdinalIgnoreCase);
         // cloud 不按「同名」判：它本来就该有一条指向真 CDN 的行，甚至可能已经由 EpinelPS 自己写好。
@@ -171,16 +179,17 @@ public static class HostsManager
             if (t.Length == 0 || t.StartsWith('#')) continue;
             var parts = t.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
             if (parts.Length < 2) continue;
-            if (set.Contains(parts[1]) || IsConflictingCdnLine(lines[i], cdnIp)) n++;
+            if (set.Contains(parts[1]) || IsConflictingCdnLine(lines[i], cdnIp, cdnByProxy)) n++;
         }
         return n;
     }
 
     /// <summary>
     /// 把区块外的冲突条目注释掉（加前缀），返回处理条数。幂等。
-    /// cloud 那行只在「IP 不可用 / 与要钉的不同」时才注释 —— 用户本来就有一条能用的真 CDN 映射时不要动它。
+    /// cloud 那行只在「IP 不可用 / 与要钉的不同 / 代理模式下仍生效」时才注释
+    /// —— 用户本来就有一条能用的真 CDN 映射时不要动它。
     /// </summary>
-    static int ShadowConflicts(List<string> lines, AppConfig cfg, string? cdnIp)
+    static int ShadowConflicts(List<string> lines, AppConfig cfg, string? cdnIp, bool cdnByProxy = false)
     {
         var set = new HashSet<string>(cfg.PrivateHosts ?? Array.Empty<string>(), StringComparer.OrdinalIgnoreCase);
         var n = 0;
@@ -192,7 +201,7 @@ public static class HostsManager
             if (parts.Length < 2) continue;
 
             var isPrivate = set.Contains(parts[1]);
-            var isCdnConflict = IsConflictingCdnLine(lines[i], cdnIp);
+            var isCdnConflict = IsConflictingCdnLine(lines[i], cdnIp, cdnByProxy);
             if (!isPrivate && !isCdnConflict) continue;
 
             lines[i] = ShadowPrefix + lines[i];
@@ -367,13 +376,17 @@ public static class HostsManager
     /// <see cref="ShadowConflicts"/> 的「同名」判据管不到它。留着就等于
     /// 「lobby 指本机、match 指公网」—— 私服登录时匹配请求打到官方服务器，
     /// 表现为登录后立刻断线，而且 hosts 那一段看着全是绿的，极难查。
+    ///
+    /// <paramref name="cdnByProxy"/>：代理模式下把区块外所有生效的 cloud 映射也一并注释
+    /// （含官服客户端自己写的 <c># op_game</c> 行）—— 留着它，cloud 流量就被钉死在
+    /// 直连上，绕过了代理，资源下载会被拖到 0.3 MB/s 量级（见 <see cref="IsConflictingCdnLine"/>）。
     /// </summary>
-    public static string Enable(AppConfig cfg, string? cdnIp = null)
+    public static string Enable(AppConfig cfg, string? cdnIp = null, bool cdnByProxy = false)
     {
         var lines = StripOfficial(StripBlock(ReadLines()));
         var bak = Backup("");
 
-        ShadowConflicts(lines, cfg, cdnIp);
+        ShadowConflicts(lines, cfg, cdnIp, cdnByProxy);
 
         var block = BuildBlock(cfg, cdnIp);
 
