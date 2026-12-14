@@ -25,9 +25,21 @@ SCRIPTS = os.path.join(ROOT, r"src\scripts")
 DIAG_SRC = os.path.join(SCRIPTS, "diag.bat")
 RETRY_SRC = os.path.join(SCRIPTS, "retry.bat")
 RUNTRACE_SRC = os.path.join(SCRIPTS, "run-trace.bat")
-DEFAULT_VER, MINVER = "1.40.15", "1.16.0"
+def _csproj_version() -> str:
+    """版本号只从 csproj 出 —— 手写常量必然有一天和 <Version> 对不上
+    （2026-12-14 就是这样：csproj 已 1.40.16，包名还叫 1.40.15，manifest 也跟着错）。"""
+    try:
+        text = open(os.path.join(ROOT, r"src\Laplacehub.csproj"), encoding="utf-8-sig").read()
+        m = re.search(r"<Version>\s*([0-9][0-9.]*)\s*</Version>", text)
+        return m.group(1) if m else "0.0.0"
+    except Exception:
+        return "0.0.0"
+
+
+DEFAULT_VER, MINVER = _csproj_version(), "1.16.0"
 VER = (sys.argv[1].strip() if len(sys.argv) > 1 else DEFAULT_VER)
 REL = os.path.join(ROOT, "临时车间", "release", VER)
+os.makedirs(REL, exist_ok=True)   # 新版本号首次打包时目录还不存在，缺这行会 FileNotFoundError
 
 VARIANTS = [
     # (标签, 发布目录, 产物名, 布局)
