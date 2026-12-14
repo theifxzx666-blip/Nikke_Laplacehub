@@ -360,7 +360,7 @@ public static class EnvController
                 ? $"  复用已有服务进程 PID {pid}"
                 : captureOutput
                     ? $"  服务已启动 PID {pid}，输出接入工作台"
-                    : $"  服务已启动 PID {pid}");
+                    : $"  服务已启动 PID {pid}（独立控制台窗口，输出不接入「服务端日志」面板）");
             var wait = ServerRunner.WaitPortOrExit(cfg, cfg.ServerReadyTimeoutSec);
             if (wait == ServerWaitResult.Exited)
             {

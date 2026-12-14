@@ -36,6 +36,7 @@ public sealed class LaunchPage : UserControl
     LogPanel _logPanel = null!;
     CheckBox _withClient = null!;
     CheckBox _speedPick = null!;
+    CheckBox _showConsole = null!;
     Border _busyPanel = null!;
     TextBlock _busyText = null!;
     ProgressBar _busyBar = null!;
@@ -59,16 +60,8 @@ public sealed class LaunchPage : UserControl
 
         var title = new TextBlock { Text = "启动" };
         title.Style = (Style)Application.Current.FindResource("LhH1");
-        var sub = new TextBlock
-        {
-            Text = "服务端、客户端与启动器状态放在一起；日志按「运行 / 服务端 / 操作记录」分区，可导出。",
-            FontSize = UiMetrics.F12,
-            Margin = new Thickness(0, 5, 0, 12)
-        };
-        sub.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
         var head = new StackPanel();
         head.Children.Add(title);
-        head.Children.Add(sub);
         root.Children.Add(head);
 
 
@@ -202,9 +195,24 @@ public sealed class LaunchPage : UserControl
         _speedPick.Checked += (_, _) => SaveSpeedPick(true);
         _speedPick.Unchecked += (_, _) => SaveSpeedPick(false);
 
+        // 2026-12-14 反馈：EpinelPS 之前固定隐藏窗口。想要自己盯服务端控制台的人给一个出口 ——
+        // 勾上后走独立控制台启动（输出不接面板），默认隐藏、日志照旧接入「服务端日志」。
+        _showConsole = new CheckBox
+        {
+            Content = "显示服务端窗口",
+            IsChecked = _cfg.ServerShowConsole,
+            FontSize = UiMetrics.F12,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(14, 0, 0, 0),
+            ToolTip = "勾选：EpinelPS 以独立控制台窗口运行，日志不再接入「服务端日志」面板。\n不勾（默认）：窗口隐藏，stdout 实时进工作台服务端日志。"
+        };
+        _showConsole.Checked += (_, _) => SaveShowConsole(true);
+        _showConsole.Unchecked += (_, _) => SaveShowConsole(false);
+
         var toggles = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         toggles.Children.Add(_withClient);
         toggles.Children.Add(_speedPick);
+        toggles.Children.Add(_showConsole);
 
         var openHosts = GhostButton("Hosts 管理", () => new HostsWindow { Owner = Window.GetWindow(this) }.ShowDialog());
         var openClient = GhostButton("打开客户端目录", () => OpenFolder(_cfg.ClientRoot));
@@ -372,6 +380,13 @@ public sealed class LaunchPage : UserControl
         _cfg.LaunchSpeedPick = value;
         ConfigStore.Save(_cfg);
         AppServices.Log.Info("启动前测速：" + (value ? "开（本次启动会先完整实测线路）" : "关"));
+    }
+
+    void SaveShowConsole(bool value)
+    {
+        _cfg.ServerShowConsole = value;
+        ConfigStore.Save(_cfg);
+        AppServices.Log.Info("显示服务端窗口：" + (value ? "开（下次启动以独立控制台运行，输出不接入面板）" : "关"));
     }
 
     void RefreshStatus()
@@ -582,6 +597,7 @@ public sealed class LaunchPage : UserControl
             {
                 if (privateMode)
                     EnvController.GoPrivate(_cfg, Log, _cfg.LaunchClientWithServer,
+                        captureOutput: !_cfg.ServerShowConsole,
                         forceSpeedPick: _cfg.LaunchSpeedPick, progress: progress);
                 else
                     EnvController.GoOfficial(_cfg, Log, forceSpeedPick: _cfg.LaunchSpeedPick,

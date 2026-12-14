@@ -28,7 +28,6 @@ public sealed class LogPanel : UserControl
     readonly ObservableCollection<LogEntry> _metricRows = [];
     readonly ObservableCollection<OpRow> _opRows = [];
     readonly DispatcherTimer _timer;
-    readonly TextBlock _latestServer = new();   // 服务端「最新一条」钉在最上面
     int _dbNoiseSuppressed;                     // 被折叠的 SQL 噪音行数
 
     public LogPanel(bool compact = false)
@@ -39,34 +38,14 @@ public sealed class LogPanel : UserControl
         _ops.ItemsSource = _opRows;
         _metrics.ItemsSource = _metricRows;
 
-        // 服务端日志页：顶部钉一行「最新」，下面是表格。EF 的 SQL 噪音在展示层折叠。
-        _latestServer.FontSize = UiMetrics.F11_5;
-        _latestServer.TextTrimming = TextTrimming.CharacterEllipsis;
-        _latestServer.Text = "（服务端还没输出）";
-        _latestServer.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
-        var latestBox = new Border
-        {
-            Padding = new Thickness(8, 5, 8, 5),
-            Margin = new Thickness(0, 0, 0, 5),
-            CornerRadius = new CornerRadius(UiMetrics.R6),
-            Child = new StackPanel
-            {
-                Children =
-                {
-                    new TextBlock
-                    {
-                        Text = "最新一条", FontSize = UiMetrics.F10_5, Opacity = 0.65,
-                        Margin = new Thickness(0, 0, 0, 2)
-                    },
-                    _latestServer
-                }
-            }
-        };
-        latestBox.SetResourceReference(Border.BackgroundProperty, "GlassHover");
-        latestBox.SetResourceReference(Border.BorderBrushProperty, "GlassBorder");
+        // 2026-12-14 反馈：日志要「实时跟随最新」。运行日志在集合变化时粘底 —— 只有
+        // 用户本来就停在最底部（或刚打开）才自动滚，往上翻阅历史时不抢滚动条。
+        // Entries 的增删都在 UI 线程上（LogService.Write 已调度），这里不用再 Dispatcher。
+        AppServices.Log.Entries.CollectionChanged += (_, _) => StickyScroll(_run);
+
+        // 服务端日志页：EF 的 SQL 噪音在展示层折叠。
+        // 2026-12-14 反馈：撤掉「最新一条」钉顶框 —— 表格本身就粘底跟最新，钉顶纯属重复占地。
         var serverPane = new DockPanel();
-        DockPanel.SetDock(latestBox, Dock.Top);
-        serverPane.Children.Add(latestBox);
         serverPane.Children.Add(_server);
         _server.ItemsSource = _serverRows;
 
@@ -196,7 +175,7 @@ public sealed class LogPanel : UserControl
         _opRows.Clear();
         foreach (var r in OpLog.Items)
             _opRows.Add(new OpRow(r.Time, r.Action, r.Ok ? LogLevel.Success : LogLevel.Error, r.Detail));
-        ScrollToEnd(_ops);
+        StickyScroll(_ops);
     }
 
     /// <summary>
@@ -227,17 +206,10 @@ public sealed class LogPanel : UserControl
 
             var level = GuessLevel(line);
             _serverRows.Add(new LogEntry(ExtractTime(line), level, line));
-            _latestServer.Text = line.Length > 220 ? line[..220] + "…" : line;
-            _latestServer.SetResourceReference(TextBlock.ForegroundProperty, level switch
-            {
-                LogLevel.Error => "LogErrorBrush",
-                LogLevel.Warning => "LogWarningBrush",
-                _ => "TextPrimaryBrush"
-            });
         }
 
         while (_serverRows.Count > 200) _serverRows.RemoveAt(0);
-        ScrollToEnd(_server);
+        StickyScroll(_server);
     }
 
     /// <summary>EpinelPS 的 EF 噪音：SQL 语句与其续行。只影响展示，不动文件。</summary>
@@ -305,6 +277,32 @@ public sealed class LogPanel : UserControl
     static void ScrollToEnd(LogTable table)
     {
         if (table.Items.Count > 0) table.ScrollIntoView(table.Items[^1]);
+    }
+
+    /// <summary>
+    /// 粘底自动滚动：滚动条本来就停在最底部（±40px 容差）时才跟着新行往下走。
+    /// 用户往上翻了就保持原位，不打断翻阅；滚回底部即恢复跟随。
+    /// LogPanel 三页与 ShellWindow 日志抽屉共用。
+    /// </summary>
+    internal static void StickyScroll(LogTable table)
+    {
+        if (table.Items.Count == 0) return;
+        var sv = FindScrollViewer(table);
+        if (sv is null || sv.ExtentHeight <= sv.ViewportHeight) { ScrollToEnd(table); return; }
+        var atBottom = sv.VerticalOffset + sv.ViewportHeight >= sv.ExtentHeight - 40;
+        if (atBottom) ScrollToEnd(table);
+    }
+
+    static ScrollViewer? FindScrollViewer(DependencyObject root)
+    {
+        if (root is ScrollViewer sv) return sv;
+        var n = VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < n; i++)
+        {
+            var found = FindScrollViewer(VisualTreeHelper.GetChild(root, i));
+            if (found is not null) return found;
+        }
+        return null;
     }
 
     /// <summary>

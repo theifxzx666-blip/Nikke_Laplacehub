@@ -49,6 +49,13 @@ public sealed class AppConfig
     public bool LaunchSpeedPick { get; set; } = false;
 
     /// <summary>
+    /// 拉起 EpinelPS 时是否显示它的控制台窗口。默认关 = 窗口隐藏、stdout 重定向进
+    /// 「服务端日志」面板（以前的唯一行为）。勾上 = 进程以独立控制台窗口运行，
+    /// 输出不经过工作台，「服务端日志」面板不会再增长（文件日志 logs\app-*.log 仍在服务端目录）。
+    /// </summary>
+    public bool ServerShowConsole { get; set; } = false;
+
+    /// <summary>
     /// 服务端控制台日志单文件上限（MB）。超过就改名归档、另起一份。
     /// 之前没有上限，EpinelPS 的 stdout 一路追加到 200 多 GB。
     /// </summary>

@@ -938,6 +938,8 @@ public partial class ShellWindow : FluentWindow
             return;
         }
         LastLog.Text = $"{entry.TimeText}  {entry.Text}";
+        // 2026-12-14 反馈：抽屉展开时也要实时跟随最新（用户停在底部才滚，翻历史不抢滚动条）
+        if (LogToggle.IsChecked == true) LogPanel.StickyScroll(LogList);
     }
 
     /// <summary>日志抽屉的展开/折叠：表头本身就是开关，箭头跟着转，不再有一个远离日志的独立按钮。</summary>

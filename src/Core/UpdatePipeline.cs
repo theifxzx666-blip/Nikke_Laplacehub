@@ -615,7 +615,8 @@ public sealed class UpdatePipeline
                 $"部署后 gameversion.json 的 launcher_version_info.version_name 不是 {RequiredLauncherVersionName}");
 
         Log(LauncherLogLevel.Normal, "UPD-6001", "..", "重启服务端…");
-        var pid = ServerHost.Shared.Start(_cfg);
+        // 跟随「显示服务端窗口」开关：勾上时部署后的重启也以独立控制台跑，输出不接面板。
+        var pid = ServerRunner.Start(_cfg, out _, capture: !_cfg.ServerShowConsole);
         Log(LauncherLogLevel.Normal, "UPD-6001", "..", $"服务端 PID {pid}，等待 {_cfg.ServerPort}…");
 
         if (!ServerRunner.WaitPort(_cfg.ServerPort, _cfg.ServerReadyTimeoutSec))
