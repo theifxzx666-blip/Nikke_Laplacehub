@@ -349,21 +349,81 @@ public partial class App : Application
         {
             if (Process.GetProcessesByName("NikkeDualClient").Length > 0)
             {
-                AppServices.Dialog.Info(null, "Laplacehub", "旧版工作台还开着，请先关闭。\r\n\r\n旧版进程名：NikkeDualClient.exe；关掉它再启动 Laplacehub。");
+                NativeInfo("Laplacehub", "旧版工作台还开着，请先关闭。\r\n\r\n旧版进程名：NikkeDualClient.exe；关掉它再启动 Laplacehub。");
                 Shutdown();
                 return;
             }
 
-            _singleMutex = new Mutex(true, "Laplacehub.SingleInstance", out var created);
+            _singleMutex = new Mutex(true, SingleMutexName, out var created);
             if (!created)
             {
-                // 以前体检卡死会留下一个「活着但没窗口」的进程，单实例锁一直被它占着，
-                // 用户再点就一直提示「已经在运行」。这里先问能不能收掉没响应的那个。
-                if (!TryClearHungInstance())
+                // CHG-84（2026-12-14 二次反馈「双击毫无反应、管理员权限也一样」）：三条硬伤叠在一起，
+                // 每一条都能造成「点了没反应」：
+                // ① GetProcessesByName 把自己也算进 others，自身还没窗口时 target 就是自己；
+                // ② 询问走 AppServices.Dialog（此刻未 Init，且是自绘无边框透明窗），弹不出来＝零反馈；
+                // ③ Kill(entireProcessTree) 会把同名但正常的实例一起带走。
+                // 现在：排除自身 → 有窗口就激活它并静默退出 → 真要询问用系统 MessageBox（默认「否」）
+                // → 每一步都写 startup.log，绝不再静默退出。
+                var me = Environment.ProcessId;
+                var others = SameNameProcesses(me);
+                Program.Trace("single", $"单实例锁已被占用 · 同名进程 {others.Length} 个（已排除自身 {me}）");
+
+                var windowed = others.FirstOrDefault(HasVisibleWindow);
+                if (windowed is not null)
                 {
-                    AppServices.Dialog.Info(null, "Laplacehub", "Laplacehub 已经在运行，请不要重复打开。");
+                    var ok = ActivateWindow(windowed);
+                    Program.Trace("single", $"已有实例 PID {windowed.Id} 在运行，{(ok ? "已切到前台" : "激活窗口失败（前台锁）")}，本次启动直接退出");
                     Shutdown();
                     return;
+                }
+
+                if (others.Length == 0)
+                {
+                    // 锁被占但找不到同名进程：另一个用户会话 / 刚退出的残留句柄
+                    Program.Trace("single", "锁被占用但无同名进程，尝试一次性重新抢锁");
+                    if (!ReacquireMutex(6))
+                    {
+                        Program.Trace("single", "重新抢锁失败，提示用户后退出");
+                        NativeInfo("Laplacehub",
+                            "Laplacehub 已经在另一个会话里运行，或者上次退出时锁没释放。\r\n\r\n" +
+                            "请稍等几秒再试；仍不行就注销/重启一次。");
+                        Shutdown();
+                        return;
+                    }
+                }
+                else
+                {
+                    var text = $"Laplacehub 有一个没有窗口的进程（PID {string.Join("、", others.Select(p => p.Id))}）。\r\n\r\n" +
+                               "这通常是上次异常退出留下的：它占着单实例锁，所以现在双击没有任何反应。\r\n" +
+                               "结束它并继续启动吗？";
+                    if (!NativeAsk("Laplacehub", text))
+                    {
+                        Program.Trace("single", "用户选择不结束旧进程，退出");
+                        foreach (var p in others) { try { p.Dispose(); } catch { /* ignore */ } }
+                        Shutdown();
+                        return;
+                    }
+
+                    foreach (var p in others)
+                    {
+                        try
+                        {
+                            Program.Trace("single", $"结束旧进程 PID {p.Id}");
+                            p.Kill(entireProcessTree: true);
+                            p.WaitForExit(3000);
+                        }
+                        catch (Exception ex) { Program.Trace("single", $"结束 PID {p.Id} 失败：{ex.Message}"); }
+                        finally { try { p.Dispose(); } catch { /* ignore */ } }
+                    }
+
+                    if (!ReacquireMutex(20))
+                    {
+                        Program.Trace("single", "旧进程已结束但锁仍被占用，退出");
+                        NativeInfo("Laplacehub", "旧进程已经结束，但单实例锁还没有释放。\r\n请等两三秒再双击一次。");
+                        Shutdown();
+                        return;
+                    }
+                    Program.Trace("single", "已接管单实例锁，继续启动");
                 }
             }
         }
@@ -523,56 +583,75 @@ public partial class App : Application
         return services.BuildServiceProvider();
     }
 
+    const string SingleMutexName = "Laplacehub.SingleInstance";
+
     /// <summary>
-    /// 单实例锁被占时调用：如果占着的是「没有响应 / 没有窗口」的旧进程，
-    /// 征得同意后结束它并重新抢锁，返回 true。
+    /// 同名进程（**排除自身**）。CHG-84：老逻辑直接 GetProcessesByName("Laplacehub")，
+    /// 自己也在里面 —— 自身窗口还没创建时 MainWindowHandle 是 0，就被当成「卡死的旧实例」，
+    /// 用户点「是」等于让程序杀掉自己；同时 Velopack 的 stub 与 current\Laplacehub.exe 同名，
+    /// Kill(entireProcessTree) 会连正在正常运行的实例一起带走。
     /// </summary>
-    static bool TryClearHungInstance()
+    static Process[] SameNameProcesses(int selfPid)
     {
-        Process[] others;
-        try { others = Process.GetProcessesByName("Laplacehub"); }
+        try
+        {
+            return Process.GetProcessesByName("Laplacehub")
+                          .Where(p => { try { return p.Id != selfPid; } catch { return false; } })
+                          .ToArray();
+        }
+        catch { return Array.Empty<Process>(); }
+    }
+
+    static bool HasVisibleWindow(Process p)
+    {
+        try { return p.MainWindowHandle != IntPtr.Zero; } catch { return false; }
+    }
+
+    /// <summary>把已有实例的窗口还原并切到前台：双击就应当「看得见」有反应。</summary>
+    static bool ActivateWindow(Process p)
+    {
+        try
+        {
+            var h = p.MainWindowHandle;
+            if (h == IntPtr.Zero) return false;
+            ShowWindow(h, 9 /* SW_RESTORE */);
+            return SetForegroundWindow(h);
+        }
         catch { return false; }
-        if (others.Length == 0) return false;
+    }
 
-        Process? target = null;
-        foreach (var p in others)
-        {
-            try { if (p.MainWindowHandle == IntPtr.Zero) { target = p; break; } }
-            catch { /* ignore: 进程已退出 */ }
-        }
-        target ??= others[0];
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern bool SetForegroundWindow(IntPtr hWnd);
 
-        var hasWindow = false;
-        try { hasWindow = target.MainWindowHandle != IntPtr.Zero; } catch { /* ignore */ }
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 
-        var text = hasWindow
-            ? $"Laplacehub 已经在运行（PID {target.Id}）。\r\n\r\n要结束它并继续启动吗？"
-            : $"Laplacehub 有一个没有响应的窗口（PID {target.Id}）。\r\n\r\n" +
-              "这是上次卡死留下的进程，单实例锁还被它占着。\r\n结束它并继续启动吗？";
+    /// <summary>
+    /// 启动早期询问框：走系统 MessageBox，不用自绘透明窗 —— 此刻 AppServices 还没 Init、
+    /// 主题资源也没载入，自绘窗在部分机器上会「弹不出来」，用户看到的就是双击毫无反应。
+    /// 默认按钮固定为「否」，避免回车/失焦误杀正在运行的实例。
+    /// </summary>
+    static bool NativeAsk(string title, string text) =>
+        System.Windows.MessageBox.Show(text, title, System.Windows.MessageBoxButton.YesNo,
+            System.Windows.MessageBoxImage.Warning, System.Windows.MessageBoxResult.No)
+        == System.Windows.MessageBoxResult.Yes;
 
-        if (!AppServices.Dialog.Confirm(null, "Laplacehub", text, danger: true))
-        {
-            foreach (var p in others) { try { p.Dispose(); } catch { /* ignore */ } }
-            return false;
-        }
+    static void NativeInfo(string title, string text) =>
+        System.Windows.MessageBox.Show(text, title, System.Windows.MessageBoxButton.OK,
+            System.Windows.MessageBoxImage.Information);
 
-        // Velopack 的 stub 和真正的 current\Laplacehub.exe 同名：全部结束，避免只杀掉一个空壳
-        foreach (var p in others)
-        {
-            try { p.Kill(entireProcessTree: true); p.WaitForExit(3000); }
-            catch { /* ignore: 已退出或权限不足 */ }
-            finally { try { p.Dispose(); } catch { /* ignore */ } }
-        }
-
-        for (var i = 0; i < 20; i++)
+    /// <summary>抢锁重试：旧进程退出后内核对象释放有延迟。</summary>
+    static bool ReacquireMutex(int tries)
+    {
+        for (var i = 0; i < tries; i++)
         {
             try
             {
                 _singleMutex?.Dispose();
-                _singleMutex = new Mutex(true, "Laplacehub.SingleInstance", out var created);
+                _singleMutex = new Mutex(true, SingleMutexName, out var created);
                 if (created) return true;
             }
-            catch { /* ignore: 锁还没释放，继续等 */ }
+            catch { /* 锁还没释放，继续等 */ }
             Thread.Sleep(150);
         }
         return false;

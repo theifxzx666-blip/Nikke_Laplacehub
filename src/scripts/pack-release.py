@@ -24,16 +24,18 @@ DOCS_SRC = os.path.join(ROOT, r"src\docs")
 SCRIPTS = os.path.join(ROOT, r"src\scripts")
 DIAG_SRC = os.path.join(SCRIPTS, "diag.bat")
 RETRY_SRC = os.path.join(SCRIPTS, "retry.bat")
+RUNTRACE_SRC = os.path.join(SCRIPTS, "run-trace.bat")
 DEFAULT_VER, MINVER = "1.40.15", "1.16.0"
 VER = (sys.argv[1].strip() if len(sys.argv) > 1 else DEFAULT_VER)
 REL = os.path.join(ROOT, "临时车间", "release", VER)
 
 VARIANTS = [
     # (标签, 发布目录, 产物名, 布局)
+    # CHG-85：**只发单文件**。多文件自包含（PublishSingleFile=false）在本机实测会卡死在
+    # `VelopackApp.Build()`（进程活着、CPU 0、无窗口、无异常）—— 2026-12-14 17:00 用计划任务
+    # 在 F://LH-nor2r 复现（有/无 R2R 都一样），而同一份代码的单文件包正常起界面。
     ("single", os.path.join(ROOT, "临时车间", "publish", VER),
-     f"Laplacehub-v{VER}-win-x64-r2.zip", "single-file"),
-    ("folder", os.path.join(ROOT, "临时车间", "publish-folder", VER),
-     f"Laplacehub-v{VER}-win-x64-folder.zip", "folder"),
+     f"Laplacehub-v{VER}-win-x64.zip", "single-file"),
 ]
 
 
@@ -87,6 +89,7 @@ for tag, pub, zip_name, layout in VARIANTS:
     shutil.copytree(DOCS_SRC, ddir)
     shutil.copy2(DIAG_SRC, os.path.join(pub, "diag.bat"))
     shutil.copy2(RETRY_SRC, os.path.join(pub, "retry.bat"))
+    shutil.copy2(RUNTRACE_SRC, os.path.join(pub, "run-trace.bat"))
 
     got_patches = sorted(f for f in os.listdir(pdir) if f.endswith(".patch"))
     assert got_patches == patches, f"{tag}: 补丁不一致 {len(got_patches)}/{len(patches)}"
@@ -131,14 +134,14 @@ for tag, pub, zip_name, layout in VARIANTS:
         zp = sum(1 for x in in_patch if x.lower().endswith(".patch"))
         assert zp == len(patches), f"{tag}: 包内补丁 {zp}/{len(patches)}"
         assert any(x.lower().endswith("apply-patches.ps1") for x in in_patch), f"{tag}: 缺 apply"
-        assert "manifest.json" in names and "diag.bat" in names and "retry.bat" in names, f"{tag}: 缺 manifest/diag/retry"
+        assert all(k in names for k in ("manifest.json", "diag.bat", "retry.bat", "run-trace.bat")), f"{tag}: 缺 manifest/diag/retry/run-trace"
         assert "Laplacehub.exe" in names, f"{tag}: 缺 exe"
         got = z.read("manifest.json").decode("utf-8-sig").replace("\r\n", "\n")
         assert got == json.dumps(pkg, ensure_ascii=False, indent=2), f"{tag}: manifest 回读不一致"
         bad = [x for x in names if x.lower().endswith(".pdb")]
         assert not bad, f"{tag}: 包内仍有 pdb {bad}"
         # 包内诊断脚本必须与仓库源逐字节一致（CHG-83 曾把改坏的版本打进包）
-        for nm, src in (("diag.bat", DIAG_SRC), ("retry.bat", RETRY_SRC)):
+        for nm, src in (("diag.bat", DIAG_SRC), ("retry.bat", RETRY_SRC), ("run-trace.bat", RUNTRACE_SRC)):
             assert z.read(nm) == open(src, "rb").read(), f"{tag}: 包内 {nm} 与源不一致"
 
     results.append((tag, zip_path, os.path.getsize(zip_path), n,

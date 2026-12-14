@@ -44,7 +44,7 @@ public static class Program
         return _logFile = Path.Combine(Path.GetTempPath(), "laplacehub-startup.log");
     }
 
-    static void Trace(string tag, string? detail = null)
+    internal static void Trace(string tag, string? detail = null)
     {
         try
         {
@@ -79,7 +79,47 @@ public static class Program
         Add("docsDirExists", Directory.Exists(Path.Combine(AppContext.BaseDirectory, "docs")).ToString());
         Add("filesInDir", Directory.Exists(AppContext.BaseDirectory)
             ? Directory.GetFiles(AppContext.BaseDirectory).Length.ToString() : "n/a");
+        // CHG-84：「双击没反应」有一半是「单实例锁被一个没有窗口的残留进程占着」，
+        // 光看文件齐不齐查不出来 —— 把同名进程和锁状态一起写进诊断。
+        Add("sameNameProcs", SameName());
+        Add("singleMutexFree", MutexFree().ToString());
         return sb.ToString();
+    }
+
+    static string SameName()
+    {
+        try
+        {
+            var me = Environment.ProcessId;
+            var items = new List<string>();
+            foreach (var p in System.Diagnostics.Process.GetProcessesByName("Laplacehub"))
+            {
+                try
+                {
+                    var mark = p.Id == me ? "(self)" : "";
+                    var win = p.MainWindowHandle == IntPtr.Zero ? "no-window" : "windowed";
+                    items.Add($"pid={p.Id}{mark} {win} start={p.StartTime:HH:mm:ss}");
+                }
+                catch { items.Add($"pid={p.Id} (已退出?)"); }
+                finally { try { p.Dispose(); } catch { /* ignore */ } }
+            }
+            return items.Count == 0 ? "(none)" : string.Join(" | ", items);
+        }
+        catch (Exception ex) { return "err:" + ex.Message; }
+    }
+
+    static bool MutexFree()
+    {
+        try
+        {
+            if (Mutex.TryOpenExisting("Laplacehub.SingleInstance", out var m))
+            {
+                m.Dispose();
+                return false;
+            }
+            return true;
+        }
+        catch { return true; }
     }
 
     static bool TryWrite(string dir)
@@ -126,8 +166,20 @@ public static class Program
 
         try
         {
-            VelopackApp.Build().Run();
-            Trace("velopack-ok");
+            // 分段留痕 + 超时护栏：1.40.15 上实测到 `VelopackApp.Build()` 在部分机器/发布产物上
+            // 会长时间不返回（进程活着、CPU 0、界面永远不出来 —— 用户看到的就是「双击没反应」）。
+            // 便携运行根本不需要 Velopack 钩子，所以最多等 8 秒：超时就记一条并继续起界面。
+            var veloTask = Task.Run(() =>
+            {
+                var v = VelopackApp.Build();
+                v.Run();
+            });
+            if (!veloTask.Wait(TimeSpan.FromSeconds(8)))
+                Trace("velopack-timeout", "8s 内未返回，跳过 Velopack 钩子继续启动（便携模式不需要它）");
+            else if (veloTask.IsFaulted)
+                Trace("velopack-failed", veloTask.Exception?.GetBaseException().ToString());
+            else
+                Trace("velopack-ok");
 
             var app = new App();
             app.InitializeComponent();
