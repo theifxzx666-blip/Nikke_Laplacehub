@@ -213,6 +213,12 @@ public sealed class UpdatePipeline
             else
             {
                 CleanupWorkDir();
+
+                // 服务端刚换过包：清掉线路选优缓存，下一次启动私服 / 切官服会重新实测
+                // （cloud 的静态表路径在包更新后常变，旧选优记录不再可信）。
+                // 只删 host-plan.json，不动测速路径缓存 —— 路径与线路无关，仍然有效。
+                HostPlanBuilder.Invalidate();
+                Log(LauncherLogLevel.Normal, "UPD-0000", "OK", "已清线路选优缓存，下次启动将重新实测 CDN 节点");
             }
 
             Log(LauncherLogLevel.Success, "UPD-0000", "OK",

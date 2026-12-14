@@ -417,12 +417,16 @@ public static class EnvController
         // 官服启动器开着不算阻碍：它不占私服的文件和端口，拦它会让用户卡死
         RequireNoClient(s, cfg, allowOfficial: true);
 
-        // 需要动 hosts 的只有两种情况：
+        // 需要动 hosts 的有三种情况：
         //   1. 私服区块还在 —— 必须摘，否则 lobby 解析到 127.0.0.1
         //   2. 一条 lobby 入口都没有 —— 官方 DNS 已被 CNAME 到黑洞地址，不补就进不去
+        //   3. 我们写的官服区块选优记录过期（默认 12h）—— 官服直连，CDN 边缘质量随时变，
+        //      过期就在这次启动时重测覆写；用户手配的条目（UsbEAm 等）没有 plan= 标记，
+        //      永远不会被判过期，不会被自动覆写。
         // 其余情况（用户已有 OfficialPins / UsbEAm 等，且没有私服残留）一律不碰，
         // 不要替用户改他已经调好的环境。
-        var needHosts = s.HostsBlock || s.OfficialLobby == 0;
+        var planStale = !s.HostsBlock && s.OfficialLobby > 0 && HostsManager.IsOfficialPlanStale(cfg.HostPlanCacheHours);
+        var needHosts = s.HostsBlock || s.OfficialLobby == 0 || planStale;
 
         // 提前判权限：没提权又非改 hosts 不可时，先给结论，别把服务端停了才发现写不进去。
         // 2026-12-12 反馈里那句「Access to the path '...\hosts' is denied.」就是缺这一道。
@@ -454,6 +458,8 @@ public static class EnvController
                 // 按本机网络给每个域名各挑一个节点，而不是所有域名共用一个 IP。
                 // 「一个 IP 通吃」在官服这边站不住：jp-lobby 与 us-lobby 是不同机房，
                 // 实测两个候选的延迟差 100 ms、吞吐差 8 倍（2026-12-13）。
+                if (planStale)
+                    log($"  上次选优已超过 {cfg.HostPlanCacheHours} 小时，重新实测线路（每 {cfg.HostPlanCacheHours} 小时一次，平时启动零等待）");
                 log("  按本机网络挑选官方节点（延迟 + 证书 + 吞吐）…");
                 var targets = HostCatalog.IntlTargets
                     .Where(t => t.Role is HostCatalog.RoleGateway or HostCatalog.RoleCdn)

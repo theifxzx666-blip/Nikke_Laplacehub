@@ -467,6 +467,49 @@ public static class HostsManager
     }
 
     /// <summary>
+    /// 从 hosts 官方区块首行解析 <c>plan=yyyyMMddHHmmss</c>（<see cref="BuildOfficialBlock"/> 写入的）。
+    /// 只有**我们自己写的**区块才有这个标记 —— 用户手配的 OfficialPins / UsbEAm 没有标记，
+    /// 解析返回 null，于是永远不会被判「过期」，也就永远不会被自动覆写。
+    /// </summary>
+    public static DateTime? ParseOfficialPlanAt(IEnumerable<string>? lines)
+    {
+        if (lines is null) return null;
+        foreach (var line in lines)
+        {
+            if (!line.StartsWith(OfficialBegin, StringComparison.Ordinal)) continue;
+
+            var m = System.Text.RegularExpressions.Regex.Match(line, @"plan=(\d{14})");
+            if (m.Success &&
+                DateTime.TryParseExact(m.Groups[1].Value, "yyyyMMddHHmmss",
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.None, out var at))
+                return at;
+            return null;   // 有区块头但没时间戳（老版本写的）：宁可判不出也别误判过期
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// 我们的官方区块是否已超过 <paramref name="hours"/> 小时没重新选优。
+    /// 官服是直连，CDN 边缘质量随时在变 —— 区块过期就该在下一次切官服时重测，
+    /// 而不是等用户发现变慢了再手动点测速（2026-12-14 调优方案的核心缺口）。
+    /// </summary>
+    public static bool IsOfficialPlanStale(int hours, IEnumerable<string>? lines = null)
+    {
+        if (hours <= 0) return false;   // 0 = 关闭自动重测
+        try
+        {
+            var at = ParseOfficialPlanAt(lines ?? ReadLines());
+            return at is { } t && DateTime.Now - t > TimeSpan.FromHours(hours);
+        }
+        catch (Exception ex)
+        {
+            LogService.Current?.Warn("已忽略非关键异常：" + ex.Message);
+            return false;
+        }
+    }
+
+    /// <summary>
     /// 官服基线（实测版）：每个域名写**它自己**实测选出的 IP。
     ///
     /// 为什么不能所有域名共用一个 IP：<c>jp-lobby</c> 和 <c>us-lobby</c> 是不同机房，

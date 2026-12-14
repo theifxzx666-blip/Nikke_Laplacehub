@@ -124,6 +124,17 @@ public static class HostPlanBuilder
 
     public static string PlanCachePath => Path.Combine(ConfigStore.DataDir, "host-plan.json");
 
+    /// <summary>
+    /// 清掉选优缓存（服务端更新完成后调用）。下一次启动私服 / 切官服会重新实测。
+    /// 不删 <see cref="SpeedPathCache"/> —— 测速路径与线路无关，包更新后仍然有效。
+    /// </summary>
+    public static void Invalidate()
+    {
+        try { File.Delete(PlanCachePath); }
+        catch (FileNotFoundException) { /* 本来就没有，正合心意 */ }
+        catch (Exception ex) { LogService.Current?.Warn("已忽略非关键异常：" + ex.Message); }
+    }
+
     // ------------------------------------------------------------------ 主入口
 
     /// <summary>

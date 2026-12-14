@@ -254,6 +254,49 @@ public class HostPlanTests
         Assert.All(block, l => Assert.All(l, ch => Assert.True(ch < 128, $"非 ASCII：{l}")));
     }
 
+    // ---------------------------------------------------------------- 官服区块过期重测
+
+    [Fact]
+    public void ParseOfficialPlanAt_从区块首行还原选优时间()
+    {
+        var at = new DateTime(2026, 12, 14, 8, 30, 0);
+        var block = HostsManager.BuildOfficialBlock(
+            new[] { "jp-lobby.nikke-kr.com" }, _ => "43.174.250.69", at);
+
+        var parsed = HostsManager.ParseOfficialPlanAt(block);
+
+        Assert.Equal(at, parsed);
+    }
+
+    [Fact]
+    public void ParseOfficialPlanAt_没有区块或用户手配条目返回null()
+    {
+        Assert.Null(HostsManager.ParseOfficialPlanAt(null));
+        Assert.Null(HostsManager.ParseOfficialPlanAt(Array.Empty<string>()));
+
+        // 用户手配 / UsbEAm 写的行：没有区块标记，解析必须返回 null（永不判过期）
+        var userOnly = new List<string> { "43.174.250.69\tjp-lobby.nikke-kr.com", "#UHE_something" };
+        Assert.Null(HostsManager.ParseOfficialPlanAt(userOnly));
+
+        // 有区块头但没有 plan= 标记（老版本写的）：宁可判不出也别误判
+        var legacy = new List<string> { HostsManager.OfficialBegin, "1.2.3.4\tjp-lobby.nikke-kr.com", HostsManager.OfficialEnd };
+        Assert.Null(HostsManager.ParseOfficialPlanAt(legacy));
+    }
+
+    [Fact]
+    public void IsOfficialPlanStale_按小时数判定且可关闭()
+    {
+        var fresh = HostsManager.BuildOfficialBlock(
+            new[] { "jp-lobby.nikke-kr.com" }, _ => "43.174.250.69", DateTime.Now);
+        var stale = HostsManager.BuildOfficialBlock(
+            new[] { "jp-lobby.nikke-kr.com" }, _ => "43.174.250.69", DateTime.Now.AddHours(-13));
+
+        Assert.False(HostsManager.IsOfficialPlanStale(12, fresh));     // 12h 内：不重测，启动零等待
+        Assert.True(HostsManager.IsOfficialPlanStale(12, stale));      // 过期：这次启动重测
+        Assert.False(HostsManager.IsOfficialPlanStale(0, stale));      // 0 = 关闭自动重测
+        Assert.False(HostsManager.IsOfficialPlanStale(12, null));      // 没有区块：不触发
+    }
+
     // ---------------------------------------------------------------- 计划对象
 
     [Fact]
