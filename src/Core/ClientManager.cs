@@ -266,6 +266,12 @@ public static class ClientManager
             await ApplyPatchesAsync(cfg, m, progress, log, ct);
             WriteStamp(root, m.Version, "install");
             log?.Invoke(LauncherLogLevel.Success, "UPD-5000", "OK", $"客户端安装完成 {m.Version}");
+
+            // 首装预热：后台把线路完整实测一遍并缓存（不带吞吐的轻量选优挑不出快节点，
+            // 用户反馈过「没优化导致下载资源非常慢」）。装完就在后台跑，第一次启动零等待。
+            HostPlanBuilder.WarmUpInBackground(cfg, msg =>
+                log?.Invoke(LauncherLogLevel.Normal, "UPD-5000", "..", msg));
+
             scope.End(true);
         }
         catch (Exception ex)

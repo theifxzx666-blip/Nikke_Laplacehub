@@ -230,6 +230,31 @@ public static class HostPlanBuilder
         return plan.For(domain);
     }
 
+    /// <summary>
+    /// 后台预热线路：清掉旧缓存，把 hosts 会钉的所有域名（网关 + 资源 CDN，共 14 个）
+    /// 完整实测一遍（延迟 + 证书 + 吞吐），结果写进缓存。
+    /// 用途：客户端首装完成 —— 用户刚等完几十 GB 的下载，不差这几分钟，
+    /// 而第一次启动/下载就能直接用上最优节点，不会因为没有优化而慢。
+    /// 异步触发、失败只记日志，绝不阻塞安装流程本身。
+    /// </summary>
+    public static void WarmUpInBackground(AppConfig cfg, Action<string>? log = null) => Task.Run(() =>
+    {
+        try
+        {
+            Invalidate();
+            var targets = HostCatalog.IntlTargets
+                .Where(t => t.Role is HostCatalog.RoleGateway or HostCatalog.RoleCdn)
+                .ToArray();
+            log?.Invoke($"线路预热开始：后台实测 {targets.Length} 个域名（延迟 + 证书 + 吞吐），不影响安装结果");
+            Build(targets, cfg, log, withSpeed: true, allowCache: false);
+            log?.Invoke("线路预热完成，选优结果已缓存；下次启动私服/官服直接用上最优节点");
+        }
+        catch (Exception ex)
+        {
+            LogService.Current?.Warn("线路预热失败（不影响使用，下次启动会自动实测）：" + ex.Message);
+        }
+    });
+
     /// <summary>缓存里这些 IP 现在还能不能连上（一次 TCP，1.5 秒封顶，并发）。</summary>
     static bool CachedStillAlive(HostPlan cached, IReadOnlyList<(string Domain, string Role)> targets,
                                  Action<string>? log)

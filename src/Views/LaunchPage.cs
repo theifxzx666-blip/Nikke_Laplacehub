@@ -35,6 +35,7 @@ public sealed class LaunchPage : UserControl
     string? _clientLocal, _clientTarget;
     LogPanel _logPanel = null!;
     CheckBox _withClient = null!;
+    CheckBox _speedPick = null!;
     Border _busyPanel = null!;
     TextBlock _busyText = null!;
     ProgressBar _busyBar = null!;
@@ -187,6 +188,24 @@ public sealed class LaunchPage : UserControl
         _withClient.Checked += (_, _) => SaveWithClient(true);
         _withClient.Unchecked += (_, _) => SaveWithClient(false);
 
+        // 主动方案：想拿最好线路时手动勾一次（完整实测带吞吐，愿意等），平时关着走缓存零等待。
+        // 首装完成后会自动在后台预热一次，所以不需要常开。
+        _speedPick = new CheckBox
+        {
+            Content = "启动前测速",
+            IsChecked = _cfg.LaunchSpeedPick,
+            FontSize = UiMetrics.F12,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(14, 0, 0, 0),
+            ToolTip = "启动前把线路完整实测一遍（延迟+证书+吞吐，可能多等几十秒）。\n平时不勾：走 12 小时缓存，启动零等待。\n首次安装客户端后会自动在后台预热一次。"
+        };
+        _speedPick.Checked += (_, _) => SaveSpeedPick(true);
+        _speedPick.Unchecked += (_, _) => SaveSpeedPick(false);
+
+        var toggles = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        toggles.Children.Add(_withClient);
+        toggles.Children.Add(_speedPick);
+
         var openHosts = GhostButton("Hosts 管理", () => new HostsWindow { Owner = Window.GetWindow(this) }.ShowDialog());
         var openClient = GhostButton("打开客户端目录", () => OpenFolder(_cfg.ClientRoot));
         var openData = GhostButton("打开数据目录", () => OpenFolder(ConfigStore.DataDir));
@@ -196,10 +215,10 @@ public sealed class LaunchPage : UserControl
         openData.Margin = new Thickness(6, 0, 0, 0);
 
         Grid.SetColumn(_playPrivate, 0); Grid.SetColumn(_playOfficial, 1);
-        Grid.SetColumn(_check, 2); Grid.SetColumn(_withClient, 3);
+        Grid.SetColumn(_check, 2); Grid.SetColumn(toggles, 3);
         Grid.SetColumn(killAll, 4); Grid.SetColumn(openHosts, 5); Grid.SetColumn(openClient, 6); Grid.SetColumn(openData, 7);
         actions.Children.Add(_playPrivate); actions.Children.Add(_playOfficial);
-        actions.Children.Add(_check); actions.Children.Add(_withClient);
+        actions.Children.Add(_check); actions.Children.Add(toggles);
         _envDot = new System.Windows.Shapes.Ellipse { Width = 7, Height = 7, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0,4,4,0), Visibility = Visibility.Collapsed, IsHitTestVisible = false };
         Paint(_envDot, "StatusWarnBrush");
         Grid.SetColumn(_envDot, 2); actions.Children.Add(_envDot);
@@ -346,6 +365,13 @@ public sealed class LaunchPage : UserControl
         _cfg.LaunchClientWithServer = value;
         ConfigStore.Save(_cfg);
         AppServices.Log.Info("同时启动客户端：" + (value ? "开" : "关"));
+    }
+
+    void SaveSpeedPick(bool value)
+    {
+        _cfg.LaunchSpeedPick = value;
+        ConfigStore.Save(_cfg);
+        AppServices.Log.Info("启动前测速：" + (value ? "开（本次启动会先完整实测线路）" : "关"));
     }
 
     void RefreshStatus()
@@ -545,9 +571,10 @@ public sealed class LaunchPage : UserControl
             await Task.Run(() =>
             {
                 if (privateMode)
-                    EnvController.GoPrivate(_cfg, Log, _cfg.LaunchClientWithServer);
+                    EnvController.GoPrivate(_cfg, Log, _cfg.LaunchClientWithServer,
+                        forceSpeedPick: _cfg.LaunchSpeedPick);
                 else
-                    EnvController.GoOfficial(_cfg, Log);
+                    EnvController.GoOfficial(_cfg, Log, forceSpeedPick: _cfg.LaunchSpeedPick);
             });
             job.Report(100, "完成");
             AppServices.Log.Success($"{name}：完成", $"{name} finished");

@@ -180,7 +180,8 @@ public static class EnvController
 
     // ---------------------------------------------------------------- 单机
 
-    public static void GoPrivate(AppConfig cfg, Action<string> log, bool startClient = true, bool captureOutput = true)
+    public static void GoPrivate(AppConfig cfg, Action<string> log, bool startClient = true,
+                                 bool captureOutput = true, bool forceSpeedPick = false)
     {
         if (cfg.ServerExePath is null || !File.Exists(cfg.ServerExePath))
             throw new EnvException(
@@ -216,6 +217,15 @@ public static class EnvController
                 $"已在 {cfg.PrivateRoot} 下试过 NIKKEG\\Launcher、NIKKE\\Launcher 等常见位置，" +
                 $"并向下找了 {LauncherFinder.Depth} 层。\r\n" +
                 "客户端装在别处的话，到「设置 → 路径」把私服根目录指到含 EpinelPS 与客户端的那一层。");
+
+        // 勾选「启动前测速」：先完整实测一遍 cloud（延迟+证书+吞吐）并把结果写进缓存，
+        // 后面 CloudCdn.Resolve 直接命中新缓存。平时不勾 —— 走 12h 缓存零等待。
+        if (forceSpeedPick)
+        {
+            log("  已勾选「启动前测速」：先实测线路（视候选数可能要等几十秒）…");
+            HostPlanBuilder.Build(new[] { (CloudCdn.Host, HostCatalog.RoleCdn) },
+                cfg, log, withSpeed: true, allowCache: false);
+        }
 
         var s = Check(cfg);
         var launcherRunning = s.Processes.Any(p =>
@@ -384,7 +394,7 @@ public static class EnvController
 
     // ---------------------------------------------------------------- 官服
 
-    public static void GoOfficial(AppConfig cfg, Action<string> log)
+    public static void GoOfficial(AppConfig cfg, Action<string> log, bool forceSpeedPick = false)
     {
         // 先确认官服入口在，别清完环境才发现没得开。
         // 官服根可能被填到 Launcher 那一层（D:\NIKKE\Launcher），也可能填盘符，
@@ -426,7 +436,7 @@ public static class EnvController
         // 其余情况（用户已有 OfficialPins / UsbEAm 等，且没有私服残留）一律不碰，
         // 不要替用户改他已经调好的环境。
         var planStale = !s.HostsBlock && s.OfficialLobby > 0 && HostsManager.IsOfficialPlanStale(cfg.HostPlanCacheHours);
-        var needHosts = s.HostsBlock || s.OfficialLobby == 0 || planStale;
+        var needHosts = s.HostsBlock || s.OfficialLobby == 0 || planStale || forceSpeedPick;
 
         // 提前判权限：没提权又非改 hosts 不可时，先给结论，别把服务端停了才发现写不进去。
         // 2026-12-12 反馈里那句「Access to the path '...\hosts' is denied.」就是缺这一道。
@@ -460,6 +470,8 @@ public static class EnvController
                 // 实测两个候选的延迟差 100 ms、吞吐差 8 倍（2026-12-13）。
                 if (planStale)
                     log($"  上次选优已超过 {cfg.HostPlanCacheHours} 小时，重新实测线路（每 {cfg.HostPlanCacheHours} 小时一次，平时启动零等待）");
+                if (forceSpeedPick)
+                    log("  已勾选「启动前测速」：本次启动强制重新实测线路");
                 log("  按本机网络挑选官方节点（延迟 + 证书 + 吞吐）…");
                 var targets = HostCatalog.IntlTargets
                     .Where(t => t.Role is HostCatalog.RoleGateway or HostCatalog.RoleCdn)

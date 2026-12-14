@@ -43,6 +43,12 @@ public sealed class AppConfig
     public bool LaunchClientWithServer { get; set; } = true;
 
     /// <summary>
+    /// 启动前强制把线路完整实测一遍（延迟+证书+吞吐）。默认关 —— 平时启动走 12h 缓存零等待，
+    /// 想要最好线路时手动勾一次；首装完成后会自动在后台预热一次，不必常开。
+    /// </summary>
+    public bool LaunchSpeedPick { get; set; } = false;
+
+    /// <summary>
     /// 服务端控制台日志单文件上限（MB）。超过就改名归档、另起一份。
     /// 之前没有上限，EpinelPS 的 stdout 一路追加到 200 多 GB。
     /// </summary>

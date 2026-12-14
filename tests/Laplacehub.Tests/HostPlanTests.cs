@@ -357,4 +357,14 @@ public class HostPlanTests
         // 老配置反序列化后 HostSeeds 会是空字典 —— 不能因此就没有候选
         Assert.NotEmpty(HostCatalog.SeedsFor("cloud.nikke-kr.com", cfg));
     }
+
+    [Fact]
+    public void LaunchSpeedPick_默认关闭_普通启动不受影响()
+    {
+        // 「启动前测速」是主动选项：默认必须关，否则每个用户每次启动都要干等几十秒。
+        // 首装预热走后台 WarmUpInBackground，与此开关无关。
+        var cfg = new AppConfig();
+        Assert.False(cfg.LaunchSpeedPick);
+        Assert.True(cfg.LaunchClientWithServer);
+    }
 }
