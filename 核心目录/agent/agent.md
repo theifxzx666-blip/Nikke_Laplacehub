@@ -4,13 +4,15 @@
 
 ## 零、接手先读（2026-12-13 整理）
 
-> 交接全文：`核心目录\方案_接手交接_v1_20261213.md`（会话 ID / 文件地图 / 门禁 / 待裁决 / 第一小时清单）
+> 交接全文：`核心目录\方案_接手交接_v2_20261214.md`（会话 ID / 仓库与令牌 / 未完成事项 / 文件地图 / 门禁 / 待裁决 / 第一小时清单）
+> 上一版：`核心目录\方案_接手交接_v1_20261213.md`（架构分层与六条坑仍有效）
 
-- **版本**：csproj `<Version>` = **1.40.9**（未发布）；`<FileVersion>` 仍是 1.40.8.0，**发版前必须同步**。
-- **最新已发布**：v1.40.9（2026-12-13 15:12，Release 已上线）。
-- **HEAD**：工位仓 `93cf5d9`（版更看板改版落地 UV-01~04）；根仓 `aa83a08`。
-- **门禁**：`dotnet build src\Laplacehub.sln -c Release -warnaserror`（0/0）→ `dotnet test`（182）→ `python 核心目录\工具\架构体检.py --gate`（[GATE] 通过）。
-- **还剩什么**：路线图 P0/P1/P2 全结项；只剩「发 v1.40.9」与「大包下载实测」，都不是开发任务。
+- **版本**：csproj `<Version>` = **1.40.15**（已打包上机测试，**未发布**）；`<FileVersion>` 已同步 1.40.15.0。
+- **最新已发布**：v1.40.14（2026-12-14 11:55，GitHub Release + Gitee release + raw 清单双通道验证通过）。
+- **HEAD**：工位仓 `ae8683d`（日志粘底滚动 / 服务端窗口开关 / agent 错误记录）；根仓 `cdcdbb9`。
+- **门禁**：`dotnet build src -c Release`（0/0）→ `dotnet test tests\Laplacehub.Tests`（**291**）→ `python "00_规范\工具\校验工位结构.py"`。
+- **还剩什么**：① 1.40.15 等用户实测六点后发双通道；② Gitee 服务端 zip 仍是 r4，需从 r5 重打重传；③ hosts P2/P3（`方案_HostsTool0.6借鉴_20261214.md`）。
+- **服务端现状**：r5 已部署 `F:\[Game]Nikke_Local\EpinelPS\EpinelPS.exe`（PID 16564，443 监听，探针 `ArenaHelper=1`）。
 - **两条会话分工**：本会话只碰 `Nikke_Laplacehub`，EpinelPS 侧交 DSH（`session-fb7d5ab2-…`），别越界。
 
 ## 零五、错误记录与硬约束（防上下文折叠，持续追加）
@@ -590,6 +592,7 @@ WinForms 那版仍留在 `02_工位\50_客户端运维\双服切换\`，作为�
 | CHG-20261213-53 | 另一台设备实机日志核对 + 补丁集随包下发（v1.40.10 待发） | scripts/发布.ps1 · Views/UpdatePage.Client.cs · Views/UpdatePage.Server.cs · Views/UpdatePage.cs · Views/CheckReportWindow.cs · Views/LogPanel.cs · Core/UpdatePipeline.cs · Core/UpdateCheck.cs · Core/ServerHost.cs · Core/ServerProcess.cs · Core/Models.cs · Services/LogService.cs · App.xaml.cs · Laplacehub.csproj · tests/LogExportTimeTests.cs(新) · 核心目录/工具/校验发布包.py(新) | P0 | **已修复（v1.40.10 已打包未发布）** | ① **补丁集从来没被下发**：`发布.ps1` 只 `New-Item` 一个空 `补丁\` 目录，`Compress-Archive` 又把空目录静默丢掉 —— 1.37.0 之后每个包都不含补丁（1.29.5 及更早还有 10 个）。后果：版更管理 · EpinelPS 的补丁集在任何机器上都「未找到」，T2 一键更新在 UPD-2002「找不到 补丁\apply-patches.ps1」处直接失败。改为真复制 9 个 `.patch` + 脚本，缺件 `throw`，打完 zip 用 `ZipFile` 回读校验；`LocalPatchSet` 与 `FindPatchScript` 查找顺序统一（程序目录 → 私服根\双服切换 → 服务端目录\..）；`8 个本地补丁` 写死改按目录计数；新增 `校验发布包.py`。 ② **上游 403 误判检查失败**：`api.github.com` 匿名按出口 IP 限 60/h，共享代理出口三分钟连撞 5 次；新增 `UPD-0003` + 10 分钟冷却，版更页只在上游失败时记「上游暂缓」，不再把整行标红（包状态改由 Gitee 清单回答）。 ③ **导出日志时间线是假的**：`ExtractTime` 整行找 `h:mm:ss`，响应体 `T00:00:00Z` 会命中，找不到又退 `DateTime.Now` —— 200 行全显示「导出那一刻」。改为行首 24 字符内匹配、无戳留空（表格/文本/CSV 三处）。 ④ 未观察 Task 异常改为 Flatten 取真实异常 + 栈顶（原来只有 AggregateException 的套话，12-13 记了 10 条等于白记）；⑤ 主动停服不再刷 `SRV-0002 exit -1` 警告（`ServerProcess.LastStopAt` 10 秒窗口）；⑥ 一键体检关窗取消后不再记「成功」（jobs 说 Canceled/0%、ops 说 成功） | 实测：1.40.10 包 72,624,346 B，包内 `补丁/` 9 个 `.patch` + `apply-patches.ps1`，包内清单 `patches=9`，`校验发布包.py` OK；`--page update --update-component server` 截图，「补丁集」由「未找到」变 `01~09 · 9 个（最后：09-g…）`；build 0/0、208 测试绿（+4）、gate 通过。回退：`发布.ps1` 恢复空目录建法、`LocalPatchSet` 去掉程序目录候选、删 `校验发布包.py`、`UpdateCheck` 去掉冷却（UPD-0003 分支整段） |
 | CHG-20261213-54 | 新机启动私服崩（no such table: Triggers）→ 服务端包补 epinelps.db | 20_交付/server/*（包 + 清单 + 分卷 + 存档说明） · Core/EnvController.cs · Data/ArchiveService.cs · tests/ServerExitDiagnosisTests.cs(新) · 核心目录/工具/校验服务端包.py(新) | P0 | **已修复（资源包已换，v1.40.10 待发）** | ① 根因：`Program.Main` 先 `CreateAllEligibleOpeners`（查 `context.Triggers`）后 `CreateDbIfNotExists→Migrate()`，全新机器无 `epinelps.db` → 空库查表 → SqliteException → fatal（catch 后仍 exit 0）。② 包内一向只有 `db.json`，`epinelps.db` 虽在 `BuiltInKeep` 但全新安装无备份可还原。③ 修法=包内加 32 KB schema-only `epinelps.db`（4 条迁移 + 三张空表 + 索引），不动二进制。④ 整包 226,497,922 B / sha256 `8750b7ad…`，Gitee 三卷重传 + GitHub 同名覆盖 + raw 清单同步。⑤ 版本仍 `154.8.6`，已崩机器需点一次「修复」。⑥ 提示按输出分类（no such table→epinelps.db）、exit 0 说明、存档定位不再在快速探测阶段喊「不可用」。⑦ 新工具对旧包 FAIL「包内缺 epinelps.db」。 |
 | CHG-20261213-55 | 重装时丢弃 0 字节 epinelps.db（崩过的机器「修复」起不来） | Core/ServerPackageManager.cs · tests/ServerKeepTests.cs(新) | P1 | **已修复（v1.40.10 待发）** | ① SQLite 打开不存在的库会留 0 字节文件，而 `epinelps.db` 在 `BuiltInKeep` 里 → 重装时被当存档还原，`CopyDirOverlay` 见目标存在就跳过，包内种子库进不来。② `IsEmptyDbFile` 判空壳并剔出保留名单，有内容的库照旧保留。③ `EffectiveKeep` 抽成可测函数，+6 条回归（218 测试绿）。 |
+| CHG-20261214-82 | 项目垃圾清理（约 13.6 GB 入回收站）+ 接手交接 v2 | `回收站/cleanup_20261214-{1455,1500}` · `核心目录/方案_接手交接_v2_20261214.md`(新) · AGENTS.md · agent.md · `临时车间/cleanup_1214{,b}.py`(新) | P1 | **已完成（15:20）** | ① **清理**：`Laplacehub/临时车间` 13,174→2,246 MB、`单机版处理/临时车间` 7,431→6,350 MB、`双服切换/临时车间` 1,627→约 1 MB、全项目 `__pycache__` 13 个，合计约 **13.6 GB** 全部**移入项目回收站（可逆）**并留 `清理清单.md` 全量明细；清掉诊断解压副本 9 个、打包中间物 4 个、一次性验证 13 个、历史实验 7 个、作废 `server-r4`（779 MB）、release 历史版本（保留 1.40.14/1.40.15）、旧 exe 副本 2×147 MB、根层截图 20 张、一次性脚本与散落日志；**保留** `build_154`（r5 源码树，禁删）、`server-r3/r2/old/stage`、`velopack`、`hoststool-v2`、根 `log` 审计清单、`03_归档`。② **交接 v2**：两条会话 ID 与文件路径（本会话 `f79c4701-…` 27.6 MB jsonl；DSH `session-fb7d5ab2-…` zstd 7.6 MB）、GitHub `theifxzx666-blip/Nikke_Laplacehub` + Gitee `kabosu666/nikke_laplacehub` + 令牌、本地源码/部署/服务端树路径、未完成 5 项、P0–P3 待办、8 条已知问题（沙箱 neuter 子进程 PowerShell、方括号路径、根仓 189 条未提交…）、验证态 291 测试 + r5 在线、下一步 5 条；`AGENTS.md` 与本文「零」入口改指 v2 | 回退：清理项按 `回收站\cleanup_20261214-1455\清理清单.md` 原位还原；文档删 v2 + 入口回指 v1 |
 
 ### 普查方法备忘（下次直接复用）
 
