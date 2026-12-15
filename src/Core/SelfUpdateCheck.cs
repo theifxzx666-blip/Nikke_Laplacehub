@@ -92,6 +92,9 @@ public static class SelfUpdateChecker
         var m = LoadLocalManifest();
         if (m is null) return (false, "包里没有 manifest.json");
 
+        if (!string.Equals(m.Version, CurrentVersion, StringComparison.OrdinalIgnoreCase))
+            return (false, $"清单 v{m.Version} 与程序 v{CurrentVersion} 不同，无法校验。请完整解压同版包。");
+
         var exe = Path.Combine(AppContext.BaseDirectory, "Laplacehub.exe");
         if (!File.Exists(exe)) return (false, "找不到 Laplacehub.exe");
 

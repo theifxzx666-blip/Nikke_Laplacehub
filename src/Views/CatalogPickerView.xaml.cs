@@ -251,12 +251,15 @@ public partial class CatalogPickerView : UserControl
 
         if (_loading) return;
         _loading = true;
-        HintText.Text = "正在载入…";
+        CatalogLoading.Visibility = Visibility.Visible;
+        HintText.Text = $"正在读取{_spec.Title}目录…";
         BtnSend.IsEnabled = false;
 
         try
         {
             var items = await AppServices.Catalog.GetAsync(AppServices.Session.Api, _spec.DataType);
+            HintText.Text = $"正在整理 {items.Count()} 项";
+            await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
 
             int defaultQty = (int)(QtyBox.Value ?? 1);
             _rows.Clear();
@@ -276,6 +279,7 @@ public partial class CatalogPickerView : UserControl
         finally
         {
             _loading = false;
+            CatalogLoading.Visibility = Visibility.Collapsed;
             BtnSend.IsEnabled = true;
             if (Window.GetWindow(this) is ShellWindow sw) sw.UpdateCacheStatus();
         }

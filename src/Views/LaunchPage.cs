@@ -26,17 +26,14 @@ public sealed class LaunchPage : UserControl
     Ellipse _serverDot = null!, _portDot = null!, _clientDot = null!, _launcherDot = null!;
     Button _playPrivate = null!, _playOfficial = null!, _check = null!;
     TextBlock _clientGateHint = null!, _patchHint = null!;
-    System.Windows.Shapes.Ellipse _envDot = null!;
     Border? _envBar;
     TextBlock _envMsg = null!;
-    bool _clientMismatch, _clientMissing, _clientForce, _patchForce;
+    bool _clientMismatch, _clientMissing, _clientForce;
     bool _envDismissed;
-    List<string> _patchMissing = new();
     string? _clientLocal, _clientTarget;
     LogPanel _logPanel = null!;
     CheckBox _withClient = null!;
     CheckBox _speedPick = null!;
-    CheckBox _showConsole = null!;
     Border _busyPanel = null!;
     TextBlock _busyText = null!;
     ProgressBar _busyBar = null!;
@@ -52,7 +49,7 @@ public sealed class LaunchPage : UserControl
 
     void BuildUi()
     {
-        var root = new Grid { Margin = new Thickness(24, 20, 24, 18) };
+        var root = new Grid { Margin = (Thickness)Application.Current.FindResource("PagePadding") };
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(104) });
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -145,27 +142,14 @@ public sealed class LaunchPage : UserControl
         Grid.SetRow(cards, 1);
         root.Children.Add(cards);
 
-        // ── 按钮行：左「双端启动 + 体检」，右「打开目录」 ──
-        // 8 列：玩私服 / 玩官服 / 一键体检 / ★复选框 / 一键结束 / Hosts / 客户端目录 / 数据目录。
-        // 之前只声明了 7 列，openData 的 Column=7 越界被折回第 6 列，
-        // 两颗按钮叠在同一格里，文字就糊成一团「打开客户端目录 / 打开数据目录」重影。
-        var actions = new Grid { Margin = new Thickness(0, 10, 0, 10) };
-        for (var i = 0; i < 8; i++)
-            actions.ColumnDefinitions.Add(new ColumnDefinition
-            {
-                Width = i == 3 ? new GridLength(1, GridUnitType.Star) : GridLength.Auto
-            });
-
         _playPrivate = ActionButton("玩私服", true);
         _playPrivate.Click += async (_, _) => await RunEnv("玩私服", true);
         _playOfficial = ActionButton("玩官服", false);
         _playOfficial.Click += async (_, _) => await RunEnv("玩官服", false);
-        _check = ActionButton("一键体检", false);
+        _check = UiKit.IconButton("一键体检", "M2,12 L7,12 10,6 14,18 17,12 22,12");
         _check.Click += (_, _) =>
         {
-            if (!JobManager.TryStart(JobKind.EnvCheck, "一键体检", out var job)) return;
-            try { new CheckReportWindow(CurrentConfig) { Owner = Window.GetWindow(this) }.ShowDialog(); }
-            finally { job.Dispose(); }
+            new CheckReportWindow(CurrentConfig) { Owner = Window.GetWindow(this) }.ShowDialog();
         };
         _playPrivate.Margin = new Thickness(0, 0, 8, 0);
         _playOfficial.Margin = new Thickness(0, 0, 8, 0);
@@ -176,7 +160,7 @@ public sealed class LaunchPage : UserControl
             IsChecked = CurrentConfig.LaunchClientWithServer,
             FontSize = UiMetrics.F12,
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(8, 0, 0, 0)
+            Margin = new Thickness(0, 2, 12, 2)
         };
         _withClient.Checked += (_, _) => SaveWithClient(true);
         _withClient.Unchecked += (_, _) => SaveWithClient(false);
@@ -189,50 +173,68 @@ public sealed class LaunchPage : UserControl
             IsChecked = CurrentConfig.LaunchSpeedPick,
             FontSize = UiMetrics.F12,
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(14, 0, 0, 0),
+            Margin = new Thickness(0, 2, 12, 2),
             ToolTip = "启动前把线路完整实测一遍（延迟+证书+吞吐，可能多等几十秒）。\n平时不勾：走 12 小时缓存，启动零等待。\n首次安装客户端后会自动在后台预热一次。"
         };
         _speedPick.Checked += (_, _) => SaveSpeedPick(true);
         _speedPick.Unchecked += (_, _) => SaveSpeedPick(false);
 
-        // 2026-12-14 反馈：EpinelPS 之前固定隐藏窗口。想要自己盯服务端控制台的人给一个出口 ——
-        // 勾上后走独立控制台启动（输出不接面板），默认隐藏、日志照旧接入「服务端日志」。
-        _showConsole = new CheckBox
-        {
-            Content = "显示服务端窗口",
-            IsChecked = CurrentConfig.ServerShowConsole,
-            FontSize = UiMetrics.F12,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(14, 0, 0, 0),
-            ToolTip = "勾选：EpinelPS 以独立控制台窗口运行，日志不再接入「服务端日志」面板。\n不勾（默认）：窗口隐藏，stdout 实时进工作台服务端日志。"
-        };
-        _showConsole.Checked += (_, _) => SaveShowConsole(true);
-        _showConsole.Unchecked += (_, _) => SaveShowConsole(false);
-
-        var toggles = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var toggles = new WrapPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         toggles.Children.Add(_withClient);
         toggles.Children.Add(_speedPick);
-        toggles.Children.Add(_showConsole);
 
         var openHosts = GhostButton("Hosts 管理", () => new HostsWindow { Owner = Window.GetWindow(this) }.ShowDialog());
         var openClient = GhostButton("打开客户端目录", () => OpenFolder(CurrentConfig.ClientRoot));
         var openData = GhostButton("打开数据目录", () => OpenFolder(ConfigStore.DataDir));
-        var killAll = GhostButton("一键结束", () => (Window.GetWindow(this) as ShellWindow)?.KillAllProcesses());
-        killAll.Margin = new Thickness(8, 0, 0, 0);
-        openClient.Margin = new Thickness(8, 0, 0, 0);
-        openData.Margin = new Thickness(6, 0, 0, 0);
+        var maintenance = new WrapPanel();
+        foreach (var control in new[] { openHosts, openClient, openData })
+        {
+            control.Margin = new Thickness(0, 0, 8, 4);
+            maintenance.Children.Add(control);
+        }
 
-        Grid.SetColumn(_playPrivate, 0); Grid.SetColumn(_playOfficial, 1);
-        Grid.SetColumn(_check, 2); Grid.SetColumn(toggles, 3);
-        Grid.SetColumn(killAll, 4); Grid.SetColumn(openHosts, 5); Grid.SetColumn(openClient, 6); Grid.SetColumn(openData, 7);
-        actions.Children.Add(_playPrivate); actions.Children.Add(_playOfficial);
-        actions.Children.Add(_check); actions.Children.Add(toggles);
-        _envDot = new System.Windows.Shapes.Ellipse { Width = 7, Height = 7, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0,4,4,0), Visibility = Visibility.Collapsed, IsHitTestVisible = false };
-        Paint(_envDot, "StatusWarnBrush");
-        Grid.SetColumn(_envDot, 2); actions.Children.Add(_envDot);
+        var optionsButton = UiKit.IconButton("启动选项",
+            "M3,6 L8,6 M12,6 L21,6 M3,12 L13,12 M17,12 L21,12 M3,18 L6,18 M10,18 L21,18 M8,4 L8,8 12,8 12,4 Z M13,10 L13,14 17,14 17,10 Z M6,16 L6,20 10,20 10,16 Z");
+        var maintenanceButton = UiKit.IconButton("运行维护",
+            "M3,8 L21,8 21,20 3,20 Z M8,8 L8,4 16,4 16,8 M3,13 L10,13 M14,13 L21,13 M10,11 L14,11 14,15 10,15 Z");
+
+        var console = UiKit.IconButton("显示服务端窗口",
+            "M4,5 L20,5 20,19 4,19 Z M7,9 L10,12 7,15 M13,15 L17,15");
+        void UpdateConsole() => UiKit.SetIconExpanded(console, CurrentConfig.ServerShowConsole);
+        console.Click += (_, _) => { SaveShowConsole(!CurrentConfig.ServerShowConsole); UpdateConsole(); };
+        UpdateConsole();
+        var stop = UiKit.IconButton("一键结束",
+            "M12,3 L12,12 M6.35,5.35 A8,8 0 1 0 17.65,5.35", danger: true);
+        stop.Click += (_, _) => (Window.GetWindow(this) as ShellWindow)?.KillAllProcesses();
+
+        var optionsPopup = CreatePanelPopup(optionsButton, toggles);
+        var maintenancePopup = CreatePanelPopup(maintenanceButton, maintenance);
+        optionsButton.Click += (_, _) => TogglePopup(optionsPopup, maintenancePopup);
+        maintenanceButton.Click += (_, _) => TogglePopup(maintenancePopup, optionsPopup);
+        Unloaded += (_, _) => { optionsPopup.IsOpen = false; maintenancePopup.IsOpen = false; };
+
+        var primary = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
+        primary.Children.Add(_playPrivate);
+        primary.Children.Add(_playOfficial);
+
+        var toolbar = new DockPanel();
+        var shortcuts = UiKit.IconGroup(optionsButton, maintenanceButton, _check, console, stop);
+        DockPanel.SetDock(shortcuts, Dock.Right);
+        toolbar.Children.Add(shortcuts);
+        toolbar.Children.Add(primary);
+
+        var groups = new StackPanel();
+        var heading = new TextBlock { Text = "启动游戏", Margin = new Thickness(0, 0, 0, 8) };
+        heading.Style = (Style)FindResource("LhSubtitle");
+        groups.Children.Add(heading);
+        groups.Children.Add(toolbar);
+        groups.Children.Add(optionsPopup);
+        groups.Children.Add(maintenancePopup);
+        var actions = ActionPanel(groups);
+        actions.Visibility = Visibility.Visible;
+        actions.Margin = new Thickness(0, 10, 0, 10);
         LauncherState.Changed += () => Dispatcher.BeginInvoke(RefreshEnvBadge);
         RefreshEnvBadge();
-        actions.Children.Add(openHosts); actions.Children.Add(openClient); actions.Children.Add(openData); actions.Children.Add(killAll);
         Grid.SetRow(actions, 2);
         root.Children.Add(actions);
 
@@ -305,6 +307,40 @@ public sealed class LaunchPage : UserControl
         stack.Children.Add(top); stack.Children.Add(value); stack.Children.Add(hint);
         border.Child = stack;
         return border;
+    }
+
+    static void TogglePopup(System.Windows.Controls.Primitives.Popup popup, System.Windows.Controls.Primitives.Popup other)
+    {
+        var next = !popup.IsOpen;
+        other.IsOpen = false;
+        popup.IsOpen = next;
+    }
+
+    static System.Windows.Controls.Primitives.Popup CreatePanelPopup(Button target, UIElement content)
+    {
+        var panel = ActionPanel(content);
+        panel.Visibility = Visibility.Visible;
+        var popup = new System.Windows.Controls.Primitives.Popup
+        {
+            PlacementTarget = target, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom,
+            StaysOpen = false, AllowsTransparency = true, Child = panel
+        };
+        popup.Opened += (_, _) => UiKit.SetIconExpanded(target, true);
+        popup.Closed += (_, _) => UiKit.SetIconExpanded(target, false);
+        return popup;
+    }
+
+    static Border ActionPanel(UIElement content)
+    {
+        var panel = new Border
+        {
+            Child = content, Visibility = Visibility.Collapsed,
+            Margin = new Thickness(0, 8, 0, 0), Padding = new Thickness(12, 8, 12, 8),
+            CornerRadius = new CornerRadius(UiMetrics.R8), BorderThickness = new Thickness(1)
+        };
+        panel.SetResourceReference(Border.BackgroundProperty, "CardBg");
+        panel.SetResourceReference(Border.BorderBrushProperty, "CardBorder");
+        return panel;
     }
 
     Button ActionButton(string text, bool primary)
@@ -511,9 +547,7 @@ public sealed class LaunchPage : UserControl
     }
     void RefreshEnvBadge()
     {
-        if (_envDot is null) return;
         var report = LauncherState.EnvReport;
-        _envDot.Visibility = report is { AllOk: false } ? Visibility.Visible : Visibility.Collapsed;
 
         if (_envBar is null) return;
 
@@ -550,9 +584,7 @@ public sealed class LaunchPage : UserControl
     /// <summary>「去处理」：打开一键体检，里面每项都有对应的修复动作。</summary>
     void OpenCheckReport()
     {
-        if (!JobManager.TryStart(JobKind.EnvCheck, "一键体检", out var job)) return;
-        try { new CheckReportWindow(CurrentConfig) { Owner = Window.GetWindow(this) }.ShowDialog(); }
-        finally { job.Dispose(); }
+        new CheckReportWindow(CurrentConfig) { Owner = Window.GetWindow(this) }.ShowDialog();
         _envDismissed = false;   // 体检完再刷一次，让状态与结果对齐
         RefreshStatus();
     }
@@ -564,32 +596,6 @@ public sealed class LaunchPage : UserControl
     {
         if (!_initialStatusReady) return;
         var cfg = CurrentConfig;
-        if (privateMode && _patchMissing.Count > 0 && !_patchForce)
-        {
-            var dlg = new Window
-            {
-                Title = "客户端补丁未应用", Width = 470, Height = 230,
-                WindowStartupLocation = WindowStartupLocation.CenterOwner,
-                Owner = Window.GetWindow(this), ResizeMode = ResizeMode.NoResize
-            };
-            var dp = new StackPanel { Margin = new Thickness(20) };
-            dp.Children.Add(new TextBlock
-            {
-                Text = $"客户端补丁未应用（{string.Join("、", _patchMissing)}），进游戏可能连接失败。\n\n仍要启动，还是先去打补丁？",
-                FontSize = UiMetrics.F13, TextWrapping = TextWrapping.Wrap
-            });
-            var bp = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 20, 0, 0) };
-            var go = new Button { Content = "去打补丁", Width = 100, Height = 32, Margin = new Thickness(0, 0, 8, 0) };
-            go.Click += (_, _) => { LauncherState.RequestPage("update"); dlg.DialogResult = false; };
-            var start = new Button { Content = "仍要启动", Width = 100, Height = 32 };
-            start.Click += (_, _) => dlg.DialogResult = true;
-            bp.Children.Add(go);
-            bp.Children.Add(start);
-            dp.Children.Add(bp);
-            dlg.Content = dp;
-            if (dlg.ShowDialog() != true) return;
-            _patchForce = true;
-        }
         // 客户端版本与服务端不一致：允许启动，但要用户明确确认一次
         if (privateMode && _clientMismatch && !_clientForce)
         {
@@ -600,7 +606,7 @@ public sealed class LaunchPage : UserControl
         }
         if (!JobManager.TryStart(JobKind.Launch, name, out var job))
         {
-            AppServices.Log.Info($"已有启动任务在运行，忽略本次「{name}」", "launch busy");
+            AppServices.Log.Info($"任务「{job.Title}」正在运行，忽略本次「{name}」", "launch busy");
             return;
         }
 
@@ -621,6 +627,13 @@ public sealed class LaunchPage : UserControl
 
         try
         {
+            if (privateMode)
+            {
+                await LauncherState.StartupEnvironment;
+                job.SetStep("核验私服补丁");
+                await Task.Run(() => PrivatePatchCheck.RunAsync(cfg, job, progress), job.Token);
+                job.Token.ThrowIfCancellationRequested();
+            }
             job.SetStep(privateMode ? "拉起服务端" : "切换官服环境");
             await Task.Run(() =>
             {

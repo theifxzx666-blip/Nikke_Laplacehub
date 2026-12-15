@@ -3,7 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml">
 
-    <Grid Margin="18,16,18,14">
+    <Grid Margin="{StaticResource PagePadding}">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -12,7 +12,7 @@
         </Grid.RowDefinitions>
 
         <StackPanel Grid.Row="0">
-            <TextBlock Text="存档备份" FontSize="{StaticResource F19}" FontWeight="SemiBold" />
+            <TextBlock Text="存档备份" Style="{StaticResource LhH1}" />
             <TextBlock x:Name="PathText" FontSize="{StaticResource F12}" Opacity="0.66" Margin="0,4,0,0"
                        TextWrapping="Wrap" Text="正在定位存档…" LineHeight="19" LineStackingStrategy="MaxHeight" />
         </StackPanel>

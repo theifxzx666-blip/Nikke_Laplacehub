@@ -4,10 +4,10 @@
              xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml">
 
     <ScrollViewer VerticalScrollBarVisibility="Auto">
-        <StackPanel Margin="18,16,18,18">
+        <StackPanel Margin="{StaticResource PagePadding}">
 
-            <TextBlock Text="联盟 / 联盟射击场" FontSize="{StaticResource F19}" FontWeight="SemiBold" />
-            <TextBlock Text="客户端只有在本会话里调用过「创建联盟」之后，才会初始化联盟内部结构；否则联盟页会空引用，进不去射击场。"
+            <TextBlock Text="联盟 / 联盟射击场" Style="{StaticResource LhH1}" />
+            <TextBlock Text="进入射击场前，请先在游戏内创建联盟。"
                        FontSize="{StaticResource F12}" Opacity="0.66" Margin="0,4,0,16" TextWrapping="Wrap"
                        LineHeight="19" LineStackingStrategy="MaxHeight" />
 

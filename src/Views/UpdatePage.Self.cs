@@ -13,6 +13,8 @@ public sealed partial class UpdatePage
     async Task CheckSelfAsync()
     {
         if (LauncherState.OfflineMode) { SetItemStatus(Comp.Self, "离线", Color.FromRgb(138, 143, 152)); return; }
+        _self = null;
+        _velo = null;
         SetItemStatus(Comp.Self, "检查中…", Color.FromRgb(226, 184, 86));
 
         // B11-P3：安装版走 Velopack，便携/单文件继续走旧自更新
@@ -85,14 +87,14 @@ public sealed partial class UpdatePage
                 : "已是最新版本，无需更新。",
             SelfMeta(_self?.CurrentVersion ?? SelfUpdateChecker.CurrentVersion));
 
-        var stats = AddSection("关键数据", "L2 · 判据");
+        var stats = AddSection("关键数据");
         AddStats(stats,
             ("当前", SelfUpdateChecker.CurrentVersion, true),
             ("目标", _self?.LatestVersion ?? "—", true),
             ("安装方式", "便携 / 单文件", false),
             ("更新源", "GitHub Release", false));
 
-        var act = AddSection("操作", "≤1 主 + ≤2 描边 + 更多");
+        var act = AddSection("操作");
         var busy = TryBusy(Comp.Self, out var busyReason);
         if (offline)
             AddActions(act, busy, busy ? busyReason : null,
@@ -107,7 +109,7 @@ public sealed partial class UpdatePage
                 Primary("重新检查", CheckSelfAsync),
                 Quiet("回滚上一版本", RunSelfRollbackAsync, danger: true));
 
-        var det = AddSection("详情", "L3 · 排查时才看");
+        var det = AddSection("详情");
         AddPathRow(det, AppContext.BaseDirectory);
         AddDetailLine(det, "包内清单", localManifest is null ? "无" : "v" + localManifest.Version);
         AddDetailLine(det, "自检", verify.Message, verify.Ok);
@@ -137,14 +139,14 @@ public sealed partial class UpdatePage
                 : "已是最新版本，无需更新。",
             SelfMeta(s?.Current ?? SelfUpdateChecker.CurrentVersion));
 
-        var stats = AddSection("关键数据", "L2 · 判据");
+        var stats = AddSection("关键数据");
         AddStats(stats,
             ("当前", s?.Current ?? SelfUpdateChecker.CurrentVersion, true),
             ("目标", s?.Latest ?? "—", true),
             ("安装方式", "Velopack", false),
             ("更新源", VelopackUpdateService.RepoShort, false));
 
-        var act = AddSection("操作", "≤1 主 + ≤2 描边 + 更多");
+        var act = AddSection("操作");
         var busy = TryBusy(Comp.Self, out var busyReason);
         if (offline)
             AddActions(act, busy, busy ? busyReason : null,
@@ -163,7 +165,7 @@ public sealed partial class UpdatePage
             AddActions(act, busy, busy ? busyReason : null,
                 Primary("重新检查", CheckSelfAsync));
 
-        var det = AddSection("详情", "L3 · 排查时才看");
+        var det = AddSection("详情");
         AddPathRow(det, AppContext.BaseDirectory);
         AddDetailLine(det, "更新源", VelopackUpdateService.Repo);
         AddDetailLine(det, "出口", VelopackUpdateService.Channel);

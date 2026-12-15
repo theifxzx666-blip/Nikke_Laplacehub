@@ -61,7 +61,7 @@ public static class HostCatalog
     {
         ["cloud.nikke-kr.com"] = new[]
         {
-            "108.156.144.16", "108.156.144.26", "108.156.144.59", "108.156.144.62",
+            "108.156.144.16", "18.245.60.23", "108.156.144.26", "108.156.144.59", "108.156.144.62",
             "43.174.108.150", "43.174.12.42"
         },
         ["cos-dev.nikke-kr.com"] = new[] { "43.174.196.205", "43.152.186.225", "43.174.250.69" },
@@ -89,7 +89,6 @@ public static class HostCatalog
     {
         "/prdenv/154-c1495893d5/staticdata/data/qa-261203-12b/588579/mpk/StaticData.pack",
         "/prdenv/154-b81bacd0d4/staticdata/data/qa-261203-12b/588579/mpk/StaticData.pack",
-        "/pck/latest-659.txt",
     };
 
     /// <summary>该域名的候选池：内置 + 用户在配置里追加的。去重保序。</summary>

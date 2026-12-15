@@ -11,6 +11,22 @@ namespace Laplacehub.Tests;
 public class InstallChainTests
 {
     [Fact]
+    public async Task PatchArchiveReusesOnlyMatchingContent()
+    {
+        using var tmp = new TempDir();
+        var zip = tmp.MakeFile("fixture.zip", Guid.NewGuid().ToString());
+        var hash = SelfUpdateDownloader.Sha256File(zip);
+        var dest = Path.Combine(Path.GetTempPath(), "Laplacehub-update", "client-patches-" + hash, "pkg.zip");
+        Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+        File.Copy(zip, dest);
+        var manifest = new ClientManifest { Patches = new ClientArtifact { Sha256 = hash } };
+        Assert.Equal(dest, await ClientManager.DownloadPatchArchiveAsync(manifest, CancellationToken.None));
+        manifest.Patches.Sha256 = new string('.', 64);
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            ClientManager.DownloadPatchArchiveAsync(manifest, CancellationToken.None));
+    }
+
+    [Fact]
     public async Task InstallAsync_DownloadsExtractsAndStamps()
     {
         using var server = new LoopbackServer();
@@ -44,9 +60,9 @@ public class InstallChainTests
                 Patches = Artifact(server, "/patches.zip", patchesZip)
             };
 
-            var logs = new List<(string Code, string Message)>();
+            var logs = new System.Collections.Concurrent.ConcurrentQueue<(string Code, string Message)>();
             await ClientManager.InstallAsync(cfg, m, null,
-                (_, code, _, message) => logs.Add((code, message)), CancellationToken.None);
+                (_, code, _, message) => logs.Enqueue((code, message)), CancellationToken.None);
 
             Assert.True(File.Exists(Path.Combine(root, "NIKKE", "probe.txt")));
             Assert.Equal("hello-laplacehub", File.ReadAllText(Path.Combine(root, "NIKKE", "probe.txt")));

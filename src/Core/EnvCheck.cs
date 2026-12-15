@@ -61,14 +61,13 @@ public static class EnvCheckService
     {
         using var scope = LogScope.Begin("env.check", new { root = cfg.Root, port = cfg.ServerPort });
         var timeout = budget ?? TimeSpan.FromSeconds(3);
-        var cts = new CancellationTokenSource(timeout);
+        using var cts = new CancellationTokenSource(timeout);
         var report = new EnvReport();
         var issues = new List<EnvIssue>();
 
         var envTask = Task.Run(() => EnvController.Check(cfg), cts.Token);
-        var clientTask = ClientManager.CheckAsync(cfg, false, cts.Token);
 
-        try { await Task.WhenAll(envTask, clientTask).WaitAsync(timeout, cts.Token); }
+        try { await envTask.WaitAsync(timeout, cts.Token); }
         catch (Exception ex)
         {
             // 限时内没跑完 ≠ 环境有问题：以前这里 Warn，慢机器上每次刷新都刷一条
@@ -78,7 +77,6 @@ public static class EnvCheckService
         }
 
         var env = envTask.Status == TaskStatus.RanToCompletion ? envTask.Result : null;
-        var client = clientTask.Status == TaskStatus.RanToCompletion ? clientTask.Result : null;
 
         // 1 路径
         // 官服那一半必须走 OfficialPaths.Normalize：用户可能填到 NIKKE 这一层、
@@ -114,28 +112,10 @@ public static class EnvCheckService
         var sodium = ClientPatcher.Probe(ClientPatcher.SodiumPath(cfg));
         ClientPatcher.TraceOnce("PATCH-0001 " + sodium.Line);
 
-        if (client is null)
-            // 清单拉取超时 ≠ 环境有问题：启动页横幅只该报「真拦路」的项（路径/hosts/证书/端口）。
-            // 客户端版本与文件完整性有版更页的显式检查，这里标成「未检测」，不计入待处理。
-            issues.Add(new EnvIssue("client", "客户端", true, $"未检测（清单拉取超时）；sodium {sodium.Verdict}"));
-        else
-        {
-            var detail = client.Status switch
-            {
-                ClientStatus.NotInstalled => "未安装客户端",
-                ClientStatus.UpdateAvailable => $"需更新：{client.LocalVersion} → {client.TargetVersion}",
-                ClientStatus.ClientNewer => "客户端过新，服务端需升级",
-                ClientStatus.NeedsRepair => $"需修复 {client.IssueCount} 个文件",
-                _ => "版本一致"
-            };
-            bool versionOk = client.Status is ClientStatus.InSync or ClientStatus.NeedsRepair;
-            bool sodiumOk = sodium.PubKeyHits > 0;
-            bool ok = versionOk && sodiumOk;
-            var text = !versionOk || sodiumOk
-                ? $"{detail}；sodium {sodium.Verdict}"
-                : $"版本一致但 sodium 不配对（{sodium.Size:N0} B, hits={sodium.PubKeyHits}）—— 进游戏会握手成功、登录后第一批加密包全 500";
-            issues.Add(new EnvIssue("client", "客户端", ok, text));
-        }
+        var local = VersionService.ReadClientRoot(cfg.ClientRoot);
+        var clientOk = local.Version is not null && sodium.PubKeyHits > 0;
+        issues.Add(new EnvIssue("client", "客户端", clientOk,
+            local.Version is null ? local.Error ?? "未安装客户端" : $"本地 {local.Version}；sodium {sodium.Verdict}"));
 
         // 4 hosts / 5 证书
         if (env is null)

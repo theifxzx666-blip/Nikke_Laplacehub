@@ -25,7 +25,7 @@
         </ContextMenu>
     </UserControl.Resources>
 
-    <Grid Margin="18,16,18,14">
+    <Grid Margin="{StaticResource PagePadding}">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -34,7 +34,7 @@
         </Grid.RowDefinitions>
 
         <StackPanel Grid.Row="0">
-            <TextBlock Text="装备词条" FontSize="{StaticResource F19}" FontWeight="SemiBold" />
+            <TextBlock Text="装备词条" Style="{StaticResource LhH1}" />
             <TextBlock x:Name="SubText" FontSize="{StaticResource F12}" Opacity="0.66" Margin="0,4,0,0"
                        Text="双击行编辑词条；Ctrl / Shift 多选，右键有编辑菜单；仓库（未穿戴）默认隐藏" TextWrapping="Wrap" LineHeight="19" LineStackingStrategy="MaxHeight" />
 

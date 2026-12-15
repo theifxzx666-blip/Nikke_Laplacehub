@@ -28,7 +28,7 @@ public sealed class LogPanel : UserControl
     readonly ObservableCollection<LogEntry> _metricRows = [];
     readonly ObservableCollection<OpRow> _opRows = [];
     readonly DispatcherTimer _timer;
-    int _dbNoiseSuppressed;                     // 被折叠的 SQL 噪音行数
+    int _ticks;
 
     public LogPanel(bool compact = false)
     {
@@ -43,9 +43,12 @@ public sealed class LogPanel : UserControl
         // Entries 的增删都在 UI 线程上（LogService.Write 已调度），这里不用再 Dispatcher。
         AppServices.Log.Entries.CollectionChanged += (_, _) => StickyScroll(_run);
 
-        // 服务端日志页：EF 的 SQL 噪音在展示层折叠。
-        // 2026-12-14 反馈：撤掉「最新一条」钉顶框 —— 表格本身就粘底跟最新，钉顶纯属重复占地。
         var serverPane = new DockPanel();
+        var open = new Button { Content = "打开原生服务端窗口", Padding = new Thickness(10,4,10,4),
+            HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0,0,0,6) };
+        open.Click += (_, _) => OpenConsole();
+        DockPanel.SetDock(open, Dock.Top);
+        serverPane.Children.Add(open);
         serverPane.Children.Add(_server);
         _server.ItemsSource = _serverRows;
 
@@ -54,7 +57,7 @@ public sealed class LogPanel : UserControl
         _tabs.Items.Add(Tab("操作记录", _ops));
         _tabs.Items.Add(Tab("运行指标", _metrics));
         _tabs.SelectedIndex = 0;
-        _tabs.SelectionChanged += (_, _) => { if (_tabs.SelectedIndex == 3) RefreshMetrics(); };
+        _tabs.SelectionChanged += (_, _) => { if (_tabs.SelectedIndex == 3) RefreshMetrics(); if (_tabs.SelectedIndex == 2) RefreshOps(); if (_tabs.SelectedIndex == 1) RefreshServer(); };
         _tabs.Padding = new Thickness(0);
         _tabs.BorderThickness = new Thickness(0);
         _tabs.Background = Brushes.Transparent;
@@ -77,17 +80,25 @@ public sealed class LogPanel : UserControl
         };
         Grid.SetColumn(title, 0);
 
-        var tools = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-        tools.Children.Add(MiniButton("复制", CopyCurrent));
-        // 2026-12-14 反馈：以前「导出日志」只导当前 Tab 的内存片段（服务端页 200 行封顶），
-        // 「导出诊断包」又是另一个按钮 —— 合并成一个：打包就是全量日志文件 + 诊断信息。
-        tools.Children.Add(MiniButton("打包日志与诊断", ExportDiagnostics));
-        tools.Children.Add(MiniButton("打开日志目录", () => OpenFolder(ConfigStore.LogDir)));
-        tools.Children.Add(MiniButton("清空", () =>
+        var copy = UiKit.IconButton("复制", "M8,8 L20,8 20,20 8,20 Z M16,8 L16,4 4,4 4,16 8,16");
+        copy.Click += (_, _) => CopyCurrent();
+        var diagnostics = UiKit.IconButton("打包日志与诊断",
+            "M4,5 L20,5 20,9 4,9 Z M6,9 L6,19 18,19 18,9 M10,13 L14,13");
+        diagnostics.Click += (_, _) => ExportDiagnostics();
+        var folder = UiKit.IconButton("打开日志目录",
+            "M3,18 L3,6 9,6 11,8 20,8 20,11 M3,18 L6,11 22,11 19,18 Z");
+        folder.Click += (_, _) => OpenFolder(ConfigStore.LogDir);
+        var clear = UiKit.IconButton("清空", "M4,7 L20,7 M9,7 L9,4 15,4 15,7 M6,7 L7,20 17,20 18,7 M10,10 L10,16 M14,10 L14,16", danger: true);
+        clear.Click += (_, _) =>
         {
             if (_tabs.SelectedIndex == 0) AppServices.Log.Clear();
             else if (_tabs.SelectedIndex == 2) _opRows.Clear();
-        }));
+        };
+        void SyncClear() => clear.IsEnabled = _tabs.SelectedIndex is 0 or 2;
+        _tabs.SelectionChanged += (_, _) => SyncClear();
+        SyncClear();
+        var tools = UiKit.IconGroup(copy, diagnostics, folder, clear);
+        clear.Margin = new Thickness(8, 0, 2, 0);
         Grid.SetColumn(tools, 1);
 
         head.Children.Add(title);
@@ -98,8 +109,14 @@ public sealed class LogPanel : UserControl
         root.Children.Add(_tabs);
         Content = root;
 
-        _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
-        _timer.Tick += (_, _) => { RefreshServer(); RefreshOps(); if (_tabs.SelectedIndex == 3) RefreshMetrics(); };
+        _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+        _timer.Tick += (_, _) =>
+        {
+            if (_tabs.SelectedIndex == 1) RefreshServer();
+            if (++_ticks % 8 != 0) return;
+            if (_tabs.SelectedIndex == 2) RefreshOps();
+            if (_tabs.SelectedIndex == 3) RefreshMetrics();
+        };
         Loaded += (_, _) => { RefreshServer(); RefreshOps(); _timer.Start(); };
         Unloaded += (_, _) => _timer.Stop();
     }
@@ -119,25 +136,7 @@ public sealed class LogPanel : UserControl
         FontSize = UiMetrics.F12
     };
 
-    Button MiniButton(string text, Action click)
-    {
-        var b = new Button
-        {
-            Content = text,
-            Height = 24,
-            MinWidth = 64,
-            Padding = new Thickness(12, 0, 12, 0),
-            Margin = new Thickness(6, 0, 0, 0),
-            FontSize = UiMetrics.F11_5,
-            Background = Brushes.Transparent,
-            BorderThickness = new Thickness(1),
-            HorizontalContentAlignment = HorizontalAlignment.Center,
-            VerticalContentAlignment = VerticalAlignment.Center,
-            UseLayoutRounding = true
-        };
-        b.Click += (_, _) => click();
-        return b;
-    }
+
 
     static void OpenFolder(string path)
     {
@@ -181,7 +180,7 @@ public sealed class LogPanel : UserControl
     /// <summary>
     /// 服务端日志（console.log）按行增量读。
     /// 2026-12-14 反馈「不会动态显示 / 颜色没做」：EpinelPS 的 EF 把每条 SQL 都打到 stdout，
-    /// 一秒几十行把真正的业务行淹了 —— 展示层把 SQL 噪音折叠成一条计数，剩下的按级别上色。
+    /// 保留原始 SQL，限制界面缓冲区大小。
     /// </summary>
     void RefreshServer()
     {
@@ -192,56 +191,64 @@ public sealed class LogPanel : UserControl
         if (_serverTail.ResetHappened) _serverRows.Clear();
         if (lines.Count == 0) return;
 
-        foreach (var line in lines)
-        {
-            if (IsDbNoise(line)) { _dbNoiseSuppressed++; continue; }
+        foreach (var line in lines.TakeLast(500))
+            _serverRows.Add(ParseServerLine(line));
 
-            // 折叠标记：噪音不是丢掉，只是不逐行刷 —— 总量还在文件里，「打包」时原样带走
-            if (_dbNoiseSuppressed > 0)
-            {
-                _serverRows.Add(new LogEntry(default, LogLevel.Debug,
-                    $"···（数据库 SQL 噪音 ×{_dbNoiseSuppressed} 已折叠，文件里仍在）"));
-                _dbNoiseSuppressed = 0;
-            }
-
-            var level = GuessLevel(line);
-            _serverRows.Add(new LogEntry(ExtractTime(line), level, line));
-        }
-
-        while (_serverRows.Count > 200) _serverRows.RemoveAt(0);
+        while (_serverRows.Count > 500) _serverRows.RemoveAt(0);
         StickyScroll(_server);
     }
 
-    /// <summary>EpinelPS 的 EF 噪音：SQL 语句与其续行。只影响展示，不动文件。</summary>
-    static bool IsDbNoise(string line)
+    internal static LogEntry ParseServerLine(string line)
     {
-        var t = line.Trim();
-        if (t.Length == 0) return false;
-        return t.StartsWith("Executed DbCommand", StringComparison.Ordinal)
-            || t.StartsWith("SELECT", StringComparison.OrdinalIgnoreCase)
-            || t.StartsWith("FROM ", StringComparison.OrdinalIgnoreCase)
-            || t.StartsWith("WHERE ", StringComparison.OrdinalIgnoreCase)
-            || t.StartsWith("ORDER BY", StringComparison.OrdinalIgnoreCase)
-            || t.StartsWith("GROUP BY", StringComparison.OrdinalIgnoreCase)
-            || t.StartsWith("DELETE FROM", StringComparison.OrdinalIgnoreCase)
-            || t.StartsWith("INSERT INTO", StringComparison.OrdinalIgnoreCase)
-            || t.StartsWith("PRAGMA", StringComparison.OrdinalIgnoreCase)
-            || t.StartsWith("BEGIN", StringComparison.OrdinalIgnoreCase)
-            || t.StartsWith("COMMIT", StringComparison.OrdinalIgnoreCase)
-            // 多行 SQL 的续行：")"、引号开头的列清单
-            || t == ")"
-            || t.StartsWith("\"");
+        var level = GuessLevel(line);
+        var match = System.Text.RegularExpressions.Regex.Match(line, @"\b(?:[A-Z]{2,8}-\d{4}|0x[0-9a-fA-F]{8})\b");
+        var http = System.Text.RegularExpressions.Regex.Match(line, @":\s*([45]\d{2})\s*$");
+        string? code = match.Success ? match.Value : http.Success ? "HTTP " + http.Groups[1].Value : null;
+        string? note = line.Contains("Executed DbCommand", StringComparison.OrdinalIgnoreCase) ? "已执行数据库命令"
+            : line.Contains("Now listening on", StringComparison.OrdinalIgnoreCase) ? "服务已开始监听"
+            : line.Contains("Application started", StringComparison.OrdinalIgnoreCase) ? "服务已启动"
+            : line.Contains("Request finished", StringComparison.OrdinalIgnoreCase) ? "请求处理完成"
+            : line.Contains("Request starting", StringComparison.OrdinalIgnoreCase) ? "收到请求"
+            : line.Contains("Unhandled exception", StringComparison.OrdinalIgnoreCase) ? "发生未处理异常"
+            : http.Success ? (http.Groups[1].Value[0] == '5' ? "服务端处理失败" : "请求被拒绝或资源不存在") : null;
+        return new LogEntry(ExtractTime(line), level, line, code, note);
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern bool ShowWindowAsync(IntPtr hwnd, int command);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern bool SetForegroundWindow(IntPtr hwnd);
+
+    void OpenConsole()
+    {
+        try
+        {
+            var running = ServerHost.FindRunning(ConfigStore.Load() ?? new AppConfig());
+            if (running is not null)
+            {
+                using var process = Process.GetProcessById(running.Id);
+                var handle = process.MainWindowHandle;
+                if (handle != IntPtr.Zero)
+                {
+                    ShowWindowAsync(handle, 9);
+                    if (SetForegroundWindow(handle)) return;
+                }
+            }
+            MessageBox.Show("未找到可激活的原生窗口。请在启动页勾选「显示服务端窗口」，下次启动服务端时生效。已在后台运行的服务端不会自动重启。", "EpinelPS");
+        }
+        catch (Exception ex) { MessageBox.Show(ex.Message, "EpinelPS"); }
     }
 
     static LogLevel GuessLevel(string line)
     {
         var t = line.Trim();
-        if (t.StartsWith("[错误]") || t.StartsWith("fail", StringComparison.OrdinalIgnoreCase)
+        if (t.Contains("[ERR]") || t.Contains("[FTL]") || t.StartsWith("[错误]") || t.StartsWith("fail", StringComparison.OrdinalIgnoreCase)
             || line.Contains("error", StringComparison.OrdinalIgnoreCase)
             || line.Contains("exception", StringComparison.OrdinalIgnoreCase)
             || line.Contains("crash", StringComparison.OrdinalIgnoreCase))
             return LogLevel.Error;
-        if (t.StartsWith("[警告]") || line.Contains("warn", StringComparison.OrdinalIgnoreCase)
+        if (t.Contains("[WRN]") || t.StartsWith("[警告]") || line.Contains("warn", StringComparison.OrdinalIgnoreCase)
             || line.Contains("Unknown command", StringComparison.OrdinalIgnoreCase)
             || line.Contains("retry", StringComparison.OrdinalIgnoreCase))
             return LogLevel.Warning;
@@ -252,9 +259,14 @@ public sealed class LogPanel : UserControl
         {
             if (code >= 500) return LogLevel.Error;
             if (code >= 400) return LogLevel.Warning;
+            if (code is >= 200 and < 300) return LogLevel.Success;
         }
+        if (IsSql(line) || line.Contains("[DBG]")) return LogLevel.Debug;
         return LogLevel.Info;
     }
+
+    static bool IsSql(string line) => line.Contains("Executed DbCommand", StringComparison.OrdinalIgnoreCase)
+        || line.TrimStart().StartsWith("SELECT ", StringComparison.OrdinalIgnoreCase);
 
     static DateTime ExtractTime(string line)
     {

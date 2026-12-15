@@ -116,12 +116,12 @@ public static class PathService
         if (cfg?.Root is null || !Directory.Exists(cfg.Root)) return null;
         if (ClientConfigured(cfg) && ServerConfigured(cfg)) return null;
         var before = (cfg.ClientRel, cfg.ServerRel, cfg.OfficialRoot);
-        ResolveWorkspace(cfg);
+        ResolveWorkspace(cfg, searchOtherRoots: true);
         if (before == (cfg.ClientRel, cfg.ServerRel, cfg.OfficialRoot)) return null;
         return Save(cfg, out var error) ? "已更新工作空间内的安装路径" : throw new IOException(error);
     }
 
-    public static void ResolveWorkspace(AppConfig cfg)
+    public static void ResolveWorkspace(AppConfig cfg, bool searchOtherRoots = false)
     {
         var root = cfg.Root ?? throw new ArgumentException("请先选择工作空间");
         var hits = PathProbe.Scan(2, 3000, preferredRoots: [root], includeDrives: false);
@@ -131,11 +131,17 @@ public static class PathService
             return paths.Length == 1 ? paths[0] : null;
         }
 
-        var client = ClientConfigured(cfg) ? cfg.ClientRoot : Unique(PathKind.Client);
-        var server = ServerConfigured(cfg) ? cfg.ServerDir : Unique(PathKind.Server);
+        var localClient = Unique(PathKind.Client);
+        var localServer = Unique(PathKind.Server);
+        var localOfficial = Unique(PathKind.Official);
+        if (searchOtherRoots && ((!ClientConfigured(cfg) && localClient is null) ||
+                                 (!ServerConfigured(cfg) && localServer is null)))
+            hits = Scan();
+        var client = ClientConfigured(cfg) ? cfg.ClientRoot : localClient ?? Unique(PathKind.Client);
+        var server = ServerConfigured(cfg) ? cfg.ServerDir : localServer ?? Unique(PathKind.Server);
         (cfg.ClientRel, cfg.ServerRel) = RootResolver.RelFromDirs(root,
             client ?? cfg.ClientRel, server ?? cfg.ServerRel);
-        var official = Unique(PathKind.Official);
+        var official = localOfficial ?? Unique(PathKind.Official);
         if (cfg.OfficialRoot is null || !Directory.Exists(cfg.OfficialRoot))
             cfg.OfficialRoot = official ?? cfg.OfficialRoot ?? Path.Combine(root, "official");
     }

@@ -126,6 +126,16 @@ public static class JobManager
                 return false;
             }
 
+            foreach (var active in Running.Values)
+            {
+                if ((kind == JobKind.Launch && active.Kind is JobKind.Client or JobKind.Server or JobKind.Check) ||
+                    (active.Kind == JobKind.Launch && kind is JobKind.Client or JobKind.Server or JobKind.Check))
+                {
+                    handle = active;
+                    return false;
+                }
+            }
+
             handle = new JobHandle(kind, title);
             Running[kind] = handle;
         }
@@ -147,13 +157,16 @@ public static class JobManager
     /// 不同类型允许并行（客户端下载 + 服务端检查），但并排两条进度条就是 12-13 反馈里
     /// 「进度条挤在同一位置、语义串台」的来源，其余任务只报个数。
     /// </summary>
-    public static JobHandle? Primary()
+    public static JobHandle? Primary(bool downloadsOnly = false)
     {
         lock (Gate)
         {
             JobHandle? first = null;
             foreach (var h in Running.Values)
+            {
+                if (downloadsOnly && h.Kind is not (JobKind.Self or JobKind.Client or JobKind.Server)) continue;
                 if (first is null || h.StartedAt < first.StartedAt) first = h;
+            }
             return first;
         }
     }

@@ -34,16 +34,17 @@ public sealed class LogScope : IDisposable
     public static LogScope Begin(string scope, object? data = null)
     {
         var s = new LogScope(scope, Pair(data));
-        s.Write(LogLevel.Info, "START");
+        s.Write(LogLevel.Info, "开始");
         return s;
     }
 
     public void Step(string name, object? data = null)
     {
+        name = name switch { "snapshot" => "读取本机环境", "patch" => "核验补丁", "extract" => "解压", "repair" => "修复文件", _ => name };
         var pair = Pair(data);
         var text = string.IsNullOrWhiteSpace(pair) ? name : $"{name} {pair}";
         _steps.Add(name);
-        Write(LogLevel.Info, "STEP " + text);
+        Write(LogLevel.Info, "正在执行 " + text);
     }
 
     public void End(bool ok, string? code = null, string? error = null)
@@ -53,9 +54,9 @@ public sealed class LogScope : IDisposable
 
         var elapsed = _sw.Elapsed;
         var tail = string.IsNullOrWhiteSpace(_data) ? "" : " " + _data;
-        var steps = _steps.Count == 0 ? "" : $" steps={string.Join(",", _steps)}";
-        var message = $"END ok={ok} elapsed={elapsed.TotalSeconds:0.0}s{steps}{tail}" +
-                      (string.IsNullOrWhiteSpace(error) ? "" : $" err={error}");
+        var steps = _steps.Count == 0 ? "" : $" 步骤={string.Join(",", _steps)}";
+        var message = $"{(ok ? "完成" : "未完成")} · 耗时 {elapsed.TotalSeconds:0.0} 秒{steps}{tail}" +
+                      (string.IsNullOrWhiteSpace(error) ? "" : $" 原因={error}");
 
         if (ok) Write(LogLevel.Success, message);
         else Write(LogLevel.Warning, message, code ?? "LOG-0200");
@@ -66,7 +67,7 @@ public sealed class LogScope : IDisposable
 
     public void Fail(string code, Exception ex)
     {
-        Write(LogLevel.Error, "FAIL " + (string.IsNullOrWhiteSpace(_data) ? "" : _data + " ") + ex.Message, code);
+        Write(LogLevel.Error, "失败 " + (string.IsNullOrWhiteSpace(_data) ? "" : _data + " ") + ex.Message, code);
         End(false, code, ex.Message);
     }
 
@@ -77,7 +78,12 @@ public sealed class LogScope : IDisposable
         var log = LogService.Current;
         if (log is null) return;
 
-        var text = $"{_scope} {message}";
+        var label = _scope switch
+        {
+            "env.check" => "环境检测", "check.report" => "一键体检", "install.client" => "安装客户端",
+            "update.client" => "更新客户端", "repair.client" => "修复客户端", _ => _scope
+        };
+        var text = $"[{label}] {message}";
         if (level == LogLevel.Error) log.Error(text, code, _scope + " failed");
         else if (level == LogLevel.Warning) log.Warn(text, code, _scope + " warning");
         else if (level == LogLevel.Success) log.Success(text, _scope + " ok");

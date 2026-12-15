@@ -110,6 +110,13 @@ public class StatusPresenterTests
         null);
 
     [Fact]
+    public void EmptyWorkspaceReportsMissingClient()
+    {
+        var st = State(ClientStatus.NotInstalled) with { Error = "没有 sail_version.dat" };
+        Assert.Contains("未安装", StatusPresenter.ClientLogLine(st));
+    }
+
+    [Fact]
     public void ClientLogLine_ErrorWins()
     {
         var st = State(ClientStatus.NeedsRepair) with { Error = "清单下载失败" };

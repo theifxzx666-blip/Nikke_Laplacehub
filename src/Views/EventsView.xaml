@@ -21,7 +21,7 @@
         </Style>
     </UserControl.Resources>
 
-    <Grid Margin="18,16,18,18">
+    <Grid Margin="{StaticResource PagePadding}">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -31,9 +31,9 @@
 
         <!-- 标题 -->
         <StackPanel Grid.Row="0">
-            <TextBlock Text="活动配置" FontSize="{StaticResource F19}" FontWeight="SemiBold" />
+            <TextBlock Text="活动配置" Style="{StaticResource LhH1}" />
             <TextBlock FontSize="{StaticResource F12}" Opacity="0.66" Margin="0,4,0,12" TextWrapping="Wrap"
-                       Text="勾选要在游戏里开放的活动（全局生效，对所有账号有效）。下面的「时间偏移」决定客户端认为活动已经开了多久 —— 偏移越小，按日期逐日开放的关卡就越早解锁。"
+                       Text="保存后对所有账号生效。时间偏移越小，分日关卡越早开放。"
                        LineHeight="19" LineStackingStrategy="MaxHeight" />
         </StackPanel>
 
@@ -77,13 +77,13 @@
                     <TextBlock x:Name="TxtCount" DockPanel.Dock="Right" FontSize="{StaticResource F11_5}" Opacity="0.6"
                                VerticalAlignment="Center" HorizontalAlignment="Right" />
                     <StackPanel Orientation="Horizontal" DockPanel.Dock="Left" Margin="16,0,0,0">
-                        <ComboBox x:Name="ModeBox" Width="128" Height="30" VerticalContentAlignment="Center"
+                        <ComboBox x:Name="ModeBox" Width="152" MinHeight="38" Padding="8,3" VerticalContentAlignment="Center"
                                   SelectedIndex="0" SelectionChanged="ModeBox_SelectionChanged"
                                   ToolTip="按 Banner：勾选活动横幅，连带开放该活动下的子活动｜全部活动：直接勾选任意活动强制开放">
                             <ComboBoxItem Content="按 Banner" Tag="banner" />
                             <ComboBoxItem Content="全部活动" Tag="event" />
                         </ComboBox>
-                        <ui:TextBox x:Name="TxtSearch" Width="220" Height="30" Margin="8,0,0,0"
+                        <ui:TextBox x:Name="TxtSearch" Width="250" MinHeight="38" Padding="8,3" Margin="8,0,0,0"
                                     VerticalContentAlignment="Center" FontSize="{StaticResource F12}"
                                     PlaceholderText="搜索代号 / Banner Id"
                                     TextChanged="Search_TextChanged" />
@@ -126,25 +126,24 @@
                                     </DataGridTemplateColumn.CellTemplate>
                                 </DataGridTemplateColumn>
 
-                                <DataGridTextColumn Header="活动" Binding="{Binding Title}"
-                                                    Width="*" MinWidth="220" IsReadOnly="True"
-                                                    ElementStyle="{StaticResource EventCellText}" />
-
-                                <DataGridTextColumn Header="类型" Binding="{Binding TypeText}"
-                                                    Width="150" IsReadOnly="True"
-                                                    ElementStyle="{StaticResource EventCellTextMuted}" />
-
-                                <DataGridTextColumn Header="Banner" Binding="{Binding BannerText}"
-                                                    Width="96" IsReadOnly="True"
-                                                    ElementStyle="{StaticResource EventCellTextRight}" />
-
-                                <DataGridTextColumn Header="EventId" Binding="{Binding IdText}"
-                                                    Width="96" IsReadOnly="True"
-                                                    ElementStyle="{StaticResource EventCellTextRight}" />
-
-                                <DataGridTextColumn Header="状态" Binding="{Binding StateText}"
-                                                    Width="130" IsReadOnly="True"
-                                                    ElementStyle="{StaticResource EventCellTextMuted}" />
+                                <DataGridTextColumn Header="活动名称" Binding="{Binding Title}" Width="2*" MinWidth="140" ElementStyle="{StaticResource EventCellText}" />
+                                <DataGridTextColumn Header="活动类型" Binding="{Binding TypeText}" Width="120" ElementStyle="{StaticResource EventCellTextMuted}" />
+                                <DataGridTextColumn Header="活动 ID" Binding="{Binding IdText}" Width="96" ElementStyle="{StaticResource EventCellTextRight}" />
+                                <DataGridTextColumn Header="活动简介" Binding="{Binding Summary}" Width="*" MinWidth="135" ElementStyle="{StaticResource EventCellTextMuted}" />
+                                <DataGridTextColumn Header="开启状态" Binding="{Binding StateText}" Width="122">
+                                    <DataGridTextColumn.ElementStyle>
+                                        <Style TargetType="TextBlock" BasedOn="{StaticResource EventCellText}">
+                                            <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+                                            <Setter Property="FontWeight" Value="SemiBold" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding StateText}" Value="未开放">
+                                                    <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+                                                    <Setter Property="FontWeight" Value="Normal" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </DataGridTextColumn.ElementStyle>
+                                </DataGridTextColumn>
                             </DataGrid.Columns>
                         </DataGrid>
                     </Border>

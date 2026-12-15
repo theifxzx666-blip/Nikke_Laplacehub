@@ -81,7 +81,7 @@ public static class HostsManager
         if (start < 0 || end < 0) return false;
 
         var inside = MappingEntries(lines.GetRange(start + 1, end - start - 1));
-        var expected = ExpectedEntries(cfg, cdnIp);
+        var expected = ExpectedEntries(cfg, cdnByProxy ? null : cdnIp);
         if (!inside.SequenceEqual(expected, StringComparer.OrdinalIgnoreCase)) return false;
 
         // 官服区块是我们自己写的、Enable 时整段摘掉，它的行不该算「区块外冲突」。
@@ -130,19 +130,19 @@ public static class HostsManager
     /// </summary>
     public static List<string> ExpectedEntries(AppConfig cfg, string? cdnIp)
     {
-        var list = new List<string>();
-        foreach (var d in cfg.PrivateHosts ?? Array.Empty<string>())
-        {
-            if (string.IsNullOrWhiteSpace(d)) continue;
-            if (d.Equals(CloudCdn.Host, StringComparison.OrdinalIgnoreCase)) continue;
-            list.Add("127.0.0.1 " + d.Trim().ToLowerInvariant());
-        }
+        var list = PrivateLoopbackDomains(cfg).Select(domain => "127.0.0.1 " + domain).ToList();
 
         if (CloudCdn.IsUsable(cdnIp))
             list.Add(cdnIp!.Trim() + " " + CloudCdn.Host);
 
         return list;
     }
+
+    static IEnumerable<string> PrivateLoopbackDomains(AppConfig cfg) =>
+        (cfg.PrivateHosts ?? []).Where(d => !string.IsNullOrWhiteSpace(d))
+            .Select(d => d.Trim().ToLowerInvariant())
+            .Where(d => !d.Equals(CloudCdn.Host, StringComparison.OrdinalIgnoreCase))
+            .Distinct(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>把若干行 hosts 归一化成「ip 域名」，用于逐行比对（注释、空行、大小写差异都抹掉）。</summary>
     static List<string> MappingEntries(IEnumerable<string> lines)
@@ -165,7 +165,7 @@ public static class HostsManager
                                   int skipFrom2 = -1, int skipTo2 = -1,
                                   bool cdnByProxy = false)
     {
-        var set = new HashSet<string>(cfg.PrivateHosts ?? Array.Empty<string>(), StringComparer.OrdinalIgnoreCase);
+        var set = PrivateLoopbackDomains(cfg).ToHashSet(StringComparer.OrdinalIgnoreCase);
         // cloud 不按「同名」判：它本来就该有一条指向真 CDN 的行，甚至可能已经由 EpinelPS 自己写好。
         // 只按 IP 判（回环/黑洞/与要钉的不同才算冲突）。
         set.Remove(CloudCdn.Host);
@@ -191,7 +191,7 @@ public static class HostsManager
     /// </summary>
     static int ShadowConflicts(List<string> lines, AppConfig cfg, string? cdnIp, bool cdnByProxy = false)
     {
-        var set = new HashSet<string>(cfg.PrivateHosts ?? Array.Empty<string>(), StringComparer.OrdinalIgnoreCase);
+        var set = PrivateLoopbackDomains(cfg).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var n = 0;
         for (var i = 0; i < lines.Count; i++)
         {
@@ -344,12 +344,9 @@ public static class HostsManager
             $"{MarkerBegin} session={at:yyyyMMddHHmmss} time={at:yyyy-MM-dd HH:mm:ss}"
         };
 
-        foreach (var d in cfg.PrivateHosts ?? Array.Empty<string>())
-        {
-            if (string.IsNullOrWhiteSpace(d)) continue;
-            if (d.Equals(CloudCdn.Host, StringComparison.OrdinalIgnoreCase)) continue;
-            block.Add($"127.0.0.1\t{d.Trim()}");
-        }
+        block.Add("# Private game / launcher routes use the local server.");
+        foreach (var domain in PrivateLoopbackDomains(cfg))
+            block.Add($"127.0.0.1\t{domain}");
 
         if (CloudCdn.IsUsable(cdnIp))
         {
@@ -388,7 +385,7 @@ public static class HostsManager
 
         ShadowConflicts(lines, cfg, cdnIp, cdnByProxy);
 
-        var block = BuildBlock(cfg, cdnIp);
+        var block = BuildBlock(cfg, cdnByProxy ? null : cdnIp);
 
         var merged = new List<string>(block.Count + lines.Count);
         merged.AddRange(block);

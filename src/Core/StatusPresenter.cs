@@ -120,6 +120,7 @@ public static class StatusPresenter
     public static string ClientLogLine(ClientState? st)
     {
         if (st is null) return "[UPD-5000] 等待检查";
+        if (st.Status == ClientStatus.NotInstalled) return "[UPD-0000] 私服客户端未安装";
         if (st.Error is { Length: > 0 } err) return "[UPD-5000] " + err;
         return st.Status switch
         {

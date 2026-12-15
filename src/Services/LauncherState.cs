@@ -3,6 +3,7 @@ namespace Laplacehub.Core;
 /// <summary>跨页面共享的服务端就绪状态；P2 页面刷新，Shell 据此灰显 GM 项。</summary>
 public static class LauncherState
 {
+    internal static Task StartupEnvironment { get; set; } = Task.CompletedTask;
     public static bool ServerReady { get; private set; }
     public static bool GmConnecting { get; private set; }
     public static bool OfflineMode { get; private set; }

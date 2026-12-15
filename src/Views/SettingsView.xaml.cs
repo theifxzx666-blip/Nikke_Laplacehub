@@ -51,7 +51,6 @@ public partial class SettingsView : UserControl
         switch (s.Theme)
         {
             case ThemeService.Light: RbThemeLight.IsChecked = true; break;
-            case ThemeService.System: RbThemeSystem.IsChecked = true; break;
             default: RbThemeDark.IsChecked = true; break;
         }
 
@@ -89,6 +88,7 @@ public partial class SettingsView : UserControl
 
     private void UpdatePanels()
     {
+        RefreshBackgroundPreview();
         ImagePanel.Visibility = RbImage.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         ColorPanel.Visibility = RbSolid.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -163,21 +163,22 @@ public partial class SettingsView : UserControl
         if (_loading) return;
 
         string mode = RbThemeLight.IsChecked == true ? ThemeService.Light
-            : RbThemeSystem.IsChecked == true ? ThemeService.System
             : ThemeService.Dark;
 
-        AppServices.Settings.Theme = mode;
-        ThemeService.Apply(mode);
+        if (Window.GetWindow(this) is ShellWindow shell) shell.ApplyThemePreference(mode);
+    }
 
-        // 图片背景的底色与纯色背景都要跟着主题走，重算一次
-        if (Window.GetWindow(this) is ShellWindow shell)
+    internal void SyncThemeSelection(string mode)
+    {
+        var wasLoading = _loading;
+        _loading = true;
+        try
         {
-            shell.ApplyBackground();
-            // 纯 C# 页面把刷子对象抱在手里，换主题后不会自己更新 → 整页重建一次
-            shell.RebuildPagesForTheme();
+            RbThemeLight.IsChecked = mode == ThemeService.Light;
+            RbThemeDark.IsChecked = mode == ThemeService.Dark;
         }
-
-        AppServices.SaveSettings();
+        finally { _loading = wasLoading; }
+        RefreshBackgroundPreview();
     }
 
     // ───────────────────────────── 背景 ─────────────────────────────
@@ -207,6 +208,7 @@ public partial class SettingsView : UserControl
         // 主线程被占满，鼠标事件堆积，看起来就是「滑块不跟手、每次只跳 1 级」。
         if (Window.GetWindow(this) is ShellWindow shell)
             shell.PreviewBackground(SldBlur.Value, SldDim.Value);
+        RefreshBackgroundPreview();
 
         _bgDebounce.Stop();
         _bgDebounce.Start();
@@ -645,10 +647,21 @@ public partial class SettingsView : UserControl
         try { LauncherState.SetEnvReport(await EnvCheckService.RunAsync(ConfigStore.Load() ?? new AppConfig())); } catch (Exception ex) { LogService.Current?.Warn("后台环境检查失败：" + ex.Message); }
     }
 
+    private void RefreshBackgroundPreview()
+    {
+        if (BackgroundPreview is null) return;
+        BackgroundPreview.Source = (Window.GetWindow(this) as ShellWindow)?.BackgroundPreviewSource;
+        BackgroundPreviewTint.Fill = ThemeService.IsDark ? System.Windows.Media.Brushes.Black : System.Windows.Media.Brushes.White;
+        BackgroundPreviewTint.Opacity = BackgroundPreview.Source is null ? 0 :
+            ShellWindow.BackgroundTintOpacity(SldDim?.Value ?? 0);
+        BackgroundPreviewLabel.Text = BackgroundPreview.Source is null ? "请选择图片" : "背景预览";
+    }
+
     private void ApplyAndSave()
     {
         if (Window.GetWindow(this) is ShellWindow shell)
             shell.ApplyBackground();
+        RefreshBackgroundPreview();
 
         AppServices.SaveSettings();
     }

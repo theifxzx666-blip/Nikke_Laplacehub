@@ -61,6 +61,7 @@ public partial class EventsView : UserControl
     {
         if (_loading) return;
         _loading = true;
+        var loaded = false;
         BtnSave.IsEnabled = false;
         try
         {
@@ -68,10 +69,12 @@ public partial class EventsView : UserControl
             var cfg = await AppServices.Session.LoadEventsAsync();
             if (cfg is null)
             {
-                Log("读取失败，检查服务端是否已更新到支持活动配置的版本");
+                Log(AppServices.Session.IsLoggedIn ? "读取失败，请核对服务端版本后重新读取" : "请先登录 GM，再重新读取活动列表");
                 return;
             }
 
+            var eventIds = cfg.Events.Select(e => e.Id).ToHashSet();
+            var banners = cfg.Banners.Select(b => b.Id).ToHashSet();
             _allBanners.Clear();
             foreach (var b in cfg.Banners)
             {
@@ -81,9 +84,10 @@ public partial class EventsView : UserControl
                     Id = b.Id,
                     EventId = b.EventId,
                     Name = b.Name ?? "",
-                    Code = code.Length > 0 ? code : $"(banner {b.Id})",
+                    Code = code.Length > 0 ? code : "未命名活动",
                     Resource = b.Resource ?? "",
                     SystemTypeName = b.SystemTypeName,
+                    InitiallyEnabled = b.Active, Linked = eventIds.Contains(b.EventId),
                     IsActive = b.Active
                 });
             }
@@ -94,15 +98,19 @@ public partial class EventsView : UserControl
                 _allEvents.Add(new EventItemRow
                 {
                     Id = e.Id,
-                    Name = string.IsNullOrWhiteSpace(e.Name) ? $"（未命名活动 {e.Id}）" : e.Name,
+                    Name = string.IsNullOrWhiteSpace(e.Name) ? "" : e.Name,
                     Resource = (e.Resource ?? "").Trim(),
                     SystemTypeName = e.SystemTypeName,
                     BannerId = e.BannerId,
                     CoveredByBanner = e.CoveredByBanner,
+                    InitiallyEnabled = e.Forced,
+                    Linked = (e.ParentEventId == 0 || eventIds.Contains(e.ParentEventId))
+                          && (e.BannerId == 0 || banners.Contains(e.BannerId)),
                     IsForced = e.Forced
                 });
             }
 
+            loaded = _allBanners.Count + _allEvents.Count > 0;
             TxtStart.Text = cfg.StartOffsetDays.ToString(CultureInfo.InvariantCulture);
             TxtEnd.Text = cfg.EndOffsetDays.ToString(CultureInfo.InvariantCulture);
             ApplyFilter();
@@ -112,7 +120,7 @@ public partial class EventsView : UserControl
         }
         finally
         {
-            BtnSave.IsEnabled = true;
+            BtnSave.IsEnabled = loaded;
             _loading = false;
         }
     }
@@ -187,12 +195,12 @@ public partial class EventsView : UserControl
     {
         if (ShowEvents)
         {
-            foreach (var r in _eventRows) r.IsForced = true;
+            foreach (var r in _eventRows) if (r.CanEnable) r.IsForced = true;
             Log($"已勾选筛出的 {_eventRows.Count} 个活动（点「保存配置」生效）");
         }
         else
         {
-            foreach (var r in _rows) r.IsActive = true;
+            foreach (var r in _rows) if (r.CanEnable) r.IsActive = true;
             Log($"已勾选筛出的 {_rows.Count} 个横幅（点「保存配置」生效）");
         }
         UpdateCount();
@@ -218,6 +226,11 @@ public partial class EventsView : UserControl
         if (_allBanners.Count == 0) { Log("还没有读取到活动列表"); return; }
 
         var latest = _allBanners.OrderByDescending(b => b.Id).First();
+        if (!latest.CanEnable && !latest.InitiallyEnabled)
+        {
+            Log($"最新横幅 {latest.Id} 缺少可识别类型或关联活动，已保留原选择");
+            return;
+        }
         foreach (var b in _allBanners) b.IsActive = b.Id == latest.Id;
 
         Log($"已选中最新一期：{latest.Display}（Banner {latest.Id} / EventId {latest.EventId}），点「保存配置」生效");
@@ -256,6 +269,13 @@ public partial class EventsView : UserControl
             return;
         }
 
+        var invalid = _allBanners.Where(r => r.IsActive && !r.InitiallyEnabled && !r.CanEnable).Select(r => $"Banner {r.Id}")
+            .Concat(_allEvents.Where(r => r.IsForced && !r.InitiallyEnabled && !r.CanEnable).Select(r => $"活动 {r.Id}")).ToArray();
+        if (invalid.Length > 0)
+        {
+            Log("未保存，新增项缺少可识别类型或关联记录，请取消勾选：" + string.Join("、", invalid));
+            return;
+        }
         var ids = _allBanners.Where(r => r.IsActive).Select(r => r.Id).ToList();
         var forced = _allEvents.Where(r => r.IsForced).Select(r => r.Id).ToList();
 

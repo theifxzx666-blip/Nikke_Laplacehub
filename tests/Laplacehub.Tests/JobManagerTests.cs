@@ -4,6 +4,24 @@ namespace Laplacehub.Tests;
 
 public class JobManagerTests
 {
+    [Theory]
+    [InlineData(JobKind.Client)]
+    [InlineData(JobKind.Server)]
+    [InlineData(JobKind.Check)]
+    public void LaunchExcludesPatchWriters(JobKind writer)
+    {
+        foreach (var (a,b) in new[] { (writer, JobKind.Launch), (JobKind.Launch, writer) })
+        {
+            Assert.True(JobManager.TryStart(a, "first", out var first));
+            using (first)
+            {
+                var started = JobManager.TryStart(b, "second", out var second);
+                if (started) second.Dispose();
+                Assert.False(started);
+            }
+        }
+    }
+
     [Fact]
     public void TryStart_IsSingleFlightPerKind()
     {

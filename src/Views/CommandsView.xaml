@@ -3,14 +3,14 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml">
 
-    <Grid Margin="18,14,18,12">
+    <Grid Margin="{StaticResource PagePadding}">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
         <StackPanel Grid.Row="0" Margin="0,0,0,10">
-            <TextBlock Text="GM 指令" FontSize="{StaticResource F19}" FontWeight="SemiBold" />
+            <TextBlock Text="GM 指令" Style="{StaticResource LhH1}" />
             <TextBlock x:Name="SubText" FontSize="{StaticResource F12}" Opacity="0.66" Margin="0,4,0,0"
                        Text="全部 27 条服务端命令；参数顺序与服务端定义一致" TextWrapping="Wrap" LineHeight="19" LineStackingStrategy="MaxHeight" />
         </StackPanel>

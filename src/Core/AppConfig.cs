@@ -163,8 +163,8 @@ public sealed class AppConfig
 
     public static string[] DefaultCloudCdnCandidates() => new[]
     {
-        // 2026-12-13 两台机器实测一致（本机 DNS + 参考机 hosts），证书为 DigiCert 真证书。
-        "43.174.108.150"
+        // 现网 TLS 核验通过，仅作为候选，保留旧首选供显式关闭自动选优时沿用。
+        "43.174.108.150", "108.156.144.16", "18.245.60.23"
     };
 
     public static string[] DefaultLobbyCandidates() => new[]

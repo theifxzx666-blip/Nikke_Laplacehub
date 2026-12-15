@@ -178,7 +178,7 @@ public static class HostPlanBuilder
         }
 
         // 2) 全量实测：域名之间并发，域名内的候选串行（同一个域名要复用连接做 TLS）
-        var speedPath = withSpeed ? ResolveSpeedPath(log) : null;
+        var speedPath = withSpeed ? ResolveSpeedPathAsync(cfg, log, ct).GetAwaiter().GetResult() : null;
         var results = new DomainPick[targets.Count];
         var gate = new SemaphoreSlim(6);
         var done = 0;
@@ -547,7 +547,7 @@ public static class HostPlanBuilder
         return samples.Count == 0 ? null : samples.Max();
     }
 
-    static async Task<long?> DownloadOnceAsync(string ip, string domain, string path, int offset, int length, bool segmented, CancellationToken ct)
+    static async Task<long?> DownloadOnceAsync(string ip, string domain, string path, int offset, int length, bool segmented, CancellationToken ct, bool strictTls = false)
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(SpeedCap);
@@ -557,7 +557,7 @@ public static class HostPlanBuilder
             using var tcp = NewTcp(ip);
             await tcp.ConnectAsync(ip, 443, cts.Token).ConfigureAwait(false);
 
-            using var ssl = new SslStream(tcp.GetStream(), false, (_, _, _, _) => true);
+            using var ssl = new SslStream(tcp.GetStream(), false, strictTls ? null : (_, _, _, _) => true);
             await ssl.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
             {
                 TargetHost = domain,
@@ -632,7 +632,7 @@ public static class HostPlanBuilder
     }
 
     /// <summary>找出一个真能下大文件的路径。全失效返回 null（退化成只按延迟选）。</summary>
-    static string? ResolveSpeedPath(Action<string>? log)
+    static async Task<string?> ResolveSpeedPathAsync(AppConfig? cfg, Action<string>? log, CancellationToken ct)
     {
         var paths = new List<string>();
         try
@@ -640,67 +640,43 @@ public static class HostPlanBuilder
             if (File.Exists(SpeedPathCache))
             {
                 var cached = File.ReadAllText(SpeedPathCache).Trim();
-                if (cached.Length > 1 && cached.StartsWith('/')) paths.Add(cached);
+                if (IsUsableSpeedPath(cached)) paths.Add(cached);
             }
         }
-        catch (Exception ex) { LogService.Current?.Warn("已忽略非关键异常：" + ex.Message); }
+        catch (IOException ex) { LogService.Current?.Warn("读取测速路径缓存失败：" + ex.Message); }
+        catch (UnauthorizedAccessException ex) { LogService.Current?.Warn("读取测速路径缓存失败：" + ex.Message); }
 
-        foreach (var p in HostCatalog.SpeedPaths)
-            if (!paths.Contains(p, StringComparer.Ordinal)) paths.Add(p);
-
-        // 探活只需要一个能连通的 cloud 节点，用 DNS 或第一个候选都行
-        var ip = SafeDns(CloudCdn.Host).FirstOrDefault()
-                 ?? HostCatalog.SeedsFor(CloudCdn.Host).FirstOrDefault();
-        if (ip is null) return null;
-
-        foreach (var p in paths)
+        paths.AddRange(HostCatalog.SpeedPaths.Where(IsUsableSpeedPath));
+        var candidates = SafeDns(CloudCdn.Host).Where(CloudCdn.IsUsable).Take(2)
+            .Concat(HostCatalog.SeedsFor(CloudCdn.Host, cfg).Take(3))
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        budget.CancelAfter(TimeSpan.FromSeconds(9));
+        foreach (var path in paths.Distinct(StringComparer.Ordinal))
         {
-            if (PathAlive(ip, CloudCdn.Host, p))
-            {
-                try { File.WriteAllText(SpeedPathCache, p); }
-                catch (Exception ex) { LogService.Current?.Warn("已忽略非关键异常：" + ex.Message); }
-                return p;
-            }
+            if (budget.IsCancellationRequested) break;
+            const int sample = 1024;
+            // 请求最后一段，避免把几百字节的清单当成 2 MiB 吞吐样本。
+            var probes = candidates.Select(ip => DownloadOnceAsync(ip, CloudCdn.Host, path,
+                SpeedBytes - sample, sample, true, budget.Token, strictTls: true));
+            var matches = await Task.WhenAll(probes).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            if (!matches.Any(value => value.HasValue)) continue;
+            try { File.WriteAllText(SpeedPathCache, path); }
+            catch (IOException ex) { LogService.Current?.Warn("写入测速路径缓存失败：" + ex.Message); }
+            catch (UnauthorizedAccessException ex) { LogService.Current?.Warn("写入测速路径缓存失败：" + ex.Message); }
+            return path;
         }
 
-        log?.Invoke("  没找到可测速的大文件，资源域名只按延迟选");
+        ct.ThrowIfCancellationRequested();
+        log?.Invoke("  未找到支持 Range 的测速样本，本轮只比较延迟与证书");
         return null;
     }
 
-    static bool PathAlive(string ip, string domain, string path)
-    {
-        try
-        {
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(6));
-            using var tcp = NewTcp(ip);
-            tcp.ConnectAsync(ip, 443, cts.Token).GetAwaiter().GetResult();
-
-            using var ssl = new SslStream(tcp.GetStream(), false, (_, _, _, _) => true);
-            ssl.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
-            {
-                TargetHost = domain,
-                EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
-                CertificateRevocationCheckMode = X509RevocationMode.NoCheck
-            }, cts.Token).GetAwaiter().GetResult();
-
-            var req = $"HEAD {path} HTTP/1.1\r\nHost: {domain}\r\nUser-Agent: Laplacehub\r\nConnection: close\r\n\r\n";
-            ssl.Write(Encoding.ASCII.GetBytes(req));
-            ssl.Flush();
-
-            var buf = new byte[512];
-            var n = ssl.Read(buf, 0, buf.Length);
-            if (n <= 0) return false;
-            var line = Encoding.ASCII.GetString(buf, 0, n);
-            return line.Contains(" 200") || line.Contains(" 206");
-        }
-        catch (Exception ex)
-        {
-            LogService.Current?.Warn("已忽略非关键异常：" + ex.Message);
-            return false;
-        }
-    }
-
-    // ------------------------------------------------------------------ 缓存
+    internal static bool IsUsableSpeedPath(string value) =>
+        value.Length > 1 && value[0] == '/' && value[1] != '/' &&
+        !value.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch)) &&
+        !value.Contains('#') && !value.Contains((char)92);
 
     sealed class CacheDto
     {

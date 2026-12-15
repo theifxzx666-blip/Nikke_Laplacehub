@@ -35,22 +35,22 @@ public sealed class PlayerDataPage : UserControl
     public PlayerDataPage()
     {
         var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-        var stack = new StackPanel { Margin = new Thickness(24, 20, 24, 18) };
+        var stack = new StackPanel { Margin = (Thickness)Application.Current.FindResource("PagePadding") };
 
         // ── 标题 ──
         var head = new Grid { Margin = new Thickness(0, 0, 0, 12) };
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var titles = new StackPanel();
-        titles.Children.Add(new TextBlock { Text = "玩家数据管理", FontSize = UiMetrics.F22, FontWeight = FontWeights.SemiBold });
+        titles.Children.Add(new TextBlock { Text = "玩家数据管理", Style = (Style)Application.Current.FindResource("LhH1") });
         titles.Children.Add(new TextBlock
         {
-            Text = "改的是本地存档（EpinelPS\\db.json）。每次写入前自动备份到 _gm-backup；写完后客户端重登才会读到新值。",
+            Text = "保存前自动备份存档。修改后请重新登录游戏。",
             FontSize = UiMetrics.F12, Opacity = 0.86, Margin = new Thickness(0, 5, 0, 0), TextWrapping = TextWrapping.Wrap
         });
         head.Children.Add(titles);
 
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var actions = new WrapPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         actions.Children.Add(new TextBlock { Text = "目标账号", FontSize = UiMetrics.F12, Opacity = 0.86, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) });
         _users.DisplayMemberPath = "Display";
         _users.SelectionChanged += (_, _) => { if (!_loading) Load(_selectedId); };

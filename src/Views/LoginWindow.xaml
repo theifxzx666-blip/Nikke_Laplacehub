@@ -7,12 +7,12 @@
                  Width="430" Height="540"
                  ResizeMode="NoResize"
                  WindowStartupLocation="CenterScreen"
-                 WindowBackdropType="Mica"
+                 WindowBackdropType="None"
                  WindowCornerPreference="Round"
                  ExtendsContentIntoTitleBar="True"
-                 Background="Transparent">
+                 Background="{DynamicResource WindowScrim}">
 
-    <Grid>
+    <Grid Background="{DynamicResource GlassPanel}" TextElement.Foreground="{DynamicResource TextPrimaryBrush}">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
@@ -30,8 +30,6 @@
             <StackPanel Margin="30,8,30,24">
 
             <TextBlock Text="登录服务端" FontSize="{StaticResource F24}" FontWeight="SemiBold" />
-            <TextBlock Text="连接 EpinelPS 管理接口，之后可一键进入" TextWrapping="Wrap"
-                       FontSize="{StaticResource F12_5}" Opacity="0.7" Margin="0,6,0,22" LineHeight="19" LineStackingStrategy="MaxHeight" />
 
             <TextBlock Text="服务器地址" FontSize="{StaticResource F12}" Opacity="0.7" Margin="0,0,0,5" LineHeight="19" LineStackingStrategy="MaxHeight" />
             <ui:TextBox x:Name="TxtUrl" Height="34" VerticalContentAlignment="Center"

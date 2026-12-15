@@ -14,7 +14,7 @@ namespace Laplacehub.Views;
 /// </summary>
 public sealed partial class UpdatePage : UserControl
 {
-    enum Comp { Self, Client, Server }
+    enum Comp { Self, Client, Server, Patches }
 
     sealed class Item
     {
@@ -31,7 +31,7 @@ public sealed partial class UpdatePage : UserControl
     Comp _selected = Comp.Client;
 
     /// <summary>上次自动检测时间（进程级）：重复进出页面不重复打网络，手动刷新走「全部检查」。</summary>
-    static DateTime _lastAutoCheck = DateTime.MinValue;
+    bool _checking, _attempted;
 
     /// <summary>上次检测完成时间（界面显示用，回答「这个结论是什么时候的」）。</summary>
     DateTime? _lastCheckAt;
@@ -41,7 +41,7 @@ public sealed partial class UpdatePage : UserControl
         var args = Environment.GetCommandLineArgs();
         var i = Array.IndexOf(args, "--update-component");
         if (i < 0 || i + 1 >= args.Length) return Comp.Client;
-        return args[i + 1].ToLowerInvariant() switch { "self" => Comp.Self, "server" => Comp.Server, _ => Comp.Client };
+        return args[i + 1].ToLowerInvariant() switch { "self" => Comp.Self, "server" => Comp.Server, "patches" => Comp.Patches, _ => Comp.Client };
     }
     AppConfig _cfg = new();
     ClientState? _client;
@@ -68,7 +68,7 @@ public sealed partial class UpdatePage : UserControl
     {
         _cfg = ConfigStore.Load() ?? new AppConfig();
         _selected = InitialComponent();
-        var root = new Grid { Margin = new Thickness(24, 20, 24, 18) };
+        var root = new Grid { Margin = (Thickness)Application.Current.FindResource("PagePadding") };
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
@@ -80,14 +80,7 @@ public sealed partial class UpdatePage : UserControl
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         var title = new StackPanel();
-        title.Children.Add(new TextBlock { Text = "更新", FontSize = UiMetrics.F22, FontWeight = FontWeights.SemiBold });
-        var subtitle = new TextBlock
-        {
-            Text = "三个组件各自检查、各自更新，互不影响。",
-            FontSize = UiMetrics.F12, Margin = new Thickness(0, 4, 0, 0)
-        };
-        subtitle.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
-        title.Children.Add(subtitle);
+        title.Children.Add(new TextBlock { Text = "版更管理", Style = (Style)Application.Current.FindResource("LhH1") });
         head.Children.Add(title);
 
         var tools = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
@@ -108,7 +101,7 @@ public sealed partial class UpdatePage : UserControl
         {
             btnAll.IsEnabled = false;
             btnAll.Content = "检查中…";
-            btnAll.ToolTip = "正在检查三个组件";
+            btnAll.ToolTip = "正在检查版本与补丁";
             try { await CheckAllAsync(force: true); }
             finally
             {
@@ -146,19 +139,22 @@ public sealed partial class UpdatePage : UserControl
         AddItem(list, Comp.Client, "私服客户端", Wpf.Ui.Controls.SymbolRegular.Games24);
         AddItem(list, Comp.Server, "EpinelPS 服务端", Wpf.Ui.Controls.SymbolRegular.Server24);
 
-        var foot = new TextBlock
-        {
-            Text = "GM 模块随主程序发布，不单独占一行", FontSize = UiMetrics.F11, Opacity = 0.55,
-            TextWrapping = TextWrapping.Wrap, Margin = new Thickness(10, 10, 10, 4)
-        };
-        foot.SetResourceReference(TextBlock.ForegroundProperty, "TextTertiaryBrush");
-        list.Children.Add(foot);
+        AddItem(list, Comp.Patches, "功能补丁", Wpf.Ui.Controls.SymbolRegular.Server24);
 
         var rightScroll = new ScrollViewer
         {
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             Padding = new Thickness(0, 0, 4, 0)
+        };
+        rightScroll.Loaded += (_, _) =>
+        {
+            rightScroll.ApplyTemplate();
+            if (rightScroll.Template.FindName("PART_VerticalScrollBar", rightScroll) is System.Windows.Controls.Primitives.ScrollBar bar)
+            {
+                bar.MinWidth = 0;
+                bar.Width = 6;
+            }
         };
         _right = new StackPanel { Margin = new Thickness(0, 0, 8, 0) };
         rightScroll.Content = _right;
@@ -180,8 +176,6 @@ public sealed partial class UpdatePage : UserControl
 
         Content = root;
 
-        JobManager.Changed += SyncDock;
-        LauncherState.Changed += OnLauncherStateChanged;
         _right.SizeChanged += (_, _) => FitStatColumns();
         Unloaded += (_, _) =>
         {
@@ -191,18 +185,17 @@ public sealed partial class UpdatePage : UserControl
 
         Loaded += async (_, _) =>
         {
-            var pathsChanged = ReloadUpdateConfig();
+            JobManager.Changed -= SyncDock;
+            JobManager.Changed += SyncDock;
+            LauncherState.Changed -= OnLauncherStateChanged;
+            LauncherState.Changed += OnLauncherStateChanged;
+            ReloadUpdateConfig();
             Select(_selected);
             SyncDock();
             SyncOfflineBar();
             _wasOffline = LauncherState.OfflineMode;
             StartDockDemo();
-            // 进页面只自动跑一轮；切左列表不再触发检测（以前每次点组件都 CheckSelectedAsync，
-            // 三类安装器被反复拉着测，网络与磁盘请求排成队）。
-            // 60 秒内重复进出也不重测，用户想刷新点右上「全部检查」。
-            if (!pathsChanged && DateTime.Now - _lastAutoCheck < TimeSpan.FromSeconds(60)) return;
-            _lastAutoCheck = DateTime.Now;
-            await CheckAllAsync(force: pathsChanged);
+            await EnsureCheckedAsync();
         };
     }
 
@@ -263,8 +256,8 @@ public sealed partial class UpdatePage : UserControl
         RefreshPanel();
     }
 
-    /// <summary>离线态就地关闭：写配置 → 清缓存 → 立刻重检一轮（「去设置」之外的第二条路）。</summary>
-    async Task DisableOfflineAsync()
+    /// <summary>离线态就地关闭：写配置 → 清缓存 → 等待手动检查（「去设置」之外的第二条路）。</summary>
+    Task DisableOfflineAsync()
     {
         var cfg = ConfigStore.Load() ?? new AppConfig();
         cfg.OfflineMode = false;
@@ -274,7 +267,8 @@ public sealed partial class UpdatePage : UserControl
         ServerCache.InvalidateProbe();
         if (Window.GetWindow(this) is ShellWindow shell) shell.SyncOfflineToggle(false);
         AppServices.Log.Info("离线模式已关闭（版更页）");
-        await CheckAllAsync(force: true);
+        _checkedAt.Text = "已联网，点击全部检查刷新";
+        return Task.CompletedTask;
     }
 
     void AddItem(StackPanel list, Comp key, string name, Wpf.Ui.Controls.SymbolRegular symbol)
@@ -378,18 +372,47 @@ public sealed partial class UpdatePage : UserControl
         _cache = null;
         _serverUpstreamNote = null;
         _lastCheckAt = null;
+        _attempted = false;
+        _featureStates = null;
+        _featureRevision = null;
+        _checkedAt.Text = "路径已变更";
         return true;
     }
 
+    internal Task EnsureCheckedAsync() =>
+        (_attempted && !ReloadUpdateConfig()) || LauncherState.OfflineMode
+            ? Task.CompletedTask : CheckAllAsync(false);
+
     async Task CheckAllAsync(bool force)
+    {
+        if (_checking) return;
+        _attempted = _checking = true;
+        try
+        {
+            _checkedAt.Text = "等待环境检测…";
+            await LauncherState.StartupEnvironment;
+            if (!LauncherState.OfflineMode) await RunChecksAsync(force);
+        }
+        catch (Exception ex)
+        {
+            _checkedAt.Text = "检查失败，请点击全部检查";
+            AppServices.Log.Error(ex.Message, "UPD-7001", "update check failed");
+        }
+        finally { _checking = false; }
+    }
+
+    async Task RunChecksAsync(bool force)
     {
         force |= ReloadUpdateConfig();
         _checkedAt.Text = "正在检查：私服客户端…";
         await CheckClientAsync(verify: false, force);
         _checkedAt.Text = "正在检查：工作台自更新…";
-        await CheckSelfAsync();
+        if (force || _cfg.SelfUpdateAutoCheck) await CheckSelfAsync();
         _checkedAt.Text = "正在检查：EpinelPS 服务端…";
         await CheckServerAsync();
+        _checkedAt.Text = "正在检查：服务端功能补丁…";
+        await CheckFeaturesAsync();
+        _attempted = true;
         _lastCheckAt = DateTime.Now;
         _checkedAt.Text = $"{_lastCheckAt:HH:mm:ss} 已检查";
         SyncOfflineBar();
@@ -401,13 +424,14 @@ public sealed partial class UpdatePage : UserControl
             var clientText = _client is null ? "未检测" : _client.Status switch
             {
                 ClientStatus.NotInstalled => "未安装",
+                ClientStatus.Unknown => "检查失败",
                 ClientStatus.UpdateAvailable => $"可更新 {_client.LocalVersion}→{_client.TargetVersion}",
                 ClientStatus.ClientNewer => "客户端过新",
                 ClientStatus.NeedsRepair => "需修复",
                 _ => "一致"
             };
-            var selfText = _velo is null ? "未检测" : _velo.HasUpdate ? "可更新" : "已是最新";
-            var serverText = _server is null ? "未检测" : _server.HasUpdate ? "可更新" : "已是最新";
+            var selfText = _items.First(x => x.Key == Comp.Self).PillText.Text;
+            var serverText = _items.First(x => x.Key == Comp.Server).PillText.Text;
             AppServices.Log.Info($"版更检测汇总：客户端 {clientText} · 工作台 {selfText} · 服务端 {serverText}", "update check summary");
         }
         catch { /* 汇总失败不影响检测 */ }
@@ -457,6 +481,7 @@ public sealed partial class UpdatePage : UserControl
         if (_selected == Comp.Client) BuildClient();
         else if (_selected == Comp.Self) BuildSelf();
         else if (_selected == Comp.Server) BuildServer();
+        else BuildFeaturePatches();
         FitStatColumns();
     }
 

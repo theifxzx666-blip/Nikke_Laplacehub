@@ -19,11 +19,15 @@ public partial class ShellWindow : FluentWindow
     private readonly Dictionary<string, System.Windows.Controls.Button> _navButtons = new();
     private readonly Dictionary<string, (Border Host, RotateTransform Arrow, ToggleButton Header)> _groupViews = new();
     private NavItem? _selectedNav;
+    private UpdatePage? _updates;
     private readonly Dictionary<string, FrameworkElement> _pageCache = [];
 
     public ShellWindow()
     {
         InitializeComponent();
+        UpdateThemeIcon();
+        Microsoft.Win32.SystemEvents.UserPreferenceChanged += SystemThemeChanged;
+        Closed += (_, _) => Microsoft.Win32.SystemEvents.UserPreferenceChanged -= SystemThemeChanged;
 
         // 铭牌版本号读程序集，别再和 csproj 里手写的号脱节
         EditionText.Text = "v" + SelfUpdateChecker.CurrentVersion;
@@ -84,7 +88,7 @@ public partial class ShellWindow : FluentWindow
             UpdateCacheStatus();
             if (_refreshOnce) _ = RunRefreshOnceAsync();
             _ = AutoConnectOnStartupAsync();
-            _ = RefreshEnvCheckAsync();
+            RefreshEnvUi();
 
             // 诊断：--dialog-demo 弹出「确认更新」对话框，配合 LH_DIALOG_SHOT 截图验收配色
             if (Environment.GetCommandLineArgs().Any(a => a.Equals("--hosts-demo", StringComparison.OrdinalIgnoreCase)))
@@ -96,19 +100,15 @@ public partial class ShellWindow : FluentWindow
             if (Environment.GetCommandLineArgs().Any(a => a.Equals("--dialog-demo", StringComparison.OrdinalIgnoreCase)))
                 Dispatcher.BeginInvoke(() => AppServices.Dialog.Confirm(this, "确认更新",
                     "Laplacehub 将更新到 v1.20.0\n\n更新包：58.9 MB\n更新会关闭并重启工作台，游戏不受影响。\n安装目录：" + AppContext.BaseDirectory));
-            // 启动即做一次版本检查（管理器 + 服务端），结果缓存 10 分钟给「更新与版本对齐」页复用
-            var cfgWatch = ConfigStore.Load();
-            if (cfgWatch is { SelfUpdateAutoCheck: true } && !LauncherState.OfflineMode)
-                _ = Task.Run(async () =>
-                {
-                    await Task.Delay(3000);
-                    await VersionWatch.CheckAsync(cfgWatch);
-                });
+
         };
     }
 
     /// <summary>启动时自动登录只尝试一次：没有存凭据、服务端没起、或已经登录过都直接跳过。</summary>
     private bool _autoConnectTried;
+
+    internal Task StartChecksAsync() => LauncherState.OfflineMode
+        ? Task.CompletedTask : (_updates ??= new UpdatePage()).EnsureCheckedAsync();
 
     private async Task AutoConnectOnStartupAsync()
     {
@@ -235,8 +235,7 @@ public partial class ShellWindow : FluentWindow
             ConnDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "StatusBadBrush");
         }
 
-        BtnReconnect.Visibility = s.IsLoggedIn ? Visibility.Visible : Visibility.Collapsed;
-        BtnReconnect.IsEnabled = s.CurrentUser is not null;
+        BtnReconnect.IsEnabled = s.IsLoggedIn && s.CurrentUser is not null;
         BtnAccount.ToolTip = s.IsLoggedIn
             ? $"账号与存档 · {s.CurrentUser?.Display ?? "未选目标用户"}"
             : "登录 GM";
@@ -373,11 +372,47 @@ public partial class ShellWindow : FluentWindow
         return button;
     }
 
+    private void ThemeMenu_Click(object sender, RoutedEventArgs e) =>
+        ApplyThemePreference(ThemeService.IsDark ? ThemeService.Light : ThemeService.Dark);
+
+    internal void ApplyThemePreference(string mode)
+    {
+        AppServices.Settings.Theme = mode;
+        ThemeService.Apply(mode);
+        AppServices.SaveSettings();
+        UpdateThemeIcon();
+        ApplyBackground();
+        RebuildPagesForTheme();
+        if (PageHost.Content is SettingsView settings) settings.SyncThemeSelection(mode);
+    }
+
+    private void UpdateThemeIcon()
+    {
+        ThemeGlyph.Data = Geometry.Parse(ThemeService.IsDark
+            ? "M14,10 A6,6 0 1 1 6,2 A6,6 0 0 0 14,10"
+            : "M8,4 A4,4 0 1 1 8,12 A4,4 0 1 1 8,4 M8,0 L8,2 M8,14 L8,16 M0,8 L2,8 M14,8 L16,8 M2,2 L3.5,3.5 M12.5,12.5 L14,14 M2,14 L3.5,12.5 M12.5,3.5 L14,2");
+    }
+
+    private void SystemThemeChanged(object sender, Microsoft.Win32.UserPreferenceChangedEventArgs e)
+    {
+        if (e.Category is not (Microsoft.Win32.UserPreferenceCategory.General or Microsoft.Win32.UserPreferenceCategory.Color)) return;
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (AppServices.Settings.Theme != ThemeService.System) return;
+            ThemeService.Apply(ThemeService.System);
+            UpdateThemeIcon();
+            ApplyBackground();
+            RebuildPagesForTheme();
+        });
+    }
+
     private void OpenSettings()
     {
         var target = _nav.FirstOrDefault(n => n.Id.Equals("settings", StringComparison.OrdinalIgnoreCase));
         if (target is not null) ShowPage(target);
     }
+
+    private void BtnAbout_Click(object sender, RoutedEventArgs e) => AboutDialogs.ShowAbout(this);
 
     private void BtnSettings_Click(object sender, RoutedEventArgs e) => OpenSettings();
 
@@ -514,38 +549,6 @@ public partial class ShellWindow : FluentWindow
     }
 
     /// <summary>启动时跑一次环境检查并刷侧栏；失败也给出「点此体检」，不要一直卡在“检查中”。</summary>
-    async Task RefreshEnvCheckAsync()
-    {
-        try
-        {
-            var cfg = ConfigStore.Load() ?? new AppConfig();
-            var report = await EnvCheckService.RunAsync(cfg, TimeSpan.FromSeconds(8));
-            LauncherState.SetEnvReport(report);
-
-            // 启动自动体检：已提权就顺手修复 hosts/证书；未提权只提示，避免每次启动弹 UAC
-            if (!report.AllOk && Elevation.IsElevated())
-            {
-                try
-                {
-                    HostsManager.Enable(cfg, CloudCdn.Resolve(cfg)?.Ip,
-                        NetProxy.Current().Proxy is not null);
-                    CertManager.Install(cfg);
-                    LauncherState.SetEnvReport(await EnvCheckService.RunAsync(cfg, TimeSpan.FromSeconds(8)));
-                    AppServices.Log.Info("启动体检发现问题，已自动修复 hosts/证书", "env auto repaired");
-                }
-                catch (Exception ex) { LogService.Current?.Warn("启动自动修复失败：" + ex.Message); }
-            }
-            else if (!report.AllOk)
-            {
-                AppServices.Toast.Show("环境检查", $"{report.IssueCount} 项待处理，点侧栏「{report.IssueCount} 项待处理」可一键修复");
-            }
-        }
-        catch (Exception ex)
-        {
-            LogService.Current?.Warn("启动环境检查失败：" + ex.Message);
-        }
-        RefreshEnvUi();
-    }
     void RefreshEnvUi()
     {
         if (EnvState is null) return;
@@ -673,7 +676,7 @@ public partial class ShellWindow : FluentWindow
             ("launcher", "启动器", new[] { "launch", "update" }),
             ("players", "玩家数据", new[] { "playerdata", "items", "characters" }),
             ("config", "游戏配置", new[] { "events", "gears", "soloraid", "union", "gacha" }),
-            ("tools", "工具", new[] { "commands", "archive", "settings" })
+            ("tools", "工具", new[] { "commands", "archive" })
         };
 
         var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -686,7 +689,7 @@ public partial class ShellWindow : FluentWindow
             if (items.Count > 0) AddGroup(def.Key, def.Title, items);
         }
 
-        var leftovers = _nav.Where(n => !used.Contains(n.Id)).ToList();
+        var leftovers = _nav.Where(n => !used.Contains(n.Id) && n.Id != "settings").ToList();
         if (leftovers.Count > 0) AddGroup("other", "其他", leftovers);
     }
 
@@ -729,7 +732,8 @@ public partial class ShellWindow : FluentWindow
         var titleText = new System.Windows.Controls.TextBlock
         {
             Text = title,
-            FontSize = UiMetrics.F10_5,
+            FontSize = UiMetrics.F12,
+            FontWeight = FontWeights.SemiBold,
             VerticalAlignment = VerticalAlignment.Center
         };
         // 分组标题是纯 C# 建的，TextBlock 默认前景是黑色；深色主题下等于消失。
@@ -739,22 +743,24 @@ public partial class ShellWindow : FluentWindow
         // 之前塞进按钮 Grid 里，按钮模板不拉伸内容时箭头就贴着文字，看起来像「启动器▾」连在一起。
         var arrow = new System.Windows.Shapes.Path
         {
-            Data = Geometry.Parse("M 0 0 L 4 4 L 8 0"),
+            Data = Geometry.Parse("M 0 1 L 4 5 L 8 1"),
             StrokeThickness = 1.3,
             Width = 8,
             Height = 6,
             Stretch = Stretch.None,
-            HorizontalAlignment = HorizontalAlignment.Right,
+            HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, 10, 0),
+            Margin = new Thickness(0, 0, 8, 0),
             IsHitTestVisible = false,
             RenderTransformOrigin = new Point(0.5, 0.5),
             RenderTransform = new RotateTransform(expanded ? 0 : -90)
         };
         // 侧栏只在启动时建一次，切主题不会重建 → 描边也必须是资源引用
         arrow.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "TextFillColorSecondaryBrush");
-        header.Content = titleText;
-        header.Padding = new Thickness(7, 0, 24, 0);
+        var headerRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(8, 0, 0, 0) };
+        headerRow.Children.Add(arrow);
+        headerRow.Children.Add(titleText);
+        header.Content = headerRow;
 
         // ToggleButton 的默认模板会画一个方框指示器（截图里那个空方块），
         // 换成只渲染文字的极简模板。
@@ -771,7 +777,6 @@ public partial class ShellWindow : FluentWindow
 
         var headerHost = new Grid();
         headerHost.Children.Add(header);
-        headerHost.Children.Add(arrow);
 
         var itemPanel = new StackPanel();
         foreach (var item in items)
@@ -781,8 +786,9 @@ public partial class ShellWindow : FluentWindow
                 Height = 34,
                 // 比分组行右移约一个字（F13 ≈ 13px）：点开的分组要能看出「这些是它的子项」。
                 // 行尾留 0 是为了悬停底色仍然吃满可点区域，缩进只让内容右移。
-                Margin = new Thickness(12, 1, 0, 1),
-                Padding = new Thickness(8, 0, 8, 0),
+                Margin = new Thickness(2, 1, 2, 1),
+                Padding = new Thickness(20, 0, 8, 0),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
                 HorizontalContentAlignment = HorizontalAlignment.Stretch,
                 Background = Brushes.Transparent,
                 BorderThickness = new Thickness(0),
@@ -805,6 +811,7 @@ public partial class ShellWindow : FluentWindow
             };
             itemText.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty, "TextPrimaryBrush");
             content.Children.Add(itemText);
+            button.Template = (ControlTemplate)FindResource("NavRowTemplate");
             button.Content = content;
             button.Click += (_, _) => ShowPage(item);
             _navButtons[item.Id] = button;
@@ -868,9 +875,8 @@ public partial class ShellWindow : FluentWindow
         foreach (var (id, button) in _navButtons)
         {
             var selected = id.Equals(item.Id, StringComparison.OrdinalIgnoreCase);
-            button.Background = selected
-                ? (Brush)FindResource("AccentSoft")
-                : Brushes.Transparent;
+            if (selected) button.SetResourceReference(BackgroundProperty, "AccentSoft");
+            else button.Background = Brushes.Transparent;
             // 内容是自己拼的 StackPanel，Button.Foreground 不会传下去；
             // 选中态要改到 TextBlock 自己的资源引用上，否则「选中了但字没变」。
             if (button.Content is StackPanel contentRow &&
@@ -887,7 +893,7 @@ public partial class ShellWindow : FluentWindow
         {
             try
             {
-                view = item.Module.CreateView();
+                view = item.Id == "update" ? (_updates ??= new UpdatePage()) : item.Module.CreateView();
                 _pageCache[item.Id] = view;
             }
             catch (Exception ex)
@@ -1029,16 +1035,18 @@ public partial class ShellWindow : FluentWindow
     /// 拖动背景滑块时的实时预览：只改 <c>BlurEffect.Radius</c> 与遮罩透明度，不重算缓存。
     /// 正式值由停手后的 <see cref="ApplyBackground"/> 落定（那里会把实时模糊归零、换成预渲染图）。
     /// </summary>
+    internal ImageSource? BackgroundPreviewSource => BgImage.Visibility == Visibility.Visible ? BgImage.Source : null;
+    internal static double BackgroundTintOpacity(double dim) => ThemeService.IsDark
+        ? Math.Clamp(dim, 0, 80) / 100.0 * 0.8
+        : 0.18 + Math.Clamp(dim, 0, 80) / 100.0 * 0.48;
+
     public void PreviewBackground(double blur, double dim)
     {
         var s = AppServices.Settings;
         if (s.BackgroundMode != "image" || BgImage.Visibility != Visibility.Visible) return;
 
         BgBlur.Radius = Math.Clamp(blur, 0, 40);
-        bool dark = ThemeService.IsDark;
-        BgTint.Opacity = dark
-            ? Math.Clamp(dim, 0, 80) / 100.0
-            : Math.Clamp(0.35 + dim / 100.0 * 0.45, 0, 0.85);
+        BgTint.Opacity = BackgroundTintOpacity(dim);
     }
 
     /// <summary>按设置应用背景：系统 Mica / 自定义图片 + 模糊 + 暗化 / 纯色。</summary>
@@ -1047,6 +1055,7 @@ public partial class ShellWindow : FluentWindow
         var s = AppServices.Settings;
         bool dark = ThemeService.IsDark;
 
+        PageSurface.SetResourceReference(Border.BackgroundProperty, "GlassPanel");
         switch (s.BackgroundMode)
         {
             case "image":
@@ -1069,6 +1078,8 @@ public partial class ShellWindow : FluentWindow
                     : Color.FromRgb(0xF3, 0xF3, 0xF3));
                 WindowBackdropType = WindowBackdropType.None;
 
+                PageSurface.Background = new SolidColorBrush(dark
+                    ? Color.FromArgb(152, 20, 24, 32) : Color.FromArgb(170, 250, 252, 255));
                 BgImage.Source = img;
                 BgImage.Visibility = Visibility.Visible;
                 BgBlur.Radius = 0;   // 模糊已在 BackgroundService 里预渲染并缓存，这里不再实时采样
@@ -1076,11 +1087,9 @@ public partial class ShellWindow : FluentWindow
                 // 浅色下以前是「图压到 0.22 + 白遮罩 0.55 起」——叠完就是纯白，等于没设背景图
                 // （2026-12-13 反馈「浅色模式背景图不显示」）。改成图保持可辨的 0.85，
                 // 由白遮罩控制文字对比度：dim=0 → 0.35，dim=80 → 0.71。
-                BgImage.Opacity = dark ? 0.9 : 0.85;
+                BgImage.Opacity = 1;
                 BgTint.Fill = dark ? Brushes.Black : Brushes.White;
-                BgTint.Opacity = dark
-                    ? Math.Clamp(s.BackgroundDim, 0, 80) / 100.0
-                    : Math.Clamp(0.35 + s.BackgroundDim / 100.0 * 0.45, 0, 0.85);
+                BgTint.Opacity = BackgroundTintOpacity(s.BackgroundDim);
                 break;
             }
 
@@ -1136,18 +1145,70 @@ public partial class ShellWindow : FluentWindow
         catch { return new SolidColorBrush(Color.FromRgb(0x1B, 0x1B, 0x1F)); }
     }
 
-    // Windows 11 原生圆角：无边框窗口也能拿到系统级圆角，不用 AllowsTransparency。
     [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
     static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern bool GetWindowRect(IntPtr hwnd, out NativeWindowRect rect);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern int SetWindowRgn(IntPtr hwnd, IntPtr region, bool redraw);
+
+    [System.Runtime.InteropServices.DllImport("gdi32.dll")]
+    static extern IntPtr CreateRoundRectRgn(int left, int top, int right, int bottom, int ellipseWidth, int ellipseHeight);
+
+    [System.Runtime.InteropServices.DllImport("gdi32.dll")]
+    static extern bool DeleteObject(IntPtr obj);
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    struct NativeWindowRect
+    {
+        public int Left, Top, Right, Bottom;
+    }
 
     protected override void OnSourceInitialized(EventArgs e)
     {
         base.OnSourceInitialized(e);
-        try
+        var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+        if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
         {
-            var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
             int round = 2; // DWMWCP_ROUND
-            DwmSetWindowAttribute(hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, ref round, sizeof(int));
+            if (DwmSetWindowAttribute(hwnd, 33, ref round, sizeof(int)) == 0) return;
         }
-        catch (Exception ex) { LogService.Current?.Warn("已忽略非关键异常：" + ex.Message); }
-    }}
+
+        // Win10 没有 DWM 圆角，使用窗口区域裁切，保留现有窗口样式与背景。
+        bool queued = false;
+        bool rounded = false;
+        bool closed = false;
+        void RefreshCorners()
+        {
+            if (queued || closed) return;
+            queued = true;
+            Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Render, new Action(() =>
+            {
+                queued = false;
+                if (closed || WindowState == WindowState.Minimized) return;
+                if (WindowState == WindowState.Maximized)
+                {
+                    if (rounded && SetWindowRgn(hwnd, IntPtr.Zero, true) != 0) rounded = false;
+                    return;
+                }
+
+                if (!GetWindowRect(hwnd, out var rect) || rect.Right <= rect.Left || rect.Bottom <= rect.Top) return;
+                var dpi = VisualTreeHelper.GetDpi(this);
+                var region = CreateRoundRectRgn(0, 0, rect.Right - rect.Left + 1, rect.Bottom - rect.Top + 1,
+                    (int)Math.Round(24 * dpi.DpiScaleX), (int)Math.Round(24 * dpi.DpiScaleY));
+                if (region == IntPtr.Zero) return;
+                if (SetWindowRgn(hwnd, region, true) != 0) rounded = true; // 系统接管区域句柄
+                else DeleteObject(region);
+            }));
+        }
+
+        Loaded += (_, _) => RefreshCorners();
+        SizeChanged += (_, _) => RefreshCorners();
+        StateChanged += (_, _) => RefreshCorners();
+        DpiChanged += (_, _) => RefreshCorners();
+        Closed += (_, _) => closed = true;
+        RefreshCorners();
+    }
+}

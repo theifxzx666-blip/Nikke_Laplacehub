@@ -63,6 +63,8 @@ public sealed class EventBannerRow : INotifyPropertyChanged
 
     /// <summary>活动类型的中文名；没收录的保留英文枚举名。</summary>
     public string TypeText => EventTypeNames.Get(SystemTypeName);
+    public bool InitiallyEnabled { get; init; }
+    public string Summary => !CanEnable ? "关联或类型待核对" : "暂无简介";
 
     /// <summary>活动列显示文本：有像样的名字就用名字，否则用代号。</summary>
     public string Display => !LooksMeaningful(Name) ? Code : Name;
@@ -100,6 +102,8 @@ public sealed class EventBannerRow : INotifyPropertyChanged
     }
 
     /// <summary>活动列：代号优先，有像样中文名才显示名字。</summary>
+    public bool Linked { get; init; }
+    public bool CanEnable => Id > 0 && EventId > 0 && Linked && EventTypeNames.Known(SystemTypeName);
     public string Title => Display;
 
     /// <summary>Banner 列。</summary>
@@ -161,6 +165,8 @@ public static class EventTypeNames
         ["MVGMiniGame"] = "MVG 小游戏"
     };
 
+    public static bool Known(string name) => !string.IsNullOrEmpty(name) && Map.ContainsKey(name) && Get(name) != "—";
+
     public static string Get(string? enumName)
     {
         if (string.IsNullOrWhiteSpace(enumName)) return "—";
@@ -182,8 +188,12 @@ public sealed class EventItemRow : INotifyPropertyChanged
     public bool CoveredByBanner { get; init; }
 
     public string TypeText => EventTypeNames.Get(SystemTypeName);
+    public bool InitiallyEnabled { get; init; }
+    public string Summary => !CanEnable ? "关联或类型待核对" : "暂无简介";
 
     /// <summary>活动列：代号 → 像样的中文名 → 「活动 Id」。</summary>
+    public bool CanEnable => Id > 0 && Linked && EventTypeNames.Known(SystemTypeName);
+    public bool Linked { get; init; } = true;
     public string Title
     {
         get
@@ -195,7 +205,7 @@ public sealed class EventItemRow : INotifyPropertyChanged
             if (Resource.Length > 0 && !nameOk) return Resource;
             if (nameOk) return Name;
             if (Resource.Length > 0) return Resource;
-            return $"活动 {Id}";
+            return "未命名活动";
         }
     }
 

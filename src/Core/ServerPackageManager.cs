@@ -166,8 +166,27 @@ public static class ServerPackageManager
         catch (Exception ex) { LogService.Current?.Warn("还原服务端备份失败：" + ex.Message); }
     }
     public static async Task InstallAsync(AppConfig cfg, ServerManifest m, IProgress<SelfUpdateProgress>? progress,
-        Action<LauncherLogLevel, string, string, string>? log, CancellationToken ct)
+        Action<LauncherLogLevel, string, string, string>? log, CancellationToken ct, string? localZip = null, bool verifyFeatures = false)
     {
+        var zip = localZip ?? await ClientManager.DownloadPartsAsync(new ClientArtifact
+        {
+            Size = m.TotalSize,
+            Sha256 = m.Sha256,
+            Parts = m.Parts
+        }, "server-" + m.Version, log, progress, ct, m.MirrorRules);
+
+        using var keepPackageOpen = File.OpenRead(zip);
+        if (localZip is not null &&
+            (string.IsNullOrWhiteSpace(m.Sha256) || !string.Equals(
+                SelfUpdateDownloader.Sha256File(zip), m.Sha256, StringComparison.OrdinalIgnoreCase)))
+            throw new EnvException("UPD-2100 本地 ZIP 与当前服务端发布清单的 SHA-256 不一致");
+
+        if (verifyFeatures)
+            await Task.Run(() => ServerFeaturePatches.VerifyPackage(zip, row =>
+                log?.Invoke(LauncherLogLevel.Normal, "UPD-2100", "..",
+                    $"[服务端补丁] {row.Patch.Id} {row.Patch.Name} · 包内预检 {row.Status} · {row.Detail}")), ct);
+        ct.ThrowIfCancellationRequested();
+
         var target = Root(cfg);
         var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
 
@@ -223,13 +242,6 @@ public static class ServerPackageManager
             log?.Invoke(LauncherLogLevel.Normal, "UPD-5010", "..", "备份现有服务端 → " + bak);
             await Task.Run(() => BackupDir(target, bak), ct);
         }
-
-        var zip = await ClientManager.DownloadPartsAsync(new ClientArtifact
-        {
-            Size = m.TotalSize,
-            Sha256 = m.Sha256,
-            Parts = m.Parts
-        }, "server-" + m.Version, log, progress, ct, m.MirrorRules);
 
         var stage = Path.Combine(Path.GetTempPath(), "Laplacehub-update", "server-extract-" + m.Version);
         if (Directory.Exists(stage)) Directory.Delete(stage, true);

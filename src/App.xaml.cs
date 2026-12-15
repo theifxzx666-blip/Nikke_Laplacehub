@@ -58,9 +58,10 @@ public partial class App : Application
             {
                 var cfg = ConfigStore.Load() ?? new AppConfig();
                 var lines = new List<string> { $"mode={mode}", $"elevated={Elevation.IsElevated()}", $"time={DateTime.Now:O}" };
-                if (mode is "hosts" or "all") lines.Add("hosts=" + HostsManager.Enable(cfg, CloudCdn.Resolve(cfg)?.Ip,
+                var status = EnvController.Check(cfg);
+                if (mode is "hosts" || (mode == "all" && !status.HostsBlock)) lines.Add("hosts=" + HostsManager.Enable(cfg, CloudCdn.Resolve(cfg)?.Ip,
                     NetProxy.Current().Proxy is not null));
-                if (mode is "cert" or "all") lines.Add("cert=" + CertManager.Install(cfg));
+                if (mode is "cert" || (mode == "all" && !status.CaInstalled)) lines.Add("cert=" + CertManager.Install(cfg));
                 lines.Add("ok=true");
                 File.WriteAllLines(logPath, lines);
                 Environment.Exit(0);
@@ -107,10 +108,12 @@ public partial class App : Application
             Window window = e.Args[1].ToLowerInvariant() switch
             {
                 "hosts" => new Laplacehub.Views.HostsWindow(),
+                "startup" => new StartupCard(),
                 "login" => new Laplacehub.Views.LoginWindow("验收模式：这是状态栏示例文案"),
                 _ => new Laplacehub.Views.HostsWindow()
             };
             window.Show();
+            if (window is StartupCard startupDemo) { startupDemo.Enter.IsEnabled = true; startupDemo.ShowProgress(2); UiShot.Arm(startupDemo); }
             return;
         }
 
@@ -455,7 +458,7 @@ public partial class App : Application
             if (!v.Ok) throw new InvalidOperationException("这个目录不能写入：" + v.Error);
             ConfigStore.SetRoot(root);
             RootResolver.EnsureDirs(root);
-            RootResolver.Remember(root);
+            if (!e.Args.Contains("--shot", StringComparer.OrdinalIgnoreCase)) RootResolver.Remember(root);
 
             // 用户选的是「客户端目录 / 服务端目录」；在根目录下的存相对路径，外面的存绝对路径
             var (clientRel, serverRel) = RootResolver.RelFromDirs(root, clientDirOrRel, serverDirOrRel);
@@ -499,7 +502,8 @@ public partial class App : Application
             catch (Exception ex) { ShowStartupError(ex); }
         }
 
-        var splash = BuildSplash();
+        ThemeService.Apply(ConfigStore.Load()?.ThemeMode);
+        var splash = new StartupCard();
         splash.Show();
         var sw = System.Diagnostics.Stopwatch.StartNew();
         void Mark(string step) => TryLog("startup", new Exception($"{sw.ElapsedMilliseconds}ms {step}"));
@@ -511,6 +515,8 @@ public partial class App : Application
             try { repairNote = await Task.Run(() => RepairMissingPaths()); }
             catch (Exception ex) { TryLog("startup.paths", ex); }
             Mark("init:paths");
+            splash.ShowProgress(1);
+            await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
             _services = BuildServices();
             AppServices.Bind(_services);
             AppServices.Init();
@@ -524,8 +530,32 @@ public partial class App : Application
                 AppServices.Log.Error("日志颜色演示：错误");
             }
 
+            async Task CheckEnvironmentAsync()
+            {
+                try
+                {
+                    var startupConfig = ConfigStore.Load() ?? new AppConfig();
+                    LauncherState.SetEnvReport(await Task.Run(() => EnvCheckService.RunAsync(startupConfig, TimeSpan.FromSeconds(8))));
+                }
+                catch (Exception ex) { TryLog("startup.environment", ex); }
+            }
+
+            LauncherState.StartupEnvironment = CheckEnvironmentAsync();
             var shell = new ShellWindow();
             MainWindow = shell;
+            splash.Enter.IsEnabled = true;
+            async Task PrepareAsync()
+            {
+                await LauncherState.StartupEnvironment;
+                if (splash.IsVisible) splash.ShowProgress(2);
+                try { await shell.StartChecksAsync(); }
+                catch (Exception ex) { AppServices.Log.Warn("启动版更检测失败：" + ex.Message); }
+                if (splash.IsVisible) splash.ShowProgress(3);
+            }
+            var preparation = PrepareAsync();
+            await Task.WhenAny(preparation, splash.EnterRequest.Task);
+            if (preparation.IsCompleted) await preparation;
+            else AppServices.Log.Info("已提前进入，环境和版更检测将在后台继续");
             shell.Show();
             splash.Close();
             MetricsStore.Record("startup.ready", sw.Elapsed.TotalMilliseconds);
@@ -691,40 +721,6 @@ public partial class App : Application
         }
         catch { /* ignore: 清理/探测失败不影响主流程（I2 统一标注） */ }
         AppServices.Dialog.Error(null, "Laplacehub", "启动失败：\r\n" + ex.Message + "\r\n\r\n日志：" + log);
-    }
-
-    /// <summary>极简启动遮罩：不拦截输入，只告诉用户「程序在干活」。</summary>
-    static Window BuildSplash()
-    {
-        var w = new Window
-        {
-            Title = "Laplacehub",
-            Width = 320,
-            Height = 120,
-            WindowStyle = WindowStyle.None,
-            ResizeMode = ResizeMode.NoResize,
-            WindowStartupLocation = WindowStartupLocation.CenterScreen,
-            Topmost = true,
-            ShowInTaskbar = false,
-            AllowsTransparency = true,
-            Background = Brushes.Transparent,
-        };
-        var card = new Border
-        {
-            CornerRadius = new CornerRadius(UiMetrics.R12),
-            Background = new SolidColorBrush(Color.FromRgb(0x1C, 0x1F, 0x26)),
-            Padding = new Thickness(20),
-            Child = new StackPanel
-            {
-                Children =
-                {
-                    new System.Windows.Controls.TextBlock { Text = "Laplacehub", FontSize = UiMetrics.F15, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White },
-                    new System.Windows.Controls.TextBlock { Text = "正在初始化，首次启动可能需要十几秒…", FontSize = UiMetrics.F11_5, Margin = new Thickness(0, 8, 0, 0), Foreground = new SolidColorBrush(Color.FromRgb(0x9B, 0xA2, 0xAA)) }
-                }
-            }
-        };
-        w.Content = card;
-        return w;
     }
 
     /// <summary>已静默的良性「探测取消」异常计数（每次会话独立）。</summary>

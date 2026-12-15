@@ -38,6 +38,7 @@ public sealed class LogTable : ListBox
             }
         };
 
+        VirtualizingPanel.SetScrollUnit(this, ScrollUnit.Pixel);
         SelectionMode = SelectionMode.Extended;
         KeyDown += (_, e) =>
         {
@@ -135,20 +136,20 @@ public sealed class LogTable : ListBox
         if (levelColor)
         {
             tb.SetValue(TextBlock.FontWeightProperty,
-                path.EndsWith("Level") ? FontWeights.SemiBold : FontWeights.Normal);
-            style.Triggers.Add(Trigger(path, LogLevel.Success, "LogSuccessBrush"));
-            style.Triggers.Add(Trigger(path, LogLevel.Warning, "LogWarningBrush"));
-            style.Triggers.Add(Trigger(path, LogLevel.Error, "LogErrorBrush"));
-        style.Triggers.Add(Trigger(path, LogLevel.Debug, "TextTertiaryBrush"));
+                path == nameof(LogEntry.LevelText) ? FontWeights.SemiBold : FontWeights.Normal);
+            style.Triggers.Add(Trigger(LogLevel.Success, "LogSuccessBrush"));
+            style.Triggers.Add(Trigger(LogLevel.Warning, "LogWarningBrush"));
+            style.Triggers.Add(Trigger(LogLevel.Error, "LogErrorBrush"));
+        style.Triggers.Add(Trigger(LogLevel.Debug, "TextTertiaryBrush"));
         }
 
         tb.SetValue(FrameworkElement.StyleProperty, style);
         return tb;
     }
 
-    static DataTrigger Trigger(string path, LogLevel level, string brushKey) => new()
+    static DataTrigger Trigger(LogLevel level, string brushKey) => new()
     {
-        Binding = new Binding(path),
+        Binding = new Binding(nameof(LogEntry.Level)),
         Value = level,
         Setters =
         {
