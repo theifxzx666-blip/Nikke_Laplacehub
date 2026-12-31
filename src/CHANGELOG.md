@@ -1,4 +1,4 @@
-﻿## 1.43.0 — 2026-12-31（正式版）
+﻿## 1.43.0 — 2026-12-31（已发布：GitHub v1.43.0，Gitee 待同步）
 
 ### 单角色养成
 「玩家数据」页新增单角色养成：按角色名 / Tid / NameCode / Csn 搜索并选择角色，单独修改等级（1–999）、爆裂技能与技能 1/2（1–10）、核心突破档位（自动联动 Tid 与 Grade，档位取自 155 客户端 CharacterTable 的 2,084 条变体）和好感等级（上限随突破档位校验）；写入前自动备份存档，写入后自动让服务端 reload-db，可选让客户端重登。
@@ -14,6 +14,7 @@
 
 ### 验证
 `dotnet build src\Laplacehub.sln -c Release -warnaserror` 0 警告 0 错误；`dotnet test` 386 通过（新增单角色规则/写档回环与选优缓存/进度/规模用例）；`--selftest` 62 项全过；`--host-plan --intl` 49/49 域名可用、约 30 秒；玩家数据页浅色/深色截图与 Hosts 选优进度截图验收通过。
+- 发布：源码 tag `v1.43.0`（main `f36d720`）已推 GitHub；GitHub Release [v1.43.0](https://github.com/theifxzx666-blip/Nikke_Laplacehub/releases/tag/v1.43.0) 已上线（zip 94,882,793 B / sha256 `968949ce…e865` + manifest.json，回读一致）；Gitee 因缺 `GITEE_TOKEN` 未同步，国内暂走 ghfast / gh-proxy 镜像。
 
 ## 未发布 — 2026-12-31 · 环境检查官服基线误报修复（162 版）
 
