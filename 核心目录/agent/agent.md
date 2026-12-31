@@ -1851,3 +1851,12 @@ V2.0 备份对照发现新人列表同时填玩家资料与队伍战力，已补
 - 自检：`核心目录\工具\校验Gitee直链.py` 15 条全 OK（客户端 12 + 服务端 2 + 工作台 1，失败 0）。
 - 踩坑：① Gitee 报「文件大小已超出仓库附件配额：1 GB」是仓库附件总量限制（不是单文件）；② PowerShell 工具会话执行策略为 Restricted → 单条命令内 `Set-ExecutionPolicy -Scope Process Bypass` 后 `& script`，不许从 Bash 调 powershell.exe（被拦）；③ safe-delete hook 拦「Remove-Item 批量 1330 文件」与管道 `| Remove-Item` → 打包加 `-KeepStage`、遗留 stage 目录改名挪开；④ robocopy 成功返回 1，`$LASTEXITCODE` 会伪装成失败。
 - 待办：`AppConfig.ClientManifestUrl`（GitHub 兜底常量）仍写 `client-154.8.6`（1.43.1 exe 内置），Gitee raw 正常时无影响，下次发版改 `client-155.6.11`；`ClientManager.ApplyPatchesAsync` 日志文案仍写「启动器 841」（404 / 466 行，行为已 935）；实机走一遍「154 → 155 更新 + 玩私服」待验。
+
+## 2027-01-01 · 修复 GitHub latest 被资源 Release 抢占（旧版自更新断链）
+
+- 现象：`v1.40.8` / `v1.41.0`（无 Gitee 镜像，`SelfManifestUrls` 只在 1.43.0+ 存在）自更新只读 `https://github.com/theifxzx666-blip/Nikke_Laplacehub/releases/latest/download/manifest.json`。新建资源 release `server-155.6.11`（created 17:40:32Z）、`client-155.6.11`（created 17:56:54Z，晚于 v1.43.1 的 17:56:54Z 并列/之后）后，GitHub `latest` 判给了 `client-155.6.11`（无 `manifest.json` 附件）→ 该 URL 404；1.43.x 的 GitHub 兜底也 404（Gitee raw 正常时不触发）。
+- 修复：`PATCH /repos/theifxzx666-blip/Nikke_Laplacehub/releases/{id} {"prerelease":true}` 把 `server-155.6.11`（id 505669981）与 `client-155.6.11`（id 505712223）标为 prerelease。`/releases/latest` 回到 `v1.43.1`（id 505676993）；`releases/latest/download/manifest.json` 待 CDN 缓存过期后 200（1309 B，version 1.43.1；带 query 破缓存立即 200）；gh-proxy 前缀同 URL 200。
+- 验证旧版链路：v1.40.8 `SelfUpdateChecker` 的 manifest 模型（schema=1 / product=laplacehub / version / minVersion 1.16.0 / win-x64 asset 64hex sha）与 1.43.1 manifest 完全兼容；asset 主 URL（GitHub v1.43.1 zip）Range 206、Gitee mirror `v1.43.1` zip Range 200；`SelfUpdateMirrors` 旧版即支持 asset.mirrors + 前缀镜像（ghfast/gh-proxy）。1.43.x 用户走 Gitee raw（200，1.43.1）。
+- 旧版升到 1.43.1 后：`ServerManifestUrls` / `ClientManifestUrls` 默认 Gitee raw（155 清单），多源取版本最高 → 拿到 155.6.11；154.8.6 客户端 → delta `client-delta-154.8.6-to-155.6.11.zip`（440 MB，GitHub，gh-proxy 前缀可用 206；ghfast 本机 0.03s 失败）或 base 10 卷（Gitee 200）。
+- 规矩（下次发版必守）：**资源类 GitHub Release（`server-*` / `client-*`）一律 `prerelease=true`**，否则会抢走 `releases/latest` 导致所有无 Gitee 镜像的旧版工作台自更新 404。工作台 release（`v*`）才保持正式。
+- 待 1.43.2 修：① `AppConfig.ServerManifestUrl` / `ClientManifestUrl` GitHub 兜底常量仍是 154（Gitee 挂时回落 154）；② `ClientManager.DownloadAsync` 调 `DownloadPartsAsync` 未传 `m.MirrorRules`（客户端 base 分卷没有 GitHub 备用源，服务端那边传了）；③ `ClientManager` / `ClientPatcher` / `UpdatePipeline` 的「启动器 841」遗留文案（行为已 935）。

@@ -35,7 +35,7 @@ internal static class PrivatePatchCheck
             return;
         }
         // 客户端已和构建兼容记录对齐（如 155.6.11 / 启动器 935）时，云端 154 补丁清单
-        // （841 启动器）已不适用：硬套只会把启动器降级。启动器/证书由 ClientGuard 在启动时
+        // （旧 841 启动器）已不适用：硬套只会把启动器降级。启动器/证书由 ClientGuard 在启动时
         // 就地校验，sodium 由 EnvController 单独核对，这里不拿旧清单拦启动。
         var compat = cfg.EffectiveCompatibility;
         var localVersion = ClientManager.ReadLocalVersion(ClientManager.Root(cfg));

@@ -1,4 +1,14 @@
-﻿## 1.43.1 — 2027-01-01（GitHub / Gitee 双通道）
+﻿## 1.43.2 — 2027-01-01（GitHub / Gitee 双通道）
+
+### 升级链路三处修复
+- **GitHub 兜底常量 154 → 155**：`Core/AppConfig.cs` 的 `ServerManifestUrl` / `ClientManifestUrl` 默认值改指 `server-155.6.11` / `client-155.6.11`；`HealMirrorSources` 把老配置里仍等于 154 旧内置串的地址就地迁到 155（自填地址不动），避免 Gitee raw 全挂时回落 154 清单。
+- **客户端分卷补备用源**：`Core/ClientManager.cs` 的 `DownloadAsync` 调 `DownloadPartsAsync` 时补传 `m.MirrorRules`（此前漏传，客户端 base 分卷没有 GitHub 备用源，Gitee 限流即卡死；服务端分卷那边一直有传）。
+- **清掉 841 遗留文案**：`ClientManager`（补丁读取/启动器替换日志）、`ClientPatcher.Missing`、`CheckReportWindow` 体检详情、`UpdatePipeline` 演练报错全部改为读兼容记录（0.0.6.935），功能行为未变；README / 使用说明 / `--net-check` 样例链接同步 155。
+
+### 验证
+`dotnet build src\Laplacehub.sln -c Release -warnaserror` 0 警告 0 错误；`dotnet test` 通过（新增旧配置 154 兜底迁移、自定义兜底保留、默认常量钉 155 三条用例）；`--selftest` 62 项全过；`架构体检.py --gate` 通过。
+
+## 1.43.1 — 2027-01-01（GitHub / Gitee 双通道）
 
 ### 服务端功能探针补 16 号（155 静态表适配）
 `Core/ServerFeaturePatches.cs` 的 `Catalog` 新增 `16 155 静态表适配`：`qa-261231-12c`（UTF-16，`StaticDataController.Info` 的 155 静态表四元组）与 `DispatchUnlockField155`（ASCII，`JsonStaticData.DispatchRecord` 第 13 字段），与 `双服切换\补丁\build-server.ps1` 的 28 项探针同步。此前 `Catalog` 只有 01–15，工作台预检 155 服务端程序/155 整包时不会校验这两个标记。

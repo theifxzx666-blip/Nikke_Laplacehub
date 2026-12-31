@@ -374,7 +374,7 @@ public sealed class CheckReportWindow : Window
             var patch = await ClientPatcher.CheckAsync(_cfg, null, cts.Token);
             if (patch.Error is not null) throw new InvalidDataException(patch.Error);
             var miss = ClientPatcher.Missing(patch);
-            if (miss.Count == 0) { patchState = "已应用"; patchDetail = "证书 CA、启动器 841、sodium 加密库均已应用"; }
+            if (miss.Count == 0) { patchState = "已应用"; patchDetail = $"证书 CA、启动器 {AppConfig.CompatibilityRecord.Default().LauncherVersion}、sodium 加密库均已应用"; }
             else { patchState = "缺失"; patchDetail = $"⚠ 缺 {miss.Count} 项：{string.Join("、", miss)}"; }
         }
         catch (OperationCanceledException) { patchDetail = "10 秒没返回（网络或文件被占用）"; }

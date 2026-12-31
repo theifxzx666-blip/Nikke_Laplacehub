@@ -401,7 +401,7 @@ public static class ClientManager
         Action<LauncherLogLevel, string, string, string>? log, CancellationToken ct, string? localArchive = null)
     {
         var root = Root(cfg);
-        log?.Invoke(LauncherLogLevel.Normal, "UPD-6000", "..", "读取补丁包（证书 CA / 启动器 841）");
+        log?.Invoke(LauncherLogLevel.Normal, "UPD-6000", "..", $"读取补丁包（证书 CA / 启动器 {ClientGuard.PinnedLauncherVersion(cfg)}）");
         var zipPath = localArchive ?? await DownloadPatchArchiveAsync(m, ct, progress, log);
         using var archiveLock = File.OpenRead(zipPath);
         VerifyPatchArchive(zipPath, m.Patches);
@@ -463,7 +463,7 @@ public static class ClientManager
             {
                 Backup(root, launcherDst);
                 File.Copy(launcherSrc, launcherDst, true);
-                log?.Invoke(LauncherLogLevel.Success, "UPD-6002", "OK", $"[游戏客户端补丁] 启动器已替换（{ver} → 841）");
+                log?.Invoke(LauncherLogLevel.Success, "UPD-6002", "OK", $"[游戏客户端补丁] 启动器已替换（{ver} → {ClientGuard.PinnedLauncherVersion(cfg)}）");
             }
             else
             {
@@ -605,7 +605,7 @@ public static class ClientManager
     {
         // 分卷：逐卷下载 → 顺序拼接 → 整包 sha256 校验
         if (artifact.Parts.Count > 0)
-            return await DownloadPartsAsync(artifact, tag, log, progress, ct);
+            return await DownloadPartsAsync(artifact, tag, log, progress, ct, m.MirrorRules);
 
         var asset = new SelfUpdateAsset
         {

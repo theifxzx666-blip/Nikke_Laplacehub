@@ -210,7 +210,7 @@ public partial class App : Application
             var lines = new List<string> { $"time={DateTime.Now:O}", "proxy=" + NetProxy.Describe() };
             // 大包下载按宿主分流：GitHub 走代理、国内镜像直连。三个样例各打一行，肉眼可核对。
             lines.Add("route github   =" + NetProxy.DescribeRoute(
-                "https://github.com/theifxzx666-blip/Nikke_Laplacehub/releases/download/client-154.8.6/client.7z.001"));
+                "https://github.com/theifxzx666-blip/Nikke_Laplacehub/releases/download/client-155.6.11/client-base-155.6.11.zip.001"));
             lines.Add("route ghfast   =" + NetProxy.DescribeRoute("https://ghfast.top/https://github.com/x/y.zip"));
             lines.Add("route mirror   =" + NetProxy.DescribeRoute("https://gh-proxy.com/https://github.com/x/y.zip"));
             var code = 0;

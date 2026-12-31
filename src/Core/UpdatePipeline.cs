@@ -582,7 +582,7 @@ public sealed class UpdatePipeline
             File.Copy(gvSrc, preview, overwrite: true);
             var oldName = RewriteLauncherVersion(preview);
             if (!VerifyLauncherVersion(preview))
-                throw new UpdateStepException("UPD-6002", "演练预览：改写后 launcher 版本仍不是 841");
+                throw new UpdateStepException("UPD-6002", $"演练预览：改写后 launcher 版本仍不是 {RequiredLauncherVersionName}");
 
             Log(LauncherLogLevel.Success, "UPD-6002", "OK",
                 $"演练：launcher 版本 {oldName ?? "(无)"} → {RequiredLauncherVersionName}（预览已验证）");
@@ -604,7 +604,7 @@ public sealed class UpdatePipeline
         RunRobocopy(adminSrc, Path.Combine(serverDir, "wwwroot", "admin"),
             "UPD-4002", "部署 wwwroot\\admin", mirror: true);
 
-        // 硬约束：部署后必须把 launcher 版本改回 841，否则启动器文件校验会拦死
+        // 硬约束：部署后必须把 launcher 版本改回要求值（兼容记录 935），否则启动器文件校验会拦死
         var deployedGv = Path.Combine(serverDir, "gameversion.json");
         var oldLauncher = RewriteLauncherVersion(deployedGv);
         Log(LauncherLogLevel.Success, "UPD-6002", "OK",
@@ -675,7 +675,7 @@ public sealed class UpdatePipeline
         }
     }
 
-    /// <summary>把 gameversion.json 的 launcher 版本改回 841，返回改之前的 version_name。</summary>
+    /// <summary>把 gameversion.json 的 launcher 版本改成 <see cref="RequiredLauncherVersionName"/>，返回改之前的 version_name。</summary>
     static string? RewriteLauncherVersion(string path)
     {
         try

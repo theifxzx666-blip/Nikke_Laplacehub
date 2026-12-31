@@ -7,7 +7,7 @@ using Laplacehub.Services;
 
 namespace Laplacehub.Core;
 
-/// <summary>客户端补丁唯一判定入口：证书 CA / 启动器 841 / sodium 加密库。</summary>
+/// <summary>客户端补丁唯一判定入口：证书 CA / 启动器版本 / sodium 加密库。</summary>
 public static class ClientPatcher
 {
     /// <summary>
@@ -165,7 +165,7 @@ public static class ClientPatcher
     {
         var list = new List<string>();
         if (!status.CaApplied) list.Add("证书 CA");
-        if (!status.LauncherApplied) list.Add("启动器 841");
+        if (!status.LauncherApplied) list.Add("启动器 " + AppConfig.CompatibilityRecord.Default().LauncherVersion);
         if (!status.SodiumApplied) list.Add("sodium 加密库");
         return list;
     }

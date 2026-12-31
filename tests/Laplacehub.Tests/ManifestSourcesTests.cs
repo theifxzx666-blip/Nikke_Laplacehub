@@ -125,4 +125,44 @@ public class ManifestSourcesTests
         // 自建镜像不能被默认值挤掉——只有「空」才补，非空一律尊重
         Assert.Same(mine, cfg.ClientManifestUrls);
     }
+
+    [Fact]
+    public void DefaultConfig_GithubFallbacks_Pin155()
+    {
+        var cfg = new AppConfig();
+
+        Assert.Contains("server-155.6.11", cfg.ServerManifestUrl);
+        Assert.Contains("client-155.6.11", cfg.ClientManifestUrl);
+        Assert.DoesNotContain("154.8.6", cfg.ServerManifestUrl);
+        Assert.DoesNotContain("154.8.6", cfg.ClientManifestUrl);
+    }
+
+    /// <summary>
+    /// 升级上来的配置里原样存着 154 时代的内置 GitHub 兜底串；不迁的话 Gitee 一挂就回落 154 清单。
+    /// </summary>
+    [Fact]
+    public void HealMirrorSources_UpgradesLegacy154GithubFallback()
+    {
+        var cfg = new AppConfig
+        {
+            ServerManifestUrl = "https://github.com/theifxzx666-blip/Nikke_Laplacehub/releases/download/server-154.8.6/server-manifest.json",
+            ClientManifestUrl = "https://github.com/theifxzx666-blip/Nikke_Laplacehub/releases/download/client-154.8.6/client-manifest.json",
+        };
+
+        cfg.HealMirrorSources();
+
+        Assert.Contains("server-155.6.11", cfg.ServerManifestUrl);
+        Assert.Contains("client-155.6.11", cfg.ClientManifestUrl);
+    }
+
+    [Fact]
+    public void HealMirrorSources_KeepsCustomManifestUrl()
+    {
+        const string mine = "https://mirror.example.com/manifests/server-manifest.json";
+        var cfg = new AppConfig { ServerManifestUrl = mine };
+
+        cfg.HealMirrorSources();
+
+        Assert.Equal(mine, cfg.ServerManifestUrl);
+    }
 }

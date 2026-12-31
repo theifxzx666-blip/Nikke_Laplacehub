@@ -120,13 +120,25 @@ public sealed class AppConfig
     /// <summary>上次实测最快的通道名；下次优先使用，跳过探测。</summary>
     public string? SelfUpdatePreferredChannel { get; set; }
 
-    /// <summary>私服客户端分发包 manifest；支持 file:// 沙箱。</summary>
-    public string ServerManifestUrl { get; set; } =
-        "https://github.com/theifxzx666-blip/Nikke_Laplacehub/releases/download/server-154.8.6/server-manifest.json";
+    /// <summary>服务端清单的 GitHub 兜底地址（Gitee raw 全挂时用）。</summary>
+    const string DefaultServerGithubFallback =
+        "https://github.com/theifxzx666-blip/Nikke_Laplacehub/releases/download/server-155.6.11/server-manifest.json";
 
-    /// <summary>私服客户端分发包 manifest；支持 file:// 沙箱。</summary>
-    public string ClientManifestUrl { get; set; } =
+    /// <summary>客户端清单的 GitHub 兜底地址（Gitee raw 全挂时用）。</summary>
+    const string DefaultClientGithubFallback =
+        "https://github.com/theifxzx666-blip/Nikke_Laplacehub/releases/download/client-155.6.11/client-manifest.json";
+
+    // 154 时代的内置兜底串：老配置把它原样存着，HealMirrorSources 负责就地升到当前默认。
+    const string LegacyServerGithubFallback =
+        "https://github.com/theifxzx666-blip/Nikke_Laplacehub/releases/download/server-154.8.6/server-manifest.json";
+    const string LegacyClientGithubFallback =
         "https://github.com/theifxzx666-blip/Nikke_Laplacehub/releases/download/client-154.8.6/client-manifest.json";
+
+    /// <summary>服务端分发包 manifest（GitHub 兜底）；支持 file:// 沙箱。</summary>
+    public string ServerManifestUrl { get; set; } = DefaultServerGithubFallback;
+
+    /// <summary>客户端分发包 manifest（GitHub 兜底）；支持 file:// 沙箱。</summary>
+    public string ClientManifestUrl { get; set; } = DefaultClientGithubFallback;
 
     /// <summary>
     /// 客户端清单的优先镜像（放 Gitee raw 副本）。顺序：这里列的在先，<see cref="ClientManifestUrl"/> 兜底。
@@ -327,7 +339,7 @@ public sealed class AppConfig
                 .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         }
     }
-    // ---------------------------------------------------------------- 兼容记录（替代硬编码 841）
+    // ---------------------------------------------------------------- 兼容记录（替代硬编码启动器版本）
 
     /// <summary>
     /// 兼容记录：当前构建支持的启动器版本与游戏版本。
@@ -467,6 +479,13 @@ public sealed class AppConfig
         if (!HasSource(ClientManifestUrls)) ClientManifestUrls = DefaultClientManifestUrls();
         if (!HasSource(ServerManifestUrls)) ServerManifestUrls = DefaultServerManifestUrls();
         if (!HasSource(SelfManifestUrls)) SelfManifestUrls = DefaultSelfManifestUrls();
+
+        // GitHub 兜底常量当年写死 154.8.6，升级上来的配置里原样存着旧串 —— 只把「仍等于旧内置值」
+        // 的改成当前默认（155.6.11）；用户自填地址一律不动。不迁的话 Gitee 一挂就回落 154 清单。
+        if (string.Equals(ServerManifestUrl?.Trim(), LegacyServerGithubFallback, StringComparison.OrdinalIgnoreCase))
+            ServerManifestUrl = DefaultServerGithubFallback;
+        if (string.Equals(ClientManifestUrl?.Trim(), LegacyClientGithubFallback, StringComparison.OrdinalIgnoreCase))
+            ClientManifestUrl = DefaultClientGithubFallback;
     }
 
     public AppConfig Clone() =>
