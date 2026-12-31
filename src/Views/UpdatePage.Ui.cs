@@ -37,16 +37,16 @@ public sealed partial class UpdatePage
     StackPanel? _logHost;
 
     /// <summary>
-    /// 加一节。§1 传 null（hero 自己画标题行），§2/§3/§4 传节名 + 右侧层级提示。
+    /// 加一节。§1 传 null（hero 自己画标题行），§2/§3/§4 传节名。
     /// 卡片用 CardBg/CardBorder 资源引用而不是快照：切主题时页会重建，但快照刷子仍会留在旧对象上。
     /// </summary>
-    SectionBox AddSection(string? title, string? hint = null)
+    SectionBox AddSection(string? title)
     {
         var body = new StackPanel();
         var card = new Border
         {
             BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(UiMetrics.R12),
-            Padding = new Thickness(16, 12, 16, 12), Margin = new Thickness(0, 0, 0, 16)
+            Padding = new Thickness(16, 12, 16, 12), Margin = new Thickness(0, 0, 0, 12)
         };
         card.SetResourceReference(Border.BackgroundProperty, "CardBg");
         card.SetResourceReference(Border.BorderBrushProperty, "CardBorder");
@@ -54,39 +54,12 @@ public sealed partial class UpdatePage
         var inner = new StackPanel();
         if (title is not null)
         {
-            var head = new Grid { Margin = new Thickness(0, 0, 0, 10) };
-            head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-            var label = new TextBlock
+            inner.Children.Add(new TextBlock
             {
-                Text = title, FontSize = UiMetrics.F11, FontWeight = FontWeights.SemiBold,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            label.SetResourceReference(TextBlock.ForegroundProperty, "TextTertiaryBrush");
-            head.Children.Add(label);
-
-            var line = new Border
-            {
-                Height = 1, Margin = new Thickness(10, 0, 10, 0), Opacity = 0.55,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            line.SetResourceReference(Border.BackgroundProperty, "GlassBorder");
-            Grid.SetColumn(line, 1);
-            head.Children.Add(line);
-
-            if (hint is not null)
-            {
-                var tip = new TextBlock
-                {
-                    Text = hint, FontSize = UiMetrics.F10_5, Opacity = 0.55,
-                    VerticalAlignment = VerticalAlignment.Center
-                };
-                Grid.SetColumn(tip, 2);
-                head.Children.Add(tip);
-            }
-            inner.Children.Add(head);
+                Text = title,
+                Style = (Style)Application.Current.FindResource("LhSubtitle"),
+                Margin = new Thickness(0, 0, 0, 10)
+            });
         }
 
         inner.Children.Add(body);
@@ -246,7 +219,7 @@ public sealed partial class UpdatePage
         };
         grid.Children.Add(key);
 
-        var row = new StackPanel { Orientation = Orientation.Horizontal };
+        var row = new DockPanel();
         if (ok is { } flag)
         {
             var color = flag ? Color.FromRgb(76, 200, 120) : Color.FromRgb(226, 184, 86);

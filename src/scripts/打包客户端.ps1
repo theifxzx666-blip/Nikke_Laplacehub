@@ -18,6 +18,7 @@ param(
     [string]$GiteeRepo = 'nikke-client',
     [string]$GiteeTag = '',
     [int]$GiteePartMB = 95,
+    [switch]$PatchOnly,
     [switch]$KeepStage
 )
 
@@ -30,6 +31,41 @@ if (-not $WorkDir) { $WorkDir = Join-Path $WsRoot '临时车间\client-stage' }
 
 function Log([string]$m) { Write-Host ("[{0}] {1}" -f (Get-Date -Format 'HH:mm:ss'), $m) }
 
+# 生成适配补丁包：只含 841 启动器 + 私服 CA（全量打包与 -PatchOnly 共用）
+function New-PatchArchive {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $patchStage = Join-Path $WorkDir "patches-$Version"
+    if (Test-Path -LiteralPath $patchStage) { Remove-Item -LiteralPath $patchStage -Recurse -Force }
+    New-Item -ItemType Directory -Path "$patchStage\Launcher" -Force | Out-Null
+    $assetRoot = Split-Path -Parent $ScriptRoot
+    Copy-Item -LiteralPath (Join-Path $assetRoot 'assets\launcher-0.0.6.841.exe') -Destination "$patchStage\Launcher\nikke_launcher.exe"
+    Copy-Item -LiteralPath (Join-Path $assetRoot 'assets\myCA.pem') -Destination "$patchStage\myCA.pem"
+
+    @'
+Laplacehub 客户端适配包
+=======================
+
+包含两样东西，安装器会这样用：
+
+1) Launcher\nikke_launcher.exe
+   官方 0.0.6.841 启动器。新版 0.0.6.903 有 SHA256 文件自校验，
+   客户端证书一旦追加私服 CA 就会被判「文件校验失败」，所以固定用 841。
+
+2) myCA.pem
+   私服根证书。安装器把它**追加**到这两个文件末尾（不要替换）：
+     <安装目录>\NIKKE\game\nikke_Data\Plugins\x86_64\intl_cacert.pem
+     <安装目录>\Launcher\intl_service\intl_cacert.pem
+
+  对应服务端 gameversion.json 里的 launcher_version_info 应报 nikke_launcher_0.0.6.841。
+'@ | Set-Content -LiteralPath "$patchStage\README.txt" -Encoding UTF8
+
+    $zip = Join-Path $OutDir "client-patches-$Version.zip"
+    if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
+    [System.IO.Compression.ZipFile]::CreateFromDirectory($patchStage, $zip)
+    Log "适配包：$zip（$([math]::Round((Get-Item -LiteralPath $zip).Length/1KB,1)) KB）"
+    return $zip
+}
+
 # ---------- 1. 版本 ----------
 $sail = Join-Path $OfficialRoot 'sail_files\sail_version.dat'
 if (-not (Test-Path -LiteralPath $sail)) { throw "找不到 sail_version.dat：$sail（-OfficialRoot 应指向官服 NIKKE 根目录）" }
@@ -40,6 +76,21 @@ if (-not $Version) {
     $Version = $m.Value
 }
 Log "客户端版本：$Version"
+
+# -PatchOnly：只重出补丁包并更新现有清单的 patches.size / patches.sha256，不重打整包
+if ($PatchOnly) {
+    $manifestPath = Join-Path $OutDir 'client-manifest.json'
+    if (-not (Test-Path -LiteralPath $manifestPath)) { throw "找不到现有清单：$manifestPath；补丁模式只更新已有版本，请先跑全量打包" }
+    $patchZip = New-PatchArchive
+    $manifestObj = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ([string]$manifestObj.version -ne $Version) { throw "清单版本 $($manifestObj.version) 与本次打包版本 $Version 不一致：$manifestPath" }
+    $manifestObj.patches.size = (Get-Item -LiteralPath $patchZip).Length
+    $manifestObj.patches.sha256 = (Get-FileHash -LiteralPath $patchZip -Algorithm SHA256).Hash.ToLowerInvariant()
+    [System.IO.File]::WriteAllText($manifestPath, ($manifestObj | ConvertTo-Json -Depth 6), (New-Object System.Text.UTF8Encoding($false)))
+    Log ("清单已更新 patches：size={0} sha256={1}" -f $manifestObj.patches.size, $manifestObj.patches.sha256)
+    if (-not $KeepStage) { Remove-Item -LiteralPath (Join-Path $WorkDir "patches-$Version") -Recurse -Force -ErrorAction SilentlyContinue }
+    return
+}
 
 # ---------- 2. 白名单拷贝 ----------
 $stage = Join-Path $WorkDir "stage-$Version"
@@ -166,35 +217,7 @@ if ($GiteeRepo) {
 }
 
 # ---------- 6. 适配补丁包 ----------
-$patchStage = Join-Path $WorkDir "patches-$Version"
-if (Test-Path -LiteralPath $patchStage) { Remove-Item -LiteralPath $patchStage -Recurse -Force }
-New-Item -ItemType Directory -Path "$patchStage\Launcher" -Force | Out-Null
-
-Copy-Item -LiteralPath (Join-Path (Split-Path -Parent $ScriptRoot) 'assets\launcher-0.0.6.841.exe') -Destination "$patchStage\Launcher\nikke_launcher.exe"
-Copy-Item -LiteralPath (Join-Path (Split-Path -Parent $ScriptRoot) 'assets\myCA.pem') -Destination "$patchStage\myCA.pem"
-
-@'
-Laplacehub 客户端适配包
-=======================
-
-包含两样东西，安装器会这样用：
-
-1) Launcher\nikke_launcher.exe
-   官方 0.0.6.841 启动器。新版 0.0.6.903 有 SHA256 文件自校验，
-   客户端证书一旦追加私服 CA 就会被判「文件校验失败」，所以固定用 841。
-
-2) myCA.pem
-   私服根证书。安装器把它**追加**到这两个文件末尾（不要替换）：
-     <安装目录>\NIKKE\game\nikke_Data\Plugins\x86_64\intl_cacert.pem
-     <安装目录>\Launcher\intl_service\intl_cacert.pem
-
-  对应服务端 gameversion.json 里的 launcher_version_info 应报 nikke_launcher_0.0.6.841。
-'@ | Set-Content -LiteralPath "$patchStage\README.txt" -Encoding UTF8
-
-$patchZip = Join-Path $OutDir "client-patches-$Version.zip"
-if (Test-Path -LiteralPath $patchZip) { Remove-Item -LiteralPath $patchZip -Force }
-[System.IO.Compression.ZipFile]::CreateFromDirectory($patchStage, $patchZip)
-Log "适配包：$patchZip（$([math]::Round((Get-Item -LiteralPath $patchZip).Length/1KB,1)) KB）"
+$patchZip = New-PatchArchive
 
 # ---------- 7. 增量包（与上一版清单 diff）----------
 if (-not $ReleaseBaseUrl) {

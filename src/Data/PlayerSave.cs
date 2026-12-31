@@ -171,6 +171,119 @@ public static class PlayerSave
         return ok ? (true, $"抽卡模式已{(on ? "开启" : "关闭")}（备份 {msg}）") : (false, msg);
     }
     /// <summary>
+    /// 读某个账号的全部角色养成快照（Characters[] + BondInfo[] 按 NameCode 对上）。
+    /// 读不到存档返回空表并写 error；某个字段缺失按 0 处理，不因为一条脏数据整表失败。
+    /// </summary>
+    public static List<CharacterSnapshot> ReadCharacters(AppConfig cfg, ulong userId, out string error)
+    {
+        var list = new List<CharacterSnapshot>();
+        error = "";
+        var path = cfg.DbPath;
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+        {
+            error = "找不到存档：" + (path ?? "(未配置)");
+            return list;
+        }
+
+        var root = Load(path, out error);
+        if (root is null) return list;
+        if (root["Users"] is not JsonArray users)
+        {
+            error = "存档结构不对：没有 Users 数组";
+            return list;
+        }
+
+        JsonObject? target = null;
+        foreach (var u in users)
+            if (u is JsonObject o && (ulong)(o["ID"]?.GetValue<long>() ?? 0) == userId) { target = o; break; }
+        if (target is null)
+        {
+            error = $"存档里没有 ID={userId} 的账号";
+            return list;
+        }
+
+        var bonds = new Dictionary<int, int>();
+        if (target["BondInfo"] is JsonArray bondArr)
+        {
+            foreach (var b in bondArr)
+            {
+                if (b is not JsonObject bo) continue;
+                var nc = bo["NameCode"]?.GetValue<int>() ?? 0;
+                if (nc != 0) bonds[nc] = bo["Lv"]?.GetValue<int>() ?? 0;
+            }
+        }
+
+        if (target["Characters"] is JsonArray chars)
+        {
+            foreach (var c in chars)
+            {
+                if (c is not JsonObject co) continue;
+                var tid = co["Tid"]?.GetValue<int>() ?? 0;
+                var nameCode = co["NameCode"]?.GetValue<int>()
+                               ?? CharacterBook.BaseFor(tid)?.NameCode ?? 0;
+                list.Add(new CharacterSnapshot(
+                    Csn: co["Csn"]?.GetValue<long>() ?? 0,
+                    Tid: tid,
+                    NameCode: nameCode,
+                    Level: co["Level"]?.GetValue<int>() ?? 0,
+                    UltimateLevel: co["UltimateLevel"]?.GetValue<int>() ?? 0,
+                    Skill1Lvl: co["Skill1Lvl"]?.GetValue<int>() ?? 0,
+                    Skill2Lvl: co["Skill2Lvl"]?.GetValue<int>() ?? 0,
+                    Grade: co["Grade"]?.GetValue<int>() ?? 0,
+                    BondLv: nameCode != 0 && bonds.TryGetValue(nameCode, out var lv) ? lv : null));
+            }
+        }
+        return list;
+    }
+
+    /// <summary>
+    /// 写单个角色的养成：Tid/Grade（核心突破联动）、等级、三档技能、好感等级。
+    /// 先备份再原子替换；写完要再跑一次 <c>reload-db</c>，否则服务端内存里的旧数据会把文件盖回去。
+    /// </summary>
+    public static (bool Ok, string Message) UpdateCharacter(AppConfig cfg, ulong userId, long csn, CharacterEdit edit)
+    {
+        var (ok, msg) = Update(cfg, userId, u =>
+        {
+            if (u["Characters"] is not JsonArray chars)
+                throw new InvalidOperationException("存档里没有 Characters 数组");
+
+            JsonObject? target = null;
+            foreach (var c in chars)
+                if (c is JsonObject o && (o["Csn"]?.GetValue<long>() ?? 0) == csn) { target = o; break; }
+            if (target is null)
+                throw new InvalidOperationException($"存档里没有 Csn={csn} 的角色");
+
+            // 好感条目按 NameCode 对：先用旧 Tid 查（同一 NameCode 下换 Tid 不变），查不到再用新 Tid
+            var oldTid = target["Tid"]?.GetValue<int>() ?? 0;
+            var nameCode = CharacterBook.BaseFor(oldTid)?.NameCode
+                           ?? CharacterBook.BaseFor(edit.Tid)?.NameCode
+                           ?? (target["NameCode"]?.GetValue<int>() ?? 0);
+
+            if (edit.BondLv is { } bondLv && nameCode != 0)
+            {
+                JsonObject? bond = null;
+                if (u["BondInfo"] is JsonArray bondArr)
+                    foreach (var b in bondArr)
+                        if (b is JsonObject bo && (bo["NameCode"]?.GetValue<int>() ?? 0) == nameCode) { bond = bo; break; }
+                if (bond is not null)
+                {
+                    bond["Lv"] = bondLv;
+                    bond["Exp"] = 0;
+                }
+                // 没有好感条目就不写好感，不拦其它几项
+            }
+
+            target["Tid"] = edit.Tid;
+            target["Grade"] = edit.Grade;
+            target["Level"] = edit.Level;
+            target["UltimateLevel"] = edit.UltimateLevel;
+            target["Skill1Lvl"] = edit.Skill1Lvl;
+            target["Skill2Lvl"] = edit.Skill2Lvl;
+        });
+        return ok ? (true, msg) : (false, msg);
+    }
+
+    /// <summary>
     /// 改档：先备份，再在副本上改、写临时文件、原子替换。
     /// <paramref name="mutate"/> 拿到的就是这个账号的 JsonObject，字段名与 db.json 完全一致。
     /// </summary>

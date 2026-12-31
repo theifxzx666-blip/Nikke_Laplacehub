@@ -2,6 +2,11 @@ using Laplacehub.Core;
 
 namespace Laplacehub.Tests;
 
+// MetricsStore.UsePath 改动进程级路径，其他任务测试也会写指标。
+[CollectionDefinition("MetricsStore", DisableParallelization = true)]
+public sealed class MetricsCollection { }
+
+[Collection("MetricsStore")]
 public class MetricsStoreTests
 {
     static string NewFile()

@@ -1,4 +1,179 @@
+﻿## 1.43.0 — 2026-12-31（正式版）
+
+### 单角色养成
+「玩家数据」页新增单角色养成：按角色名 / Tid / NameCode / Csn 搜索并选择角色，单独修改等级（1–999）、爆裂技能与技能 1/2（1–10）、核心突破档位（自动联动 Tid 与 Grade，档位取自 155 客户端 CharacterTable 的 2,084 条变体）和好感等级（上限随突破档位校验）；写入前自动备份存档，写入后自动让服务端 reload-db，可选让客户端重登。
+
+### Hosts 选优提速与百分比进度
+选优引擎按 nikke-hosts-studio 思路重做：候选快速 TCP 预检（800ms，IP 级 180 秒缓存 + 并发合并）、证书校验缓存、网关稳定性按 IP 缓存、资源域名先 256KB 粗测再对前 2 名做 2MB 正式测速；域名内与域名间全部并行（12 路扫描、24 路候选准备），单域名候选上限 16、每协议族最多查 6 个。国际服 49 域名全量强制重测由 3 分 43 秒降到约 30 秒；启动页与 Hosts 窗口进度条显示 0–100% 百分比与「[n/N] 域名 → 结果」实时文案。
+
+### 环境检查与启动修复
+官服基线（无私服区块 + 私服证书已卸 + 443 空闲）不再误报环境检查未通过，切换模式后立即刷新快照；935 启动器适配（官方原版 exe + 锁 cacert.pem 注入私服 CA）。
+
+### GM 名称字典 155 与指令补全
+三份名称字典用 155 客户端本地化表重建（gm_names 46,015 / gm_char_tids 2,084 全解析 / name_map 61,724），活动类型映射 33→69 全枚举，GM 命令目录 27→30。
+
+### 验证
+`dotnet build src\Laplacehub.sln -c Release -warnaserror` 0 警告 0 错误；`dotnet test` 386 通过（新增单角色规则/写档回环与选优缓存/进度/规模用例）；`--selftest` 62 项全过；`--host-plan --intl` 49/49 域名可用、约 30 秒；玩家数据页浅色/深色截图与 Hosts 选优进度截图验收通过。
+
+## 未发布 — 2026-12-31 · 环境检查官服基线误报修复（162 版）
+
+### 问题
+
+点过「玩官服」后 hosts 摘掉私服区块、私服根证书卸载，启动页仍报「环境检查未通过：私服 hosts 映射缺失(ENV-0104)，根证书未安装(ENV-0105)」；并且「玩私服」切回去之后旧快照不会刷新，横幅继续挂着（日志 `[环境检测] 未完成 … 原因=hosts:未写入私服区块; cert:根证书未安装`）。
+
+### 改动
+
+- `EnvCheckService.AdjustForOfficialBaseline`：官服基线（`Env.Mode == 0`：无私服区块 + 私服证书未装 + 443 空闲）时把 `hosts` / `cert` 两项降为正常并注明「官服模式」，其它失败项（客户端、路径、端口占用）照常报；`RunAsync` 末尾接入。
+- `LaunchPage.RunEnv` 的 `finally` 增加 `RefreshEnvReportAsync`：每次切完模式重采一次环境快照（`SetEnvReport` → 状态栏/横幅同步刷新）。
+- 测试：新增 `EnvCheckTests` 3 项（官服基线不报、非基线照报、不掩盖其他失败项），总数 353 → **356**。
+
+### 验证
+
+`dotnet build -c Release -warnaserror` 0/0；`dotnet test` **356**；`--selftest` 62；发布 `hub_publish_162` → `E:\[3]Nikke\Laplacehub\Laplacehub.exe` sha256 `fee5416b…`（旧版备份 `.old-20261231-2147`）。运行中的进程需重启后生效。
+
+## 未发布 — 2026-12-31 · GM 名称字典升 155 + 指令补全
+
+### 为什么改
+
+新版角色 / 道具 / 活动在 GM 工具里搜不到：三份名称字典还是 11-01 用 154 客户端本地化表生成的；活动类型映射也只收了 33 个 `EventSystemType`。
+
+### 改动
+
+- 字典：用 155 客户端 12 张 `Locale_*.sqlite` 重建（旧字典打底、只增不删）——`gm_names.json` 42,783 → **46,015**、`gm_char_tids.json` 2,084 条 **0 未解析**、`name_map.json` 43,329 → **61,724**。`Character:474` → 桃乐丝：女神、`Item:piece_474` → 桃乐丝：女神备用躯体、`Item:box_gacha_event_currency_material_043` → 白色王冠 等可查。
+- `EventTypeNames.Map` 33 → **69** 条，覆盖 `EventSystemType` 全枚举（`Known` 放开 GachaPayback / FieldCollectEvent / TicketGachaEvent / EventTextAdvPlus / DiceTrack 等）。
+- `EventsView`：服务端旧本地化表查不到的 localkey 用内置 155 字典再翻一次（`LocalizeName`），翻不到才回落资源代号。
+- `CommandCatalog` 27 → **30**：补服务端 935 已有但未收录的 `arena-final-settle` / `arena-final-reset` / `add-locale`，新增「竞技场」分类；`SelfTest` 断言同步 30。
+
+### 验证
+
+`dotnet build -c Release -warnaserror` 0/0；`dotnet test` **353**；`--selftest` 62（NameDb 46,015、命令 30）；发布 161 版 `E:\[3]Nikke\Laplacehub\Laplacehub.exe` sha256 `002f9791…f5539f1`（旧版备份 `.old-20261231-2125`）。运行中的旧进程需重启后才加载新字典。
+
+## 未发布 — 2026-12-31 · 935 启动器适配（官方 exe + 锁 cacert.pem）
+
+### 为什么改方案
+
+935 启动器对 `Launcher\nikke_launcher.exe` 做 Authenticode 签名校验（改任意字节，包括只换内嵌 CA 包，都报「文件校验失败 (0.2)」并在 5 秒后退出；实测只改 PE 校验和字段不触发，确认是签名校验而非纯哈希）。旧方案「内置补丁版 exe（内嵌 CA 包并入私服 CA）」走不通。
+
+### 新方案（已真机全链路验证）
+
+- `assets\launcher-0.0.6.935.exe` 换回**官服原版**（SHA-256 `9281ae230476cf2bf27b54c31d65fbd1fde7779312ecba6eb8191b5c49f97a0d`），Launcher 目录其它文件（含 `intl_service\intl_cacert.pem`）一律不改。
+- 启动器 HTTP 信任链读的是 `Launcher\cacert.pem`（每次启动由 exe 内嵌官服 CA 包重写）。`ClientGuard.CaFiles` 增加该项：`Probe`/`Repair` 把私服 CA 追加进去；`Runtime.StartClient` 在启动器启动前调用 `ClientGuard.HoldCacert`，以「只共享读」句柄锁住该文件直到启动器进程退出——启动器启动时重写失败，继续使用盘上带私服 CA 的版本。
+- `ClientManager`：`PatchTouched` 增 `Launcher/cacert.pem`；`ApplyPatchesAsync` 的 CA 追加目标改为 `game\...\intl_cacert.pem` + `Launcher\cacert.pem`；`GetPatchStatusAsync` 两份都要含 CA；`RestorePatchesAsync` 增 `Launcher\cacert.pem`。
+- 登录口令是明文 `<本地测试口令>`（启动器会对输入做 MD5 再 POST，`md5("<本地测试口令>")` = 库里存的 `<md5 摘要>`）；不要直接填 32 位 hex（会被二次哈希，且密码框有 20 字符上限）。
+
+### 验证
+
+- `dotnet build src\Laplacehub.csproj -c Release -warnaserror` 0 警告 0 错误；`dotnet test` 342 通过（新增 `HoldCacert` 2 项 + Repair/Install 断言）；单文件发布 `--selftest` 62 项全过。
+- 部署 `E:\[3]Nikke\Laplacehub\Laplacehub.exe`（SHA-256 `3a433e84565d6076fe7dd2b00954845003f57f3f385778f0b196cf47fa9338f9`）。
+- 真机（E:\[3]Nikke，Windows 11）：点「玩私服」→ EpinelPS 起（443）→ `cacert.pem` 200,116 → 201,260 B（119 证书，含 myCA）→ 官方 935 启动器（哈希保持 `9281ae23…`）无 0.2 弹窗 → 登录 `123@qq.com / <本地测试口令>`（`login-debug.txt` 记到 `<md5 摘要>`）→ 启动 → `nikke.exe` 进大厅。
+
+## 未发布 — 2026-12-31 · 官方 hosts 全表方案（参考 nikke-hosts-studio）
+
+### 为什么改
+
+官服经常「无法登录 / 加载错误」：私服残留的 `127.0.0.1`/`0.0.0.1` 行、同名域名多条 IP 并存、旧官方方案只钉网关+CDN（缺主域名、账号、论坛域名），加上本机 DNS 把 `nikke-*.com` 污染成 127.0.0.1、`cloud/cos-dev/*-lobby/*-match` 污染成 0.0.0.1。参考社区工具 nikke-hosts-studio（Go+Wails，`sa-yuki/nikke-hosts-studio`）重做官方方案，**私服（`PrivateHosts`→127.0.0.1 + 真 CDN）与官服（49 域名实测）各一套、写入时互斥**。
+
+### 改动
+
+- `HostCatalog`：`IntlTargets` 17 → 49 条。核心 5（`nikke-jp/kr/en.com` + `cloud` + `cos-dev`）、网关 12（`*-lobby/*-match`）、账号 16（`pass/api-pass/content/account.levelinfinite.com`、`li-sg.intlgame.com`、`global.captcha.gtimg.com`、`sg.captcha.qcloud.com`、`openapi.smartlink.intlgame.com`、`onetrust`、`aihelp`、`cdn-go.cn`、`sg-dr.intlgame.com`、`google-analytics/googletagmanager` 等）、论坛 16（`blablalink.com` 系、`playerinfinite.com` 系、`common-web.intlgame.com`、`rumt-sg.com`、`aws-na(-dr).intlgame.com`、`sg.intlgame.com` 等）；`RoleAccount`/`RoleForum` 新角色；`Seeds` 补齐各域名内置候选（取自参考工具 2026-12-23 验证值）。
+- `HostPlan`：网关域名加稳定性采样 `StabilityScoreAsync`（预热 1 + 连续 10 次 TCP 443，`P95 + 抖动(P95−P50) + 尖峰×80 + 失败×500`，越低越稳），`IpScore.StabilityMs`，`Rank` 用稳定性分排；资源域名吞吐只测延迟前 3 个候选（不再 16 个逐个测）；**修复候选注入**：原来用 `cloud` 行的 IP 给所有域名当候选（账号/论坛域名被选到 CloudFront IP，通配证书还能过），改为 `HostsIpsFor(domain)` 只取本域名现有行；TLS 握手失败重试一次 `ShouldRetryTls`（TCP 已通但握手超时才算，2026-12-31 实测 `sg-act.playerinfinite.com`/`sg-dr.intlgame.com` 节点可达但并发探测下 5s 内没握完手）。
+- `HostsManager`：官方区块头 `schema=2`（`IsOfficialSchemaStale` 判旧版）；`OfficialDomains()` 取全表；`CountLiveLobby/FindLobbyIp` 只认 `CloudCdn.IsUsable` IP；写前统一压注释 `ShadowLoopbackOfficial`（回环/黑洞 IP 的官方域名生效行）与 `ShadowBlockedByPins`（区块外与钉行同域名的生效行，防同名多 IP）；`ParseOfficialRows`；单 IP 兜底 `EnableOfficial(cfg, ip)` 保留。
+- `EnvController.GoOfficial`：`schemaStale`（旧版官方区块）触发一次全表重测重写；目标改 `HostCatalog.IntlTargets`。
+- 测试：`HostPlanTests`/`PrivateHostsTemplateTests` 新增回环/同名清理/稳定性排序/Seeds/schema 判定/重试判据等（342 → 353）。
+
+### 验证
+
+- `dotnet build src\Laplacehub.sln -c Release -warnaserror` 0 警告 0 错误；`dotnet test` **353 通过**；单文件发布 `--selftest` 62 项全过。
+- `Laplacehub.exe --host-plan --intl` 全量实测：**49/49 个域名选到可用 IP**（`sg-act.playerinfinite.com` 43.134.152.232 87ms、`sg-dr.intlgame.com` 101.32.113.182 54ms）。
+- 部署 `E:\[3]Nikke\Laplacehub\Laplacehub.exe`（SHA-256 `e6a638be3983c747d93c3af830339ee33bf622781ee449d9906a9fa0c624af4b`）。
+- 真机切换（160 版）：玩私服 → 私服区块 19 生效/16 回环、CA 安装、EpinelPS 起；玩官服（缓存命中 5.5s）→ `hosts 写入 49 条，清理 41 条旧/回环条目 → 48 个域名各写各的 IP … 检测到代理，资源 CDN 不钉`，含 sg-act/sg-dr，区块 `schema=2 … domains=48`，区块外 loopback 生效行 0、私服区块已摘、CA 卸载 1 张，官方启动器 → `nikke.exe` 进游戏。
+
+## 1.42.2 — 2026-12-24（测试）
+
+### 冠军决赛「立即结算」两处修复（UI 端到端实测发现）
+
+- `ApiClient`：`RunCmd` 单独走 240s 超时的 HttpClient（原来全局限 30s；冠军决赛 5 回合模拟实测会超过 30s，被掐断时报 `The request was canceled due to the configured HttpClient.Timeout of 30 seconds elapsing`）。
+- `ChampionSimulatorProbe`：探活改用 `IPGlobalProperties.GetActiveTcpListeners()` 查监听表，不再去 `TcpClient.ConnectAsync`。原探活连接会让客户端内 `ChampionArenaSimulatorRunner` 的单线程 Server 读到 0 长度后卡死——之后真实模拟请求永远等不到回包（`冠军模拟器不可用（127.0.0.1:12345）：IOException: 无法从传输连接读取数据`）。
+- 测试 338 → 340（新增 `ChampionSimulatorProbeTests` 2 项）。
+
+## 1.42.1 — 2026-12-24（测试）
+
+### 冠军决赛模拟器并入 ACE hook
+
+- `acehook2.dll` 在去 ACE 基础上增加冠军模拟引导：等 `InitializeStep1Async` 后解析 IL2CPP，等大厅 `LoadSceneAsync(LobbyUnit).Run:` 后再等 20 秒，调 `ChampionArenaSimulatorRunner.Run()`，监听 `127.0.0.1:12345/12346`。`acehook2.dll` 114,688 B，SHA-256 `1a357b89…d965`。
+- 主路径（`AceHookEnabled=true`）下 `EnsureSodium` 只保证普通私服配对版 sodium（358,400 B），不再装 sodium 竞技场代理；关闭「去除 ACE」时保留旧 sodium 代理 fallback。
+- `AceBypass` 注入失败重试 10→200 次，并把退出码 `0xFFFFFFFF` 当作失败（原来只看 `!=0`，会误判成功）。
+- `ArenaModule.finalNow` 等待监听端口 20s→45s，提示改为“进入大厅并加载完成后约 15 秒”。
+
+### 服务端补丁 15
+
+`15-staticdata-route.patch`：新增 `StaticDataController`，`GET http://localhost:80/staticdata/get` 返回模拟器所需 StaticDataInfo（与 Android sidecar 同款 JSON）。路由写成绝对模板 `/staticdata/get`，便于产物探针断言。
+
+### 验证
+
+`dotnet build src\Laplacehub.csproj -c Release -warnaserror` 0 警告 0 错误；`dotnet test src\Laplacehub.sln -c Release` 338 通过；服务端 26 个探针全过；真机：私有客户端 → acehook2 注入 → 进大厅 20s 后 `Run()` exc=0 → 12345 监听 → test_request 5 回合 (1,005,210 B)。详见 ACE 方案目录 `自检回执_20261223_融合.txt`。
+
+## 1.42.0 — 2026-12-23（测试）
+
+### ACE 处理选项卡
+左侧「工具」组新增「ACE 处理」页：显示内嵌 hook、ACE 原件、私服客户端注入状态和 ACE 驱动/服务状态；可在页面开关「启动私服时自动去除 ACE」，并对运行中的私服客户端执行「立即注入」。沿用 `AceBypass`（进程内注入 `acehook2.dll`，不改磁盘 `ACE-Base64.dll`），官服启动不注入。
+
+### 验证
+`dotnet build src\Laplacehub.sln -c Release -warnaserror` 0 警告 0 错误；`dotnet test` 337 通过；`架构体检.py --gate` 通过；`--ui ace` 深色截图通过；1.42.0 单文件包干净目录 `--ui ace` 复测通过。本轮未重新触发真实游戏启动（用户客户端仍在运行）。
+
+## 1.41.0 — 2026-12-18（已发布）
+
+### PVP 管理
+新增 `Features/Arena`（IFeatureModule `arena`）：存档同步、队伍/独立 Bot 读写与重载、冠军决赛锁阵、战报读取、账号隔离、215 角色资源、缺角发放、写入回读、确认框与小窗口编队修复。Arena Web 图片压缩为 WebP（478MB → 19MB）。
+
+### 冠军决赛原生模拟与回放
+服务端补丁 14 接入原生模拟器（127.0.0.1:12345），生成 5 回合 `NetChampionArenaSimResult` 与 raw-DEFLATE `SpotEventLogPack`；`/arena/champion/replay` 直出原生回放并把 `Platform` 写为 `WindowsPlayer`；`arena-final-settle` 返回具体失败原因；重置时清理每回合 replay。工作台补 14 探针、结算前检查模拟器端口、`ResetFinal` 清理 replay。
+
+### 服务端补丁 11–14
+11 装备词条去重与重抽；12 竞技场常开、冠军组/对局列表、防守队与战斗包对齐；13 保留竞技场原始槽位；14 包含 PVP 工作台接口、购票、不限次数、战力与特殊队伍修复、冠军决赛列表与原生模拟/回放。
+
+### 客户端资源
+本版本不更新客户端资源；保持 client-manifest 154.8.6 与 client-patches-154.8.6.zip 原样。
+
 # 更新日志
+
+## 历史记录
+
+### 2026-12-19 · 私服去 ACE 启动（CHG-20261219-01，未发布）
+
+- 需求：私服客户端启动时不再加载 ACE；不修改磁盘上的 `ACE-Base64.dll`（游戏会校验文件与签名）。
+- 改动：新增内嵌 `assets\acehook2.dll` 与 `Core\AceBypass.cs`；`EnvController.GoPrivate` 在打开私服启动器前挂后台监视，等本次启动的 `nikke.exe` 出现后立即注入。启动页「启动选项」新增「去除 ACE」开关（`AppConfig.AceHookEnabled`，默认开）。
+- 回滚：关闭开关即可；磁盘上的 ACE、客户端文件、注册表均未改动。
+- 验证：`dotnet build src\Laplacehub.sln -c Release -warnaserror` 0 警告 0 错误；`dotnet test` 335 通过；`架构体检.py --gate` 通过；真实跳 ACE 流程已在 `正式产物\ACE移除方案_20261218` 验证（标题屏 → LOADING，无 ACE 驱动/进程）。
+
+### Laplacehub 1.40.18 本地验收（CHG-20261215-02）
+
+- 需求：启动检查复用、日志跟随与分级、主题可读性、卡池批量操作及活动配置风险提示。
+- 改动：启动体检只读，避免界面线程同步测速和自动写入 hosts 或证书。复用同一版更视图，恢复下载订阅，区分旧清单和摘要异常。空目录显示未安装，指标测试独立执行。SQL 原文逐行展示并补常用中文注解。标题图标改为矢量路径。卡池只改筛选结果，活动新增项检查类型与引用，读取失败禁止保存。
+- 验证：Win10 独立便携目录深浅色截图、模拟下载、单测与包内自检。未登录 GM，真实活动兼容性与原生窗口激活待验证。未发布。
+
+### HostsTool 测速同步（CHG-20261215-01）
+
+- 资源 CDN 采用并发 Range 测速，对端不支持分段时回退原测速。私服映射沿用现有规则。
+
+## 1.40.17 — 2026-12-15（测试）
+
+### 「系统错误」再现：代理模式下 cloud 钉行被删，资源校验 NameResolutionFailure
+
+> 00:18 点「玩私服」后又停在启动页弹「系统错误」。`Player.log` 这次给的是真凭据：
+> `[ERR] GetVersionAsync failed: https://cloud.nikke-kr.com/.../pck/latest-659.txt`
+> → `WebException: Error: NameResolutionFailure` → `View: None → SystemDialogBeforeInstall`。
+
+- **根因**：Clash Verge 又把**系统代理**打开了（`ProxyEnable=1`、`127.0.0.1:7897`）。
+  `CloudCdn.Resolve` 里那条「系统代理开着 + `DnsReachable` 返回 true → 不钉 IP」的分支命中，
+  于是写 hosts 时**故意省掉 `cloud.nikke-kr.com` 钉行**（还把区块外旧的钉行注释掉）。
+  可官方早把这个域名 CNAME 到 `black.nikke-kr.com`（0.0.1 级黑洞），
+  `DnsReachable` 只是「这一刻 DNS 缓存里有条旧记录」，几分钟后游戏自己解析就是 NXDOMAIN。
+- **修**：新增 `AppConfig.CloudViaProxy`（默认 **false**），代理分支改成必须显式开启。
+  默认永远钉 IP —— cloud 只用来取几百 KB 的 pck 清单，直连慢一点（实测 0.3 vs 4.9 MB/s）
+  远好过「解析失败弹系统错误」。
+- **验证**：本机 proxy 开着的状态下，`43.174.12.42` / `18.245.60.23` / `108.156.144.16`
+  三个节点 `latest-659.txt` 均 HTTP 200（139 B，fd 588673 / saus 588479）。
 
 ## 1.40.16（测试）
 
@@ -696,3 +871,106 @@ I0–I5 重构里程碑，目录与工程形态一并调整。
 ## 1.18.4 — 2026-12-10
 
 - 首个 WPF 版：以 `NIKKE_GM` 2.6.5 为底座改名 Laplacehub，左栏折叠、启动页四格状态、更新页双卡；WinForms 版的 hosts / 证书 / 启停 / 更新整段移植，登录不再挡启动。
+
+### 1.40.19 体检修复与补丁交付
+
+- 一键修复后台执行，完成后回读 hosts 与证书状态。只记录本次变化，关闭窗口仅取消该窗口仍在运行的检查。
+- 移除版更页补丁包示例。补丁内容变更时，测试与发布均交付匹配清单的可导入 ZIP。
+
+### 1.40.20 界面统一
+
+- 主页面使用共用留白和标题样式。版更卡片使用一致的分区标题与间距。
+- 移除界面中的内部层级标签和重复说明，保留生效条件、权限及存档风险提示。
+
+### 1.40.21 布局细化与主题快捷入口
+
+- 卡池仅在批量模式显示勾选列。调整启动选项分组、版更补丁区和侧栏。
+- 顶部可切换浅色、深色、跟随系统，采用当前生效主题的图标并保存偏好。
+
+### 1.40.22 初始化反馈与界面可读性
+
+- 启动时发布一份环境检测报告，初始化窗口显示当前步骤和动画。
+- 侧栏采用前置箭头及整行选中样式，目录加载显示进度，增强主题文字对比度。
+- 背景设置增加预览卡并减少遮罩，启动页布局先提交原型。
+
+### 1.40.23 启动页布局落地
+
+- 常用启动按钮保持同一行，右侧图标分别展开启动选项与运行维护，两组互斥。
+- 日志操作使用四个带可访问名称的图标，清空仅在支持的日志页可用。
+
+### 1.40.24 补丁分区与版更修正
+
+- 服务端功能补丁分区显示 01–10，支持已发布服务端 ZIP 的导入和下载，先校验清单与探针。
+- 修复分卷百分比计算，客户端适配备份分类收纳并保留近期三份，其余移至回收站。
+- 标题栏主题直接切换，调整登录窗背景、版更滚动条和启动检查。
+
+### 1.40.25 独立功能补丁与启动工具
+
+- 功能补丁从独立仓库下载，也可直接导入 ZIP。列表分列显示编号、名称、状态和核验详情。
+- 实装右侧工具栏、下拉选项、电源图标。启动路径补齐可查找工作空间外的唯一候选，随后自动检测版更。
+- 减轻浅色标题区域和卡片遮盖。初始化卡片另附原型。
+
+### 1.40.26 初始化卡片与补丁应用状态
+
+- 实装三步初始化卡片，显示程序版本、真实进度和加载动画。
+- 功能补丁列表单列应用状态，使用应用记录和当前程序摘要复核。旧安装仍可按探针识别。
+
+### 1.40.27 关于与赞助快捷入口
+
+- 侧栏底部设置上方新增关于与赞助，复用现有窗口并保留设置内入口。
+
+### 1.40.28 主窗口圆角
+
+- 普通窗口使用圆角外框，最大化保持直角。Win10 以窗口区域实现圆角，Win11 沿用系统效果。
+
+### 1.40.29 Hosts 模板与测速样本
+
+- 补充 CDN 候选并移除小清单测速兜底。多个节点在限时内验证 HTTPS Range 样本。
+- 私服模板规整回环域名；代理模式忽略传入的 CDN 固定地址。
+
+### Laplacehub 1.40.30 已发布（CHG-20261215-14）
+
+- 需求：启动前核验私服补丁，减少重复下载，让版更与体检进度可见。
+- 改动：安装前核验服务端包，在线私服启动复核客户端三项和功能探针，缺项按版本补齐。复用摘要匹配的缓存。初始化允许提前进入，体检提供手动登录排障入口。
+- 验证：Release 0 警告 0 错误，331 单测、62 包内自检、架构门禁通过。未执行外部清理工具、真实补丁覆盖或游戏登录。离线模式不做云端比对。
+
+### Laplacehub 1.40.31 修正独立服务端窗口误报退出
+
+- 独立控制台模式按本次启动/复用的 PID 判断进程存活，不再用上一次接管进程留下的 LastExitCode 误判新服务端已退出。
+- 服务端功能补丁清单加入第 11 项，包内附带 01–11 完整补丁集。
+- 验证：Release 0 警告 0 错误，331 单测通过；未发布。
+## 2026-12-17 · PVP 不限次数挑战
+
+需求：竞技场战斗提示购买次数且无法进入。改动：新人与特殊竞技场结算回包保持 99 次，服务端重启后继续允许挑战。验证：编译通过，程序 SHA256 与修复构建一致，80/443 正常监听。实机战斗回包待验证。
+
+## 2026-12-17 · PVP 购票接口
+
+需求：新人与特殊竞技场提示购买次数后仍无法战斗。改动：新增 `/wallet/buyticket` 处理器，测试环境直接回填两类竞技场票据各 99，不扣除钻石。验证：服务端编译通过并重启，日志此前已确认缺失接口。
+
+## 2026-12-17 · PVP 战力与冠军决赛
+
+需求：修复 Bot 战力、特殊竞技场队伍显示和冠军决赛入口。改动：战力等级回退、冠军组号默认化、新增决赛列表接口。验证：服务端编译通过并替换，存档与 Bot 配置保留。特殊队伍显示和决赛实机流程待回归。
+
+
+## 2026-12-17 · PVP Bot 热更新与客户端刷新反馈
+
+需求：游戏运行时修改 Bot 阵容并同步，且刷新客户端数据时必须有明确反馈。
+改动：Bot 独立配置写入不再依赖主存档哈希，避免游戏运行时存档被服务端更新导致同步失败。刷新客户端数据沿用现有会话失效接口，并在成功、失败和未选择账号时显示 Snackbar。
+验证：待执行工作台构建、单测和运行目录实机验证。
+
+## 2026-12-17 · 修正冠军竞技场补丁探针
+
+14:53 诊断显示决赛页面因缺少 Battle8 分组而中断。测试构建为 Battle8 和 Battle4 提供未开赛占位，保留已发布的 Battle2 对阵。战力按 V2.0 的技能组映射补入魔方和收藏品的内部战力。工作台区分未发布锁阵和未收到模拟结果。服务端构建与工作台 331 项测试通过，运行中的程序待切换，战力预览和战报产出待完成。
+
+按 V2.0 的养成计算顺序计入已确认的装备超载战力，并将好感与研究纳入核心强化前的属性。未压缩服务端构建通过，尚未部署。官服精确值、配队预览和决赛全流程待验证。
+
+本地服务端按好感等级查表，并让有效冠军决赛锁阵触发入口和徽章的决赛阶段。未压缩构建通过。运行服务端的切换被执行策略拦截，官服战力对照与决赛客户端实测仍待验证。
+
+特殊竞技场列表按实际三轮参战角色汇总战力，同时填充对手玩家资料的战力字段。未压缩服务端构建、补丁探针及部署摘要校验通过，本地 HTTPS 返回 200。客户端显示及官服公式待对照。当前冠军赛回包停在小组赛，运行目录无决赛锁阵文件。
+
+V2.0 备份对照发现新人列表同时填玩家资料与队伍战力，已补齐资料字段。特殊竞技场详情外层队号改为与实际轮次队号一致。未压缩构建发布成功，部署摘要一致，已登记探针通过，本地 HTTPS 200。客户端显示、官服战力公式与冠军决赛仍待核验。
+
+13:09 的启动失败来自压缩单文件构建无法通过二进制探针，下载候选包也缺少 11–13 项。重新部署未压缩构建后，实际服务端文件通过全部 11 项已登记探针，监听 80 和 443，本地 HTTPS 返回 200。游戏登录待验证。
+
+诊断包确认服务端已按客户端真实请求使用 /arena/champion/group，工作台仍检查旧路由 /arena/champion/groupresult，导致重启时误报 UPD-2100 并拦截启动。探针已同步到实际路由。
+

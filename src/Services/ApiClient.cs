@@ -1,4 +1,4 @@
-using System.Net.Http;
+﻿using System.Net.Http;
 using System.Text;
 using System.Text.Json;
 using Laplacehub.Core;
@@ -12,6 +12,12 @@ namespace Laplacehub;
 public sealed class ApiClient : IDisposable
 {
     private readonly HttpClient _http;
+    /// <summary>
+    /// GM 指令可能很慢（冠军决赛原生模拟要连客户端 12345 跑 5 回合，实测 30s 不够，
+    /// 2026-12-24 在 PVP「立即结算」上撞过 30s 超时）。这条通道单独放宽到 4 分钟。
+    /// </summary>
+    public static readonly TimeSpan RunCmdTimeout = TimeSpan.FromSeconds(240);
+    private readonly HttpClient _longHttp;
 
     public string BaseUrl { get; set; } = "https://localhost";
     public string? Token { get; private set; }
@@ -24,6 +30,7 @@ public sealed class ApiClient : IDisposable
             ServerCertificateCustomValidationCallback = (_, _, _, _) => true
         };
         _http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(30) };
+        _longHttp = new HttpClient(handler) { Timeout = RunCmdTimeout };
     }
 
     private HttpRequestMessage NewRequest(HttpMethod method, string path)
@@ -87,7 +94,7 @@ public sealed class ApiClient : IDisposable
             JsonSerializer.Serialize(new { cmdName, p1, p2 }),
             Encoding.UTF8, "application/json");
 
-        using var resp = await _http.SendAsync(req);
+        using var resp = await _longHttp.SendAsync(req);
         var body = await resp.Content.ReadAsStringAsync();
         using var doc = JsonDocument.Parse(body);
         var root = doc.RootElement;
@@ -276,5 +283,7 @@ public sealed class ApiClient : IDisposable
         return (ok, err);
     }
 
-    public void Dispose() => _http.Dispose();
+    public void Dispose() { _http.Dispose(); _longHttp.Dispose(); }
 }
+
+

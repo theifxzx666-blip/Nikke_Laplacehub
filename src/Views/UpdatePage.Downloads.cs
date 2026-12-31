@@ -45,7 +45,7 @@ public sealed partial class UpdatePage
         };
         _dockCancel.Click += (_, _) =>
         {
-            if (JobManager.Primary() is { } running) JobManager.Cancel(running.Kind);
+            if (JobManager.Primary(downloadsOnly: true) is { } running) JobManager.Cancel(running.Kind);
             SyncDock();
         };
 
@@ -96,8 +96,6 @@ public sealed partial class UpdatePage
 
         _dock = new Border
         {
-            Background = (Brush)Application.Current.Resources["GlassStrong"],
-            BorderBrush = (Brush)Application.Current.Resources["GlassBorder"],
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(UiMetrics.R10),
             Padding = new Thickness(16, 10, 16, 10),
@@ -105,14 +103,17 @@ public sealed partial class UpdatePage
             Visibility = Visibility.Collapsed,
             Child = stack
         };
+        _dock.SetResourceReference(Border.BackgroundProperty, "GlassStrong");
+        _dock.SetResourceReference(Border.BorderBrushProperty, "GlassBorder");
         return _dock;
     }
 
     void SyncDock()
     {
+        if (!Dispatcher.CheckAccess()) { Dispatcher.BeginInvoke(SyncDock); return; }
         if (_dock is null) return;
 
-        var job = JobManager.Primary();
+        var job = JobManager.Primary(downloadsOnly: true);
         if (job is null)
         {
             var last = JobManager.History.FirstOrDefault();
@@ -141,7 +142,8 @@ public sealed partial class UpdatePage
         var extra = JobManager.RunningCount - 1;
         _dockStep.Text = (job.Step ?? "准备中") + (extra > 0 ? $"（另有 {extra} 个任务在跑）" : "");
         _dockBar.Value = Math.Clamp(job.Percent, 0, 100);
-        _dockPercent.Text = job.Percent + "%";
+        _dockBar.IsIndeterminate = job.Percent == 0 && job.Total <= 0;
+        _dockPercent.Text = _dockBar.IsIndeterminate ? "等待进度" : $"{job.Percent}%";
         _dockStat.Text = StatText(job);
         _dockCancel.IsEnabled = !job.Canceled;
         _dockCancel.Content = job.Canceled ? "正在取消…" : "取消";
@@ -158,7 +160,7 @@ public sealed partial class UpdatePage
             parts.Add($"{job.BytesPerSec / 1048576.0:0.0} MB/s");
         if (job.Eta is { } eta && eta.TotalSeconds >= 1)
             parts.Add("剩 " + Span(eta));
-        if (parts.Count == 0) parts.Add(job.Percent + "%");
+        if (parts.Count == 0) parts.Add(job.Received > 0 ? $"已接收 {job.Received / 1048576.0:0.0} MB" : job.Step ?? "准备中");
         return string.Join(" · ", parts);
     }
 

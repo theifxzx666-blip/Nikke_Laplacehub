@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Net.Sockets;
+using Laplacehub.Services;
 
 namespace Laplacehub.Core;
 
@@ -154,7 +155,7 @@ public static class ServerRunner
     /// 等端口就绪，但**同时盯进程**：服务端一退出就立刻返回 Exited（带退出码），不再空等满超时。
     /// 这是「点玩私服像没反应」的根治点：以前服务端秒退也要等 90 秒。
     /// </summary>
-    public static ServerWaitResult WaitPortOrExit(AppConfig cfg, int timeoutSec, CancellationToken ct = default)
+    public static ServerWaitResult WaitPortOrExit(AppConfig cfg, int timeoutSec, CancellationToken ct = default, int? processId = null)
     {
         var deadline = DateTime.UtcNow.AddSeconds(timeoutSec);
         while (DateTime.UtcNow < deadline)
@@ -162,12 +163,34 @@ public static class ServerRunner
             if (ct.IsCancellationRequested) return ServerWaitResult.Canceled;
             if (IsPortOpen(cfg.ServerPort)) return ServerWaitResult.Ready;
 
-            var host = ServerHost.Shared;
-            if (!host.OwnedRunning && host.LastExitCode is not null) return ServerWaitResult.Exited;
+            if (processId is int pid)
+            {
+                // 以本次启动/复用的 PID 为准。独立控制台窗口（WMI 拉起）不归
+                // ServerHost 所有，不能用它上一次留下的 LastExitCode 判死。
+                if (!IsProcessAlive(pid)) return ServerWaitResult.Exited;
+            }
+            else
+            {
+                var host = ServerHost.Shared;
+                if (!host.OwnedRunning && host.LastExitCode is not null) return ServerWaitResult.Exited;
+            }
 
             Thread.Sleep(300);
         }
         return ServerWaitResult.Timeout;
+    }
+
+    static bool IsProcessAlive(int pid)
+    {
+        try
+        {
+            using var p = Process.GetProcessById(pid);
+            return !p.HasExited;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     /// <summary>服务端控制台日志的最后几行，用于失败提示（用户不用自己去翻目录）。</summary>
@@ -252,6 +275,32 @@ public static class ServerRunner
         if (exe is null || !File.Exists(exe))
             throw new FileNotFoundException($"找不到启动器：{exe}");
 
-        ProcessLauncher.Start(exe, Path.GetDirectoryName(exe), newConsole: false);
+        if (official)
+        {
+            ProcessLauncher.Start(exe, Path.GetDirectoryName(exe), newConsole: false);
+            return;
+        }
+
+        // 私服：935 启动器每次启动都会用内嵌官服 CA 包重写 Launcher\cacert.pem，
+        // 信任链只认这个文件，所以启动前把私服 CA 补进去并锁住（详见 ClientGuard 顶部注释）。
+        ClientGuard.ReleaseCacert();
+        var drift = ClientGuard.Probe(cfg);
+        if (drift.Any) ClientGuard.Repair(cfg);
+        var held = ClientGuard.HoldCacert(cfg);
+
+        var pid = ProcessLauncher.Start(exe, Path.GetDirectoryName(exe), newConsole: false);
+
+        // 锁必须活到启动器退出为止（它随时可能重写 cacert.pem）；进程没了就放手，
+        // 否则文件一直被占着，用户手动更新/修复会写不进去。
+        if (held) _ = Task.Run(() =>
+        {
+            try
+            {
+                using var p = Process.GetProcessById(pid);
+                p.WaitForExit();
+            }
+            catch (Exception ex) { LogService.Current?.Warn("等待启动器退出失败：" + ex.Message); }
+            finally { ClientGuard.ReleaseCacert(); }
+        });
     }
 }

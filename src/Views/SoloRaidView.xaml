@@ -23,7 +23,7 @@
         </Style>
     </UserControl.Resources>
 
-    <Grid Margin="18,16,18,18">
+    <Grid Margin="{StaticResource PagePadding}">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -32,9 +32,9 @@
         </Grid.RowDefinitions>
 
         <StackPanel Grid.Row="0">
-            <TextBlock Text="单人突袭配置" FontSize="{StaticResource F19}" FontWeight="SemiBold" />
+            <TextBlock Text="单人突袭配置" Style="{StaticResource LhH1}" />
             <TextBlock FontSize="{StaticResource F12}" Opacity="0.66" Margin="0,4,0,10" TextWrapping="Wrap"
-                       Text="单人突袭一共 8 档：第 1~7 档是常规难度，第 8 档是挑战模式；下一档要通关上一档才解锁。客户端读的是服务端下发的「已通关最高难度」，把前面几档标记成已通关，挑战进度就全部开放。"
+                       Text="设置账号可进入的最高难度。第 8 档为挑战模式。"
                        LineHeight="19" LineStackingStrategy="MaxHeight" />
         </StackPanel>
 

@@ -38,7 +38,7 @@ public static class SelfTest
             Check("Tid 110201 → 麦斯威尔", zh2 == "麦斯威尔", zh2);
 
             // ── 命令目录 ──
-            Check("命令条数 = 27", CommandCatalog.All.Count == 27, $"{CommandCatalog.All.Count}");
+            Check("命令条数 = 30", CommandCatalog.All.Count == 30, $"{CommandCatalog.All.Count}");
 
             var addItem = CommandCatalog.Find("add-item")!;
             Check("add-item 参数拼装", addItem.BuildP2(new Dictionary<string, string> { ["itemId"] = "10001", ["quantity"] = "10" }) == "10001 10");

@@ -300,8 +300,9 @@ public sealed class HostsWindow : Window
         _planButton.IsEnabled = false;
         _plan.Visibility = Visibility.Visible;
         _bar.Visibility = Visibility.Visible;
+        _bar.Maximum = 100;
         _bar.Value = 0;
-        _plan.Text = "正在测速…\r\n\r\n每个候选都要做：1 次预热 + 4 次 TCP 延迟 + TLS 证书校验 + 2 次 2 MB 吞吐采样（仅资源域名）。\r\n本次为强制重测，不走 12 小时缓存；测完直接写入 hosts。";
+        _plan.Text = "正在测速…\r\n\r\n流程：快速 TCP 预检 → 证书校验 → 完整延迟 / 网关稳定性 / 资源域名测速（256KB 粗测 → 2MB 正式）。\r\n本次为强制重测，不走 12 小时缓存；测完直接写入 hosts。";
         _plan.ScrollToEnd();
         _state.Text = "测速中…";
 
@@ -310,10 +311,9 @@ public sealed class HostsWindow : Window
             var cfg = ConfigStore.Load() ?? new AppConfig();
             var log = new List<string>();
             var total = HostCatalog.IntlTargets.Count;
-            _bar.Maximum = total;
 
             // 实时日志：log 回调来自后台线程，统一通过 Dispatcher 回 UI；
-            // 只保留尾部 40 行，文本框里往上滚会顶掉开头（完整日志在诊断包 host-plan.json）。
+            // 只保留尾部 42 行，文本框里往上滚会顶掉开头（完整日志在诊断包 host-plan.json）。
             void AppendLive(string line)
             {
                 _plan.Dispatcher.InvokeAsync(() =>
@@ -329,7 +329,12 @@ public sealed class HostsWindow : Window
             // 「调用线程无法访问此对象」（2026-12-13 23:18 实测崩过一次）。
             var progress = new Progress<string>(p =>
             {
-                _bar.Value = Math.Min(_bar.Maximum, _bar.Value + 1);
+                if (HostPlanProgress.TryParse(p, out var pct, out var text))
+                {
+                    _bar.Value = pct;
+                    AppendLive($"{pct}% · {text}");
+                    return;
+                }
                 AppendLive(p);
             });
 

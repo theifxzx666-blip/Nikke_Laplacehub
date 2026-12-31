@@ -73,6 +73,7 @@ public class LegacySettingsImportTests
         Assert.Equal("system", LegacySettingsImport.NormalizeMode(null));
         Assert.Equal("dark", LegacySettingsImport.NormalizeTheme("Dark"));
         Assert.Equal("light", LegacySettingsImport.NormalizeTheme("LIGHT"));
+        Assert.Equal("system", LegacySettingsImport.NormalizeTheme("System"));
     }
 
     [Fact]

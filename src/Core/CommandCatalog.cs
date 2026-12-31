@@ -13,6 +13,7 @@ public static class CommandCatalog
     public const string CatMail = "邮件";
     public const string CatAccount = "账号";
     public const string CatSystem = "系统";
+    public const string CatArena = "竞技场";
 
     public static IReadOnlyList<GmCommand> All { get; } =
     [
@@ -95,6 +96,13 @@ public static class CommandCatalog
 
         new("show-users", "列出全部用户", "输出数据库中的所有用户", CatAccount, false, []),
 
+        // ───────────────────────── 竞技场 ─────────────────────────
+        new("arena-final-settle", "模拟冠军决赛", "立即模拟当前用户的冠军竞技场总决赛并生成战报", CatArena, true, [],
+            Note: "服务端别名 final-settle"),
+
+        new("arena-final-reset", "重置冠军决赛", "清除冠军竞技场总决赛战报，回到未开战状态", CatArena, true, [],
+            Dangerous: true, Note: "服务端别名 final-reset"),
+
         // ───────────────────────── 系统 ─────────────────────────
         new("reload-db", "重载数据库", "让服务端从 db.json 重新载入（改存档后必执行）", CatSystem, false, []),
 
@@ -106,12 +114,16 @@ public static class CommandCatalog
         new("help", "查看命令帮助", "输出服务端命令说明", CatSystem, false,
             [new(0, "commandName", "命令名", "留空列出全部", Optional: true)]),
 
+        new("add-locale", "导入本地化文件", "把已解密的 Locale_*.lsc 目录加入服务端本地化表", CatSystem, false,
+            [new(0, "localedir", "目录", "含已解密 Locale_*.lsc 的文件夹")],
+            Note: "服务端从该目录读取活动/Boss 等名称翻译"),
+
         new("exit", "关闭服务端控制台", "退出服务端 CLI（可能影响正在运行的服务）", CatSystem, false, [],
             Dangerous: true),
     ];
 
     public static IReadOnlyList<string> Categories { get; } =
-        [CatItem, CatChar, CatStage, CatMail, CatAccount, CatSystem];
+        [CatItem, CatChar, CatStage, CatMail, CatArena, CatAccount, CatSystem];
 
     public static GmCommand? Find(string name) =>
         All.FirstOrDefault(c => c.Name.Equals(name, StringComparison.OrdinalIgnoreCase));

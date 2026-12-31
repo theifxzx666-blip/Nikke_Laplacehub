@@ -251,7 +251,7 @@ public static class EnvController
         //
         // cloud → 真 CDN 这一条要单独算：缺了它 host 区块看着全绿，客户端照样弹「系统错误」
         // （2026-12-13 另一台机器：13 条 lobby 全指本机、服务端全 200，卡在 pck 清单 500）。
-        var cdn = CloudCdn.Resolve(cfg, log);
+        var cdn = CloudCdn.Resolve(cfg, log, progress: progress);
 
         // 代理模式：hosts 里本来就不写 cloud 行（写了会让代理失效），
         // 所以「CdnOk 为假」在这里是预期状态，不能当成「需要修」。
@@ -265,6 +265,8 @@ public static class EnvController
 
         if (envReady && (!startClient || launcherRunning))
         {
+            if (startClient && cfg.AceHookEnabled)
+                AceBypass.Arm(cfg, log);
             log(startClient
                 ? "私服已在运行（服务与启动器都在），未做改动"
                 : "私服服务已在运行，未做改动");
@@ -302,6 +304,10 @@ public static class EnvController
                 "两种修法：\r\n" +
                 "① 服务端目录里应该有同款 sodium.dll（服务端包 r2 起内置），把 EpinelPS 路径指对再来一次；\r\n" +
                 "② 或到「版本更新 → 一键打补丁」，它会自动从服务端目录取并覆盖。");
+
+        // 竞技场 Hook 的 PatchSession 按 LocalLow 找补丁库；启动前保证它指向真实资源目录。
+        var lowLink = ClientResourceState.EnsureLocalLowLink(cfg);
+        log("  " + lowLink.Message);
 
         var todo = new List<string>();
         if (!s.HostsBlock) todo.Add("hosts");
@@ -361,10 +367,13 @@ public static class EnvController
                 : captureOutput
                     ? $"  服务已启动 PID {pid}，输出接入工作台"
                     : $"  服务已启动 PID {pid}（独立控制台窗口，输出不接入「服务端日志」面板）");
-            var wait = ServerRunner.WaitPortOrExit(cfg, cfg.ServerReadyTimeoutSec);
+            var wait = ServerRunner.WaitPortOrExit(cfg, cfg.ServerReadyTimeoutSec, processId: pid);
             if (wait == ServerWaitResult.Exited)
             {
-                var code = ServerHost.Shared.LastExitCode;
+                // LastExitCode 只属于 ServerHost 自己拉起/接管的那一个进程；
+                // 独立控制台窗口启动/复用的外部进程不能拿旧退出码来报错。
+                var host = ServerHost.Shared;
+                var code = host.Pid == pid ? host.LastExitCode : null;
                 var tail = ServerRunner.TailServerOutput(6);
                 throw new EnvException(
                     $"服务端启动后立即退出（exit {code?.ToString() ?? "?"}），{cfg.ServerPort} 端口没有监听。" +
@@ -386,6 +395,8 @@ public static class EnvController
 
         if (startClient)
         {
+            if (cfg.AceHookEnabled)
+                AceBypass.Arm(cfg, log);
             ServerRunner.StartClient(cfg, official: false);
             log("已打开私服启动器");
 
@@ -444,7 +455,9 @@ public static class EnvController
         // 其余情况（用户已有 OfficialPins / UsbEAm 等，且没有私服残留）一律不碰，
         // 不要替用户改他已经调好的环境。
         var planStale = !s.HostsBlock && s.OfficialLobby > 0 && HostsManager.IsOfficialPlanStale(cfg.HostPlanCacheHours);
-        var needHosts = s.HostsBlock || s.OfficialLobby == 0 || planStale || forceSpeedPick;
+        // 旧版官方区块（只有网关/CDN，缺主域名/账号/论坛）按新方案重写一次
+        var schemaStale = !s.HostsBlock && HostsManager.IsOfficialSchemaStale();
+        var needHosts = s.HostsBlock || s.OfficialLobby == 0 || planStale || schemaStale || forceSpeedPick;
 
         // 提前判权限：没提权又非改 hosts 不可时，先给结论，别把服务端停了才发现写不进去。
         // 2026-12-12 反馈里那句「Access to the path '...\hosts' is denied.」就是缺这一道。
@@ -478,12 +491,12 @@ public static class EnvController
                 // 实测两个候选的延迟差 100 ms、吞吐差 8 倍（2026-12-13）。
                 if (planStale)
                     log($"  上次选优已超过 {cfg.HostPlanCacheHours} 小时，重新实测线路（每 {cfg.HostPlanCacheHours} 小时一次，平时启动零等待）");
+                if (schemaStale)
+                    log("  官方 hosts 方案为旧版（仅网关/CDN），按新方案重测主域名/账号/论坛域名并重写");
                 if (forceSpeedPick)
                     log("  已勾选「启动前测速」：本次启动强制重新实测线路");
                 log("  按本机网络挑选官方节点（延迟 + 证书 + 吞吐）…");
-                var targets = HostCatalog.IntlTargets
-                    .Where(t => t.Role is HostCatalog.RoleGateway or HostCatalog.RoleCdn)
-                    .ToArray();
+                var targets = HostCatalog.IntlTargets.ToArray();
 
                 HostPlan? plan = null;
                 try { plan = HostPlanBuilder.Build(targets, cfg, log, withSpeed: true, allowCache: true, progress); }

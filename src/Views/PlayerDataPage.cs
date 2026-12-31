@@ -29,28 +29,45 @@ public sealed class PlayerDataPage : UserControl
     readonly StackPanel _currencyRows = new();
     readonly Dictionary<string, TextBox> _currencyInputs = new();
 
+    // 单角色养成块
+    readonly TextBox _charSearch = NumBox(200);
+    readonly ComboBox _charList = new() { Width = 420, Height = 32, VerticalContentAlignment = VerticalAlignment.Center };
+    readonly TextBox _charLevel = NumBox(90);
+    readonly TextBox _charUlt = NumBox(80);
+    readonly TextBox _charSkill1 = NumBox(80);
+    readonly TextBox _charSkill2 = NumBox(80);
+    readonly ComboBox _charGrade = new() { Height = 32, VerticalContentAlignment = VerticalAlignment.Center };
+    readonly TextBox _charBond = NumBox(80);
+    readonly TextBlock _charSummary = new() { FontSize = UiMetrics.F12, Opacity = 0.85, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
+    readonly TextBlock _charState = new() { FontSize = UiMetrics.F12, Opacity = 0.75, VerticalAlignment = VerticalAlignment.Center };
+    List<CharacterSnapshot> _chars = new();
+    NameDb? _names;
+    CharacterSnapshot? _charSel;
+    long _charCsn;
+    bool _charLoading;
+
     PlayerSnapshot? _snap;
     bool _loading;
 
     public PlayerDataPage()
     {
         var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-        var stack = new StackPanel { Margin = new Thickness(24, 20, 24, 18) };
+        var stack = new StackPanel { Margin = (Thickness)Application.Current.FindResource("PagePadding") };
 
         // ── 标题 ──
         var head = new Grid { Margin = new Thickness(0, 0, 0, 12) };
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var titles = new StackPanel();
-        titles.Children.Add(new TextBlock { Text = "玩家数据管理", FontSize = UiMetrics.F22, FontWeight = FontWeights.SemiBold });
+        titles.Children.Add(new TextBlock { Text = "玩家数据管理", Style = (Style)Application.Current.FindResource("LhH1") });
         titles.Children.Add(new TextBlock
         {
-            Text = "改的是本地存档（EpinelPS\\db.json）。每次写入前自动备份到 _gm-backup；写完后客户端重登才会读到新值。",
+            Text = "保存前自动备份存档。修改后请重新登录游戏。",
             FontSize = UiMetrics.F12, Opacity = 0.86, Margin = new Thickness(0, 5, 0, 0), TextWrapping = TextWrapping.Wrap
         });
         head.Children.Add(titles);
 
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var actions = new WrapPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         actions.Children.Add(new TextBlock { Text = "目标账号", FontSize = UiMetrics.F12, Opacity = 0.86, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) });
         _users.DisplayMemberPath = "Display";
         _users.SelectionChanged += (_, _) => { if (!_loading) Load(_selectedId); };
@@ -90,6 +107,70 @@ public sealed class PlayerDataPage : UserControl
         row1.Children.Add(_state);
         p1.Children.Add(row1);
         stack.Children.Add(card1);
+
+        // ── 块 2：单角色养成 ──
+        var cardChar = Card();
+        var pChar = (StackPanel)cardChar.Child;
+        pChar.Children.Add(SectionTitle("单角色养成"));
+        pChar.Children.Add(new TextBlock
+        {
+            Text = "选一个角色单独改等级 / 技能 / 核心突破 / 好感，不影响其它角色（服务端只有全角色指令，这里直接改存档并由服务端重载）。写入前自动备份。",
+            FontSize = UiMetrics.F11, Opacity = 0.78, Margin = new Thickness(0, 6, 0, 0), TextWrapping = TextWrapping.Wrap
+        });
+
+        var charPick = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 10, 0, 0) };
+        charPick.Children.Add(new TextBlock { Text = "搜索", FontSize = UiMetrics.F12, Opacity = 0.86, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) });
+        _charSearch.ToolTip = "按角色名（中/英）、Tid、NameCode 或 Csn 过滤";
+        _charSearch.TextChanged += (_, _) => { if (!_charLoading) RebuildCharList(_charCsn); };
+        charPick.Children.Add(_charSearch);
+        charPick.Children.Add(new TextBlock { Text = "角色", FontSize = UiMetrics.F12, Opacity = 0.86, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 8, 0) });
+        _charList.DisplayMemberPath = "Display";
+        _charList.SelectionChanged += (_, _) => { if (!_charLoading) ShowSelectedCharacter(); };
+        charPick.Children.Add(_charList);
+        var charRefresh = SmallButton("刷新角色", false);
+        charRefresh.Margin = new Thickness(8, 0, 0, 0);
+        charRefresh.Click += (_, _) =>
+        {
+            _names = null;   // 名称字典也重读，便于排查
+            if (_snap is not null) LoadCharacters();
+        };
+        charPick.Children.Add(charRefresh);
+        pChar.Children.Add(charPick);
+
+        _charSummary.Margin = new Thickness(0, 8, 0, 0);
+        _charSummary.Text = "尚未选择角色";
+        pChar.Children.Add(_charSummary);
+
+        var g2 = new Grid { Margin = new Thickness(0, 10, 0, 6) };
+        for (var i = 0; i < 6; i++) g2.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        g2.ColumnDefinitions[4].Width = new GridLength(1.4, GridUnitType.Star);   // 「突破 10（Grade 11）」比数字框长
+        Field(g2, 0, "等级（1–999）", _charLevel);
+        Field(g2, 1, "爆裂技能（1–10）", _charUlt);
+        Field(g2, 2, "技能 1（1–10）", _charSkill1);
+        Field(g2, 3, "技能 2（1–10）", _charSkill2);
+        var gradePanel = new StackPanel { Margin = new Thickness(0, 0, 12, 0) };
+        gradePanel.Children.Add(new TextBlock { Text = "核心突破（联动 Tid / Grade）", FontSize = UiMetrics.F11, Opacity = 0.8, Margin = new Thickness(0, 0, 0, 4) });
+        _charGrade.HorizontalAlignment = HorizontalAlignment.Stretch;
+        _charGrade.SelectionChanged += (_, _) => { if (!_charLoading) UpdateBondHint(); };
+        gradePanel.Children.Add(_charGrade);
+        Grid.SetColumn(gradePanel, 4);
+        g2.Children.Add(gradePanel);
+        Field(g2, 5, "好感等级（上限随突破）", _charBond);
+        pChar.Children.Add(g2);
+
+        var charRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0) };
+        var saveChar = SmallButton("保存该角色", true);
+        saveChar.Click += async (_, _) => await SaveCharacterAsync();
+        charRow.Children.Add(saveChar);
+        var fillMax = SmallButton("填入拉满值", false);
+        fillMax.Margin = new Thickness(8, 0, 0, 0);
+        fillMax.ToolTip = "只填输入框，不写盘；确认后再点「保存该角色」";
+        fillMax.Click += (_, _) => FillCharacterMax();
+        charRow.Children.Add(fillMax);
+        _charState.Margin = new Thickness(12, 0, 0, 0);
+        charRow.Children.Add(_charState);
+        pChar.Children.Add(charRow);
+        stack.Children.Add(cardChar);
 
         // ── 块 2：主线进度 ──
         var card2 = Card();
@@ -242,6 +323,7 @@ public sealed class PlayerDataPage : UserControl
 
     void Load(ulong userId)
     {
+        if (_selectedId != userId) _charCsn = 0;
         _selectedId = userId;
         var snap = PlayerSave.Read(_cfg, userId, out var error);
         if (snap is null)
@@ -262,7 +344,227 @@ public sealed class PlayerDataPage : UserControl
         _stage.Text = s.ToString();
 
         BuildCurrencyRows(snap);
+        LoadCharacters();
         _state.Text = $"已读取 · {DateTime.Now:HH:mm:ss}";
+    }
+
+    // ───────────────────────── 单角色养成 ─────────────────────────
+
+    sealed class CharacterItem
+    {
+        public CharacterSnapshot Snapshot { get; init; } = null!;
+        public string Display { get; init; } = "";
+    }
+
+    sealed class GradeItem
+    {
+        public int GradeCoreId { get; init; }
+        public string Display { get; init; } = "";
+        public override string ToString() => Display;
+    }
+
+    static string GradeShort(int grade) => grade switch
+    {
+        >= 1 and <= 11 => (grade - 1).ToString(),
+        >= 101 and <= 103 => (grade - 101).ToString(),
+        _ => grade.ToString()
+    };
+
+    string CharName(CharacterSnapshot c)
+    {
+        var (zh, en) = _names?.CharacterByTid(c.Tid) ?? ("", "");
+        if (!string.IsNullOrWhiteSpace(zh)) return zh;
+        if (!string.IsNullOrWhiteSpace(en)) return en;
+        return $"Tid {c.Tid}";
+    }
+
+    void LoadCharacters()
+    {
+        if (_snap is null) return;
+        try { _names ??= NameDb.Load(); }
+        catch (Exception ex)
+        {
+            AppServices.Log.Warn("名称字典载入失败：" + ex.Message);
+            _names = null;
+        }
+
+        _chars = PlayerSave.ReadCharacters(_cfg, _snap.Id, out _);
+        RebuildCharList(_charCsn);
+    }
+
+    void RebuildCharList(long preferCsn)
+    {
+        _charLoading = true;
+        var q = _charSearch.Text.Trim();
+        _charList.Items.Clear();
+        CharacterItem? select = null;
+        foreach (var c in _chars)
+        {
+            var name = CharName(c);
+            var display = $"{c.Rarity} {name} · Lv{c.Level} · 技能 {c.Skill1Lvl}/{c.Skill2Lvl}/{c.UltimateLevel} · 突破 {GradeShort(c.Grade)} · 好感 {c.BondLv?.ToString() ?? "-"}";
+            var match = q.Length == 0
+                        || name.Contains(q, StringComparison.OrdinalIgnoreCase)
+                        || display.Contains(q, StringComparison.OrdinalIgnoreCase)
+                        || c.Tid.ToString().Contains(q, StringComparison.Ordinal)
+                        || c.Csn.ToString().Contains(q, StringComparison.Ordinal)
+                        || c.NameCode.ToString().Contains(q, StringComparison.Ordinal);
+            if (!match) continue;
+
+            var item = new CharacterItem { Snapshot = c, Display = display };
+            _charList.Items.Add(item);
+            if (c.Csn == preferCsn) select = item;
+        }
+
+        if (select is null && _charList.Items.Count > 0) select = (CharacterItem)_charList.Items[0];
+        _charList.SelectedItem = select;
+        _charLoading = false;
+
+        if (select is null)
+        {
+            _charSel = null;
+            _charSummary.Text = _chars.Count == 0 ? "存档里没有角色" : $"没有匹配「{q}」的角色";
+            ClearCharacterInputs();
+            return;
+        }
+        ShowSelectedCharacter();
+    }
+
+    void ClearCharacterInputs()
+    {
+        _charLoading = true;
+        _charGrade.Items.Clear();
+        _charLoading = false;
+        _charLevel.Text = "";
+        _charUlt.Text = "";
+        _charSkill1.Text = "";
+        _charSkill2.Text = "";
+        _charBond.Text = "";
+    }
+
+    int SelectedGrade(CharacterSnapshot c) => _charGrade.SelectedItem is GradeItem g ? g.GradeCoreId : c.Grade;
+
+    void UpdateBondHint()
+    {
+        if (_charSel is null) return;
+        var cap = CharacterProgression.BondCap(_charSel, SelectedGrade(_charSel));
+        _charBond.ToolTip = $"好感上限 {cap}（当前突破档；满 3 星 SSR 为 30，朝圣者 / 超规格为 40）";
+    }
+
+    void ShowSelectedCharacter()
+    {
+        if (_charList.SelectedItem is not CharacterItem item) return;
+        var c = item.Snapshot;
+        _charSel = c;
+        _charCsn = c.Csn;
+
+        var profile = CharacterBook.ProfileForTid(c.Tid) ?? CharacterBook.ProfileForNameCode(c.NameCode);
+        _charSummary.Text = $"{c.Rarity} {CharName(c)} · Tid {c.Tid} · NameCode {c.NameCode} · Csn {c.Csn}"
+                            + (profile is null ? "（未在 155 角色表登记，突破不可改）" : $"（可选突破档 {profile.Variants.Count} 个）");
+
+        _charLoading = true;
+        _charLevel.Text = c.Level.ToString();
+        _charUlt.Text = c.UltimateLevel.ToString();
+        _charSkill1.Text = c.Skill1Lvl.ToString();
+        _charSkill2.Text = c.Skill2Lvl.ToString();
+        _charGrade.Items.Clear();
+        if (profile is not null && profile.Variants.Count > 0)
+        {
+            GradeItem? pick = null;
+            foreach (var v in profile.Variants)
+            {
+                var gi = new GradeItem { GradeCoreId = v.GradeCoreId, Display = CharacterBook.VariantLabel(v, profile.Variants.Count) };
+                _charGrade.Items.Add(gi);
+                if (v.GradeCoreId == c.Grade) pick = gi;
+            }
+            _charGrade.SelectedItem = pick ?? _charGrade.Items[0];
+            _charGrade.IsEnabled = profile.Variants.Count > 1;
+        }
+        else
+        {
+            _charGrade.Items.Add(new GradeItem { GradeCoreId = c.Grade, Display = $"Grade {c.Grade}（不可选）" });
+            _charGrade.SelectedIndex = 0;
+            _charGrade.IsEnabled = false;
+        }
+        _charLoading = false;
+        UpdateBondHint();
+        _charBond.Text = (c.BondLv ?? 0).ToString();
+        _charState.Text = "";
+    }
+
+    void FillCharacterMax()
+    {
+        if (_charSel is null) return;
+        _charLevel.Text = CharacterProgression.MaxLevel.ToString();
+        _charUlt.Text = CharacterProgression.MaxSkill.ToString();
+        _charSkill1.Text = CharacterProgression.MaxSkill.ToString();
+        _charSkill2.Text = CharacterProgression.MaxSkill.ToString();
+        if (_charGrade.Items.Count > 0) _charGrade.SelectedIndex = _charGrade.Items.Count - 1;
+        var cap = CharacterProgression.BondCap(_charSel, SelectedGrade(_charSel));
+        _charBond.Text = cap.ToString();
+        UpdateBondHint();
+        _charState.Text = "已填入该角色上限值（尚未写盘）";
+    }
+
+    async Task SaveCharacterAsync()
+    {
+        if (_snap is null || _charSel is null) return;
+        var cur = _charSel;
+        if (!int.TryParse(_charLevel.Text.Trim(), out var level) ||
+            !int.TryParse(_charUlt.Text.Trim(), out var ult) ||
+            !int.TryParse(_charSkill1.Text.Trim(), out var s1) ||
+            !int.TryParse(_charSkill2.Text.Trim(), out var s2) ||
+            !int.TryParse(_charBond.Text.Trim(), out var bond))
+        {
+            _charState.Text = "等级 / 技能 / 好感都要填整数";
+            AppServices.Log.Warn(_charState.Text, "GM-1003", "invalid input");
+            return;
+        }
+
+        var (okRule, err, edit) = CharacterProgression.Resolve(cur, level, ult, s1, s2, SelectedGrade(cur), bond);
+        if (!okRule || edit is null)
+        {
+            _charState.Text = err;
+            AppServices.Log.Warn(err, "GM-1003", "invalid input");
+            return;
+        }
+        if (edit.SameAs(cur))
+        {
+            _charState.Text = "没有改动";
+            return;
+        }
+
+        var (ok, msg) = PlayerSave.UpdateCharacter(_cfg, _snap.Id, cur.Csn, edit);
+        if (!ok)
+        {
+            _charState.Text = msg;
+            AppServices.Log.Error(msg, "GM-1002", "character save write failed");
+            OpLog.Add("修改角色养成", false, msg);
+            return;
+        }
+
+        // 服务端把内存里的旧用户整份写回 db.json，必须 reload-db 让它读新文件（顺序在重登之前）
+        string reloadNote;
+        if (AppServices.Session.IsLoggedIn)
+        {
+            try
+            {
+                var reloaded = await AppServices.Session.RunAsync("reload-db", needsUser: false);
+                reloadNote = reloaded ? "，服务端已重载" : "，但 reload-db 失败（重启服务端后生效）";
+            }
+            catch (Exception ex)
+            {
+                reloadNote = "，reload-db 异常：" + ex.Message;
+            }
+        }
+        else
+        {
+            reloadNote = "（未连接 GM：服务端未重载，请重连 GM 后再保存一次或重启服务端）";
+        }
+
+        var name = CharName(cur);
+        var message = $"已写入 {name}：Lv{edit.Level} · 技能 {edit.Skill1Lvl}/{edit.Skill2Lvl}/{edit.UltimateLevel} · 突破 Grade {edit.Grade} · 好感 {edit.BondLv?.ToString() ?? "-"}（备份 {msg}{reloadNote}）";
+        await FinishAsync(true, message, "修改角色养成");
+        _charState.Text = message;
     }
 
     void BuildCurrencyRows(PlayerSnapshot snap)

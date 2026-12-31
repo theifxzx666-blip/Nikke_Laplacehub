@@ -67,6 +67,18 @@ public sealed class ArchiveModule : IFeatureModule
     public FrameworkElement CreateView() => new ArchiveView();
 }
 
+/// <summary>ACE 处理：私服启动时去除 ACE（进程内注入，不改磁盘文件）。</summary>
+public sealed class AceModule : IFeatureModule
+{
+    public string Id => "ace";
+    public string Title => "ACE 处理";
+    public SymbolRegular Icon => SymbolRegular.ShieldCheckmark24;
+    public int Order => 60;
+    public bool RequiresLogin => false;
+
+    public FrameworkElement CreateView() => new AcePage();
+}
+
 public sealed class SettingsModule : IFeatureModule
 {
     public string Id => "settings";

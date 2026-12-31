@@ -63,6 +63,8 @@ public sealed class EventBannerRow : INotifyPropertyChanged
 
     /// <summary>活动类型的中文名；没收录的保留英文枚举名。</summary>
     public string TypeText => EventTypeNames.Get(SystemTypeName);
+    public bool InitiallyEnabled { get; init; }
+    public string Summary => !CanEnable ? "关联或类型待核对" : "暂无简介";
 
     /// <summary>活动列显示文本：有像样的名字就用名字，否则用代号。</summary>
     public string Display => !LooksMeaningful(Name) ? Code : Name;
@@ -100,6 +102,8 @@ public sealed class EventBannerRow : INotifyPropertyChanged
     }
 
     /// <summary>活动列：代号优先，有像样中文名才显示名字。</summary>
+    public bool Linked { get; init; }
+    public bool CanEnable => Id > 0 && EventId > 0 && Linked && EventTypeNames.Known(SystemTypeName);
     public string Title => Display;
 
     /// <summary>Banner 列。</summary>
@@ -150,16 +154,53 @@ public static class EventTypeNames
         ["BoxGachaEvent"] = "盒式抽卡",
         ["DiceEvent"] = "骰子活动",
         ["BBQTycoon"] = "烤肉大亨",
+        ["CE002MiniGame"] = "CE002 小游戏",
         ["TriggerMissionEventReward"] = "任务奖励触发",
         ["ArenaRookieGroupShuffle"] = "新人竞技场分组",
         ["ArenaSpecialGroupShuffle"] = "特殊竞技场分组",
         ["NKSMiniGame"] = "NKS 小游戏",
         ["DatingSimulator"] = "恋爱模拟",
         ["DessertRush"] = "甜点冲刺",
+        ["CE003MiniGame"] = "CE003 小游戏",
         ["TowerDefense"] = "塔防",
+        ["EventPlaySoda"] = "汽水小游戏",
         ["IslandAdventure"] = "海岛冒险",
-        ["MVGMiniGame"] = "MVG 小游戏"
+        ["MiniGameDD"] = "DD 小游戏",
+        ["CE004MiniGame"] = "CE004 小游戏",
+        ["MVGMiniGame"] = "MVG 小游戏",
+        ["DragonDungeonRunMiniGame"] = "龙之地下城小游戏",
+        ["NewPlayerLottery"] = "新手抽奖",
+        ["PirateCafe"] = "海盗咖啡厅",
+        ["CEEvaMiniGame"] = "EVA 联动小游戏",
+        ["BubbleMarchMiniGame"] = "泡泡行军小游戏",
+        ["CE006BossChallengeMiniGame"] = "CE006 BOSS 挑战小游戏",
+        ["SupportCharacterEvent"] = "助战角色活动",
+        ["GachaBoard"] = "抽卡棋盘",
+        ["FreeRewardPass"] = "免费奖励通行证",
+        ["GachaPayback"] = "抽卡返利",
+        ["FieldCollectEvent"] = "野外采集活动",
+        ["MiniGameBTG"] = "BTG 小游戏",
+        ["RopeRunningMiniGame"] = "跳绳小游戏",
+        ["RebuildEdenMiniGame"] = "重建伊甸小游戏",
+        ["CE007MiniGame"] = "CE007 小游戏",
+        ["AZXAppleMiniGame"] = "AZX 苹果小游戏",
+        ["TicketGachaEvent"] = "票券抽卡",
+        ["ScenarioChoice"] = "剧情选择",
+        ["CE008LycorisMiniGame"] = "CE008 Lycoris 小游戏",
+        ["ItabagEvent"] = "痛包活动",
+        ["InAppShopPurchasePointEvent"] = "内购积分活动",
+        ["FARMiniGame"] = "FAR 小游戏",
+        ["IslandBreakerMiniGame"] = "海岛破坏者小游戏",
+        ["CE009MiniGame"] = "CE009 小游戏",
+        ["TrailMarkerEvent"] = "轨迹标记活动",
+        ["EventPunchMiniGame"] = "拳击小游戏",
+        ["EventTextAdvPlus"] = "文字冒险+",
+        ["ComeBackUserEventEmpty"] = "回归活动（空）",
+        ["DiceTrack"] = "骰子轨道",
+        ["ComeBackUserEvent2"] = "回归活动 2"
     };
+
+    public static bool Known(string name) => !string.IsNullOrEmpty(name) && Map.ContainsKey(name) && Get(name) != "—";
 
     public static string Get(string? enumName)
     {
@@ -182,8 +223,12 @@ public sealed class EventItemRow : INotifyPropertyChanged
     public bool CoveredByBanner { get; init; }
 
     public string TypeText => EventTypeNames.Get(SystemTypeName);
+    public bool InitiallyEnabled { get; init; }
+    public string Summary => !CanEnable ? "关联或类型待核对" : "暂无简介";
 
     /// <summary>活动列：代号 → 像样的中文名 → 「活动 Id」。</summary>
+    public bool CanEnable => Id > 0 && Linked && EventTypeNames.Known(SystemTypeName);
+    public bool Linked { get; init; } = true;
     public string Title
     {
         get
@@ -195,7 +240,7 @@ public sealed class EventItemRow : INotifyPropertyChanged
             if (Resource.Length > 0 && !nameOk) return Resource;
             if (nameOk) return Name;
             if (Resource.Length > 0) return Resource;
-            return $"活动 {Id}";
+            return "未命名活动";
         }
     }
 

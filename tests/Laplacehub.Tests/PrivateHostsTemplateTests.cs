@@ -336,3 +336,126 @@ public class ClientResourceStateTests
         finally { Directory.Delete(dir, true); }
     }
 }
+
+
+/// <summary>
+/// 2026-12-31 官服路径实测：hosts 里历史残留的 <c>127.0.0.1 *-lobby</c> 被 Unshadow 还原成生效行后，
+/// CountLiveLobby 把它算成「已有 6 条官方入口」，EnableOfficialCore 走沿用分支直接丢弃测速结果，
+/// lobby/match 继续指回环。这组测试锁住三件事：
+///   ① 回环/黑洞 IP 的 lobby 行不算「可用的官方入口」；
+///   ② 切官服前把这类回环官方域名行重新压回注释，不留在文件里顶掉实测 IP；
+///   ③ 真公网 IP 的官方入口与用户自有域名不被误伤。
+/// </summary>
+public class OfficialHostsLoopbackTests
+{
+    static List<string> LegacyLoopbackLines() => new()
+    {
+        "127.0.0.1\tglobal-lobby.nikke-kr.com",
+        "127.0.0.1\tjp-lobby.nikke-kr.com",
+        "127.0.0.1\tglobal-match.nikke-kr.com",
+        "0.0.0.0\tcloud.nikke-kr.com",
+    };
+
+    [Fact]
+    public void CountLiveLobby_IgnoresLoopbackAndBlackhole()
+    {
+        Assert.Equal(0, HostsManager.CountLiveLobby(LegacyLoopbackLines()));
+        Assert.Null(HostsManager.FindLobbyIp(LegacyLoopbackLines()));
+    }
+
+    [Fact]
+    public void CountLiveLobby_CountsUsablePublicIp()
+    {
+        var lines = new List<string>
+        {
+            "127.0.0.1\tglobal-lobby.nikke-kr.com",
+            "43.169.55.10\tglobal-lobby.nikke-kr.com",
+            "43.174.250.69\tjp-lobby.nikke-kr.com",
+        };
+        Assert.Equal(2, HostsManager.CountLiveLobby(lines));
+        Assert.Equal("43.169.55.10", HostsManager.FindLobbyIp(lines));
+    }
+
+    [Fact]
+    public void ShadowLoopbackOfficial_CommentsLoopbackOfficialDomainsOnly()
+    {
+        var lines = LegacyLoopbackLines();
+        lines.Add("43.169.55.10\tglobal-lobby.nikke-kr.com");
+        lines.Add("127.0.0.1\tmy-own.example.com");
+        lines.Add("# 127.0.0.1\tus-lobby.nikke-kr.com");
+
+        var n = HostsManager.ShadowLoopbackOfficial(lines);
+
+        Assert.Equal(4, n);
+        Assert.StartsWith(HostsManager.ShadowPrefix, lines[0]);
+        Assert.Contains("global-lobby.nikke-kr.com", lines[0]);
+        Assert.StartsWith(HostsManager.ShadowPrefix, lines[2]);
+        Assert.StartsWith(HostsManager.ShadowPrefix, lines[3]);
+        // 真公网 IP 的官方入口、用户自有域名、本来已注释的行都不动
+        Assert.Equal("43.169.55.10\tglobal-lobby.nikke-kr.com", lines[4]);
+        Assert.Equal("127.0.0.1\tmy-own.example.com", lines[5]);
+        Assert.Equal("# 127.0.0.1\tus-lobby.nikke-kr.com", lines[6]);
+        Assert.Equal(1, HostsManager.CountLiveLobby(lines));
+    }
+
+    [Fact]
+    public void ShadowLoopbackOfficial_IsIdempotent()
+    {
+        var lines = LegacyLoopbackLines();
+        Assert.Equal(4, HostsManager.ShadowLoopbackOfficial(lines));
+        Assert.Equal(0, HostsManager.ShadowLoopbackOfficial(lines));
+    }
+
+    [Fact]
+    public void ShadowLoopbackOfficial_MatchesCatalogGatewayDomains()
+    {
+        // 主域名 / 账号 / 论坛 / 网关：官方方案管理的全部域名，只要指向回环都要压回注释
+        var lines = new List<string>
+        {
+            "127.0.0.1\tcos-dev.nikke-kr.com",
+            "127.0.0.1\tsea-match.nikke-kr.com",
+            "127.0.0.1\tnikke-kr.com",
+            "127.0.0.1\tpass.levelinfinite.com",
+            "127.0.0.1\twww.blablalink.com",
+        };
+        Assert.Equal(5, HostsManager.ShadowLoopbackOfficial(lines));
+        Assert.All(lines, l => Assert.StartsWith(HostsManager.ShadowPrefix, l));
+    }
+
+    [Fact]
+    public void ShadowBlockedByPins_CommentsOldEntriesOfPinnedDomainsOnly()
+    {
+        var lines = new List<string>
+        {
+            "43.169.55.10\tglobal-match.nikke-kr.com",
+            "43.174.250.69\tglobal-lobby.nikke-kr.com",
+            "127.0.0.1\tmy-own.example.com",
+        };
+        var pins = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["global-match.nikke-kr.com"] = "43.174.250.69",
+            ["global-lobby.nikke-kr.com"] = "43.174.250.69",
+        };
+
+        Assert.Equal(2, HostsManager.ShadowBlockedByPins(lines, pins));
+        Assert.StartsWith(HostsManager.ShadowPrefix, lines[0]);
+        Assert.StartsWith(HostsManager.ShadowPrefix, lines[1]);
+        Assert.Equal("127.0.0.1\tmy-own.example.com", lines[2]);
+        Assert.Equal(0, HostsManager.ShadowBlockedByPins(lines, pins));
+    }
+
+    [Fact]
+    public void ParseOfficialRows_ReadsWrittenRows()
+    {
+        var block = HostsManager.BuildOfficialBlock(
+            new[] { "jp-lobby.nikke-kr.com", "nikke-kr.com", "pass.levelinfinite.com" },
+            d => d == "nikke-kr.com" ? "43.174.12.42" : d == "jp-lobby.nikke-kr.com" ? "43.174.250.69" : "43.174.53.130");
+
+        var rows = HostsManager.ParseOfficialRows(block);
+
+        Assert.Equal(3, rows.Count);
+        Assert.Equal("43.174.12.42", rows["nikke-kr.com"]);
+        Assert.Equal("43.174.53.130", rows["pass.levelinfinite.com"]);
+        Assert.Equal("43.174.250.69", rows["jp-lobby.nikke-kr.com"]);
+    }
+}

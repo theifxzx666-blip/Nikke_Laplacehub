@@ -16,11 +16,11 @@ public sealed partial class UpdatePage
         AppServices.Dialog.Info(Window.GetWindow(this), "服务端程序", err is null ? $"文件完整，版本 {ver}。\r\n默认账号 {account}" : "校验失败：" + err);
     }
 
-    async Task RunServerPackageAsync(string action)
+    async Task RunServerPackageAsync(string action, string? localZip = null)
     {
         if (_serverPkg?.Manifest is null) { await CheckServerAsync(); if (_serverPkg?.Manifest is null) return; }
         var m = _serverPkg!.Manifest!;
-        var msg = action == "update" ? $"把服务端程序更新到 {m.Version}？会先备份现有目录，db.json 不覆盖。" : $"安装/重装服务端程序到 {ServerPackageManager.Root(_cfg)}？会先备份现有目录，db.json 不覆盖。";
+        var msg = action == "feature" ? "应用服务端功能补丁会校验包内探针，然后停止并备份当前服务端。存档将保留，完成后请按需启动。继续？" : action == "update" ? $"把服务端程序更新到 {m.Version}？会先备份现有目录，db.json 不覆盖。" : $"安装/重装服务端程序到 {ServerPackageManager.Root(_cfg)}？会先备份现有目录，db.json 不覆盖。";
         if (!AppServices.Dialog.Confirm(Window.GetWindow(this), "服务端程序", msg)) return;
 
         if (!JobManager.TryStart(JobKind.Server, action == "update" ? "服务端程序 更新" : "服务端程序 安装", out var job))
@@ -56,8 +56,9 @@ public sealed partial class UpdatePage
                 {
                     if (_bottomLog is not null) _bottomLog.Text = $"[{code}] {message}";
                 });
-            }, job.Token);
+            }, job.Token, localZip, verifyFeatures: true);
             ServerCache.InvalidateProbe();
+            await CheckFeaturesAsync();
             await CheckServerAsync();
             AppServices.Dialog.Info(Window.GetWindow(this), "服务端程序", $"服务端程序已安装 {m.Version}。\r\n默认账号 {m.DefaultAccount}");
         }
@@ -68,6 +69,11 @@ public sealed partial class UpdatePage
         catch (Exception ex)
         {
             AppServices.Log.Error("服务端程序安装失败：" + ex.Message, "LOG-0200", "server install failed");
+            if (ex.Message.Contains("UPD-2100"))
+            {
+                AppServices.Dialog.Error(Window.GetWindow(this), "服务端包预检未通过", ex.Message);
+                return;
+            }
             ServerPackageManager.RestoreLatestBackup(_cfg);
             AppServices.Dialog.Error(Window.GetWindow(this), "服务端程序", "安装失败：" + ex.Message + "\r\n\r\n已尝试还原上一次服务端备份；若仍无法启动，可点「导入服务端文件…」。");
         }
@@ -177,7 +183,7 @@ public sealed partial class UpdatePage
             offline ? "离线模式已开启，未联网检查（本机状态仍按本地文件判定）。" : ServerConclusion(installed, managed, hasUpdate, pkg, local, upstream),
             ServerMeta());
 
-        var stats = AddSection("关键数据", "L2 · 判据");
+        var stats = AddSection("关键数据");
         var (patchText, patchDir) = LocalPatchSet();
         AddStats(stats,
             ("本机", local, true),
@@ -185,7 +191,7 @@ public sealed partial class UpdatePage
             ("静态缓存", CacheText(), false),
             ("补丁集", patchText, false));
 
-        var act = AddSection("操作", "≤1 主 + ≤2 描边 + 更多");
+        var act = AddSection("操作");
         var busy = TryBusy(Comp.Server, out var busyReason);
         string? hint = null;
         if (offline)
@@ -223,7 +229,7 @@ public sealed partial class UpdatePage
         }
         if (!busy && hint is not null) AddHint(act, hint);
 
-        var det = AddSection("详情", "L3 · 排查时才看");
+        var det = AddSection("详情");
         AddPathRow(det, _cfg.ServerDir,
             installed ? "" : "还没装服务端；「安装服务端」会装到设置里的工作目录",
             installed);

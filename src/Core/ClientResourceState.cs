@@ -42,6 +42,66 @@ public static class ClientResourceState
         return candidates.FirstOrDefault(Directory.Exists);
     }
 
+    /// <summary>
+    /// 竞技场 Hook 的 PatchSession 会按 Application.persistentDataPath 找
+    /// <c>com_proximabeta\NIKKE\com.shiftup.patch</c>；这里把它软链到真正的补丁库。
+    /// 只替换「空目录」或已指向同一目标的 junction，不碰用户已有实数据。
+    /// </summary>
+    public static (bool Ok, string Message) EnsureLocalLowLink(AppConfig cfg)
+    {
+        var store = StorePath(cfg);
+        if (string.IsNullOrWhiteSpace(store))
+            return (false, "未找到补丁库，跳过 LocalLow 软链");
+
+        var user = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (string.IsNullOrWhiteSpace(user))
+            return (false, "拿不到 UserProfile，跳过 LocalLow 软链");
+
+        var local = Path.Combine(user, "AppData", "LocalLow", "com_proximabeta", "NIKKE", "com.shiftup.patch");
+        try
+        {
+            var parent = Path.GetDirectoryName(local)!;
+            Directory.CreateDirectory(parent);
+            var di = new DirectoryInfo(local);
+            if (di.Exists)
+            {
+                if (di.LinkTarget is not null)
+                {
+                    if (string.Equals(Path.GetFullPath(di.LinkTarget).TrimEnd('\\'), Path.GetFullPath(store).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+                        return (true, "LocalLow 补丁库软链已就绪");
+                }
+                else if (Directory.EnumerateFileSystemEntries(local).Any())
+                {
+                    return (false, "LocalLow 补丁库目录非空且不是软链，未改动：" + local);
+                }
+                else
+                {
+                    Directory.Delete(local, recursive: false);
+                }
+            }
+
+            var psi = new System.Diagnostics.ProcessStartInfo("cmd.exe",
+                $"/c mklink /J \"{local}\" \"{store}\"")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                WorkingDirectory = parent
+            };
+            using var p = System.Diagnostics.Process.Start(psi);
+            if (p is null) return (false, "创建 LocalLow 软链失败：无法启动 mklink");
+            p.WaitForExit(5000);
+            if (!Directory.Exists(local))
+                return (false, "创建 LocalLow 软链失败：" + (p.StandardError.ReadToEnd().Trim()));
+            return (true, "已把 LocalLow 补丁库软链到真实资源目录");
+        }
+        catch (Exception ex)
+        {
+            return (false, "LocalLow 软链失败：" + ex.Message);
+        }
+    }
+
     public static State Probe(AppConfig cfg)
     {
         var path = StorePath(cfg);

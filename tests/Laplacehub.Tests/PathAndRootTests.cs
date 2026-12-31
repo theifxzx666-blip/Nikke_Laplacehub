@@ -260,3 +260,101 @@ public class PathProbeTests
         finally { Directory.Delete(root, true); }
     }
 }
+public class WorkspaceRegressionTests
+{
+    [Fact]
+    public void EmptyWorkspaceStaysEmpty()
+    {
+        using var tmp = new TempDir();
+        RootResolver.EnsureDirs(tmp.Path);
+        Assert.True(RootResolver.Validate(tmp.Path).Ok);
+        Assert.Empty(Directory.GetFileSystemEntries(tmp.Path));
+    }
+
+    [Fact]
+    public void PrivateClientAndServerHaveDifferentParents()
+    {
+        using var tmp = new TempDir();
+        tmp.MakeFile(@"NIKKE_Loacl\NIKKEG\sail_files\sail_version.dat");
+        tmp.MakeFile(@"EpinelPS\EpinelPS.exe");
+        var cfg = new AppConfig { Root = tmp.Path };
+        PathService.ResolveWorkspace(cfg);
+        Assert.Equal(@"NIKKE_Loacl\NIKKEG", cfg.ClientRel);
+        Assert.Equal("EpinelPS", cfg.ServerRel);
+        Assert.NotEqual(cfg.ClientRoot, cfg.OfficialRoot);
+    }
+
+    [Fact]
+    public void RejectWrongLocalPackage()
+    {
+        using var tmp = new TempDir();
+        var zip = tmp.MakeFile("wrong.zip");
+        Assert.Throws<InvalidDataException>(() =>
+            ClientManager.VerifyPatchArchive(zip, new ClientArtifact { Sha256 = new string('0', 64) }));
+    }
+
+    [Fact]
+    public void EmptyZipFailsEvenWhenDigestMatches()
+    {
+        using var tmp = new TempDir();
+        var path = Path.Combine(tmp.Path, "empty.zip");
+        using (System.IO.Compression.ZipFile.Open(path, System.IO.Compression.ZipArchiveMode.Create)) { }
+        var artifact = new ClientArtifact { Sha256 = SelfUpdateDownloader.Sha256File(path) };
+        Assert.Throws<InvalidDataException>(() => ClientManager.VerifyPatchArchive(path, artifact));
+    }
+
+    [Fact]
+    public void WorkspaceDialogAcceptsOnePath()
+    {
+        using var tmp = new TempDir();
+        Exception? failure = null;
+        var ui = new Thread(() =>
+        {
+            try
+            {
+                var app = new System.Windows.Application { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown };
+                var window = new Laplacehub.Views.FirstRunWindow(null);
+                var timeout = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(12) };
+                timeout.Tick += (_, _) => window.Close();
+                timeout.Start();
+                window.ContentRendered += (_, _) =>
+                {
+                    try
+                    {
+                        var elements = Descendants(window).ToList();
+                        var input = Assert.Single(elements.OfType<System.Windows.Controls.TextBox>());
+                        var next = elements.OfType<System.Windows.Controls.Button>().Single(b => b.IsDefault);
+                        Assert.True(next.TranslatePoint(new System.Windows.Point(0, next.ActualHeight), window).Y <= window.ActualHeight);
+                        input.Text = tmp.Path;
+                        next.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                    }
+                    catch (Exception ex) { failure = ex; window.Close(); }
+                };
+                var accepted = window.ShowDialog();
+                timeout.Stop();
+                app.Shutdown();
+                if (failure != null) return;
+                Assert.True(accepted);
+                Assert.Equal(tmp.Path, window.Root);
+                Assert.Equal(RootResolver.DefaultClientRel, window.ClientDir);
+                Assert.Equal(RootResolver.DefaultServerRel, window.ServerDir);
+                Assert.Empty(Directory.GetFileSystemEntries(tmp.Path));
+            }
+            catch (Exception ex) { failure = ex; }
+        });
+        ui.SetApartmentState(ApartmentState.STA);
+        ui.Start();
+        Assert.True(ui.Join(TimeSpan.FromSeconds(20)));
+        Assert.Null(failure);
+    }
+
+    static IEnumerable<System.Windows.DependencyObject> Descendants(System.Windows.DependencyObject node)
+    {
+        for (int i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(node); i++)
+        {
+            var child = System.Windows.Media.VisualTreeHelper.GetChild(node, i);
+            yield return child;
+            foreach (var nested in Descendants(child)) yield return nested;
+        }
+    }
+}

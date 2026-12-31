@@ -85,7 +85,7 @@ public static class ThemeService
 
         var res = Application.Current.Resources;
         res["GlassPanel"] = Brush(dark ? "#E61A1D24" : "#FAFFFFFF");
-        res["GlassStrong"] = Brush(dark ? "#F0242831" : "#F5F6F8");
+        res["GlassStrong"] = Brush(dark ? "#DA242831" : "#DDF5F6F8");
         res["GlassBorder"] = Brush(dark ? "#33FFFFFF" : "#E2E5EA");
         res["GlassHover"] = Brush(dark ? "#3DFFFFFF" : "#F0F2F5");
 
@@ -94,10 +94,10 @@ public static class ThemeService
 
         // 标题栏：深色保持透明（Mica/背景图透出更有质感）；浅色必须实色，
         // 否则暗色背景图会透到标题栏，把灰字全吞掉
-        res["TitleBarBg"] = Brush(dark ? "#00000000" : "#F7F8FA");
+        res["TitleBarBg"] = Brush(dark ? "#66131720" : "#82F7F8FA");
 
         // 卡片：浅色下用微灰底 + 实色描边，与白色面板拉开一层
-        res["CardBg"] = Brush(dark ? "#F0242831" : "#F4F6F9");
+        res["CardBg"] = Brush(dark ? "#DB242831" : "#E4F4F6F9");
         res["CardBorder"] = Brush(dark ? "#33FFFFFF" : "#E1E5EA");
 
         // 应用内弹窗（AppDialog / 标题卡）：深色是深玻璃，浅色是实白卡
@@ -114,8 +114,8 @@ public static class ThemeService
 
         // 文字三级。浅色下不再靠 Opacity 压次要文字——白底上二次衰减会直接糊掉
         res["TextPrimaryBrush"] = Brush(dark ? "#D6D9DE" : "#1B1E23");
-        res["TextSecondaryBrush"] = Brush(dark ? "#9AA1AA" : "#575E68");
-        res["TextTertiaryBrush"] = Brush(dark ? "#7C838C" : "#7D848E");
+        res["TextSecondaryBrush"] = Brush(dark ? "#B0B8C3" : "#434B56");
+        res["TextTertiaryBrush"] = Brush(dark ? "#9DA6B3" : "#596473");
 
         // 状态色：浅色下统一压暗，白底上才够对比
         res["StatusOkBrush"] = Brush(dark ? "#4CC878" : "#1A7F45");

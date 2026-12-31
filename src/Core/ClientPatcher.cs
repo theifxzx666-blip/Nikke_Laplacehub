@@ -1,6 +1,8 @@
 using System.IO;
 using System.Diagnostics;
+using System.Reflection;
 using System.Security.Cryptography;
+using System.Text;
 using Laplacehub.Services;
 
 namespace Laplacehub.Core;
@@ -23,6 +25,11 @@ public static class ClientPatcher
     /// <summary>客户端 sodium.dll 相对路径。</summary>
     const string SodiumRel = @"NIKKE\game\nikke_Data\Plugins\x86_64\sodium.dll";
 
+    /// <summary>代理 DLL 中嵌的竞技场类名，用来识别 Hook 版 sodium。</summary>
+    const string HookMarker = "ChampionArenaSimulatorRunner";
+    const string ProxyAsset = "sodium-hook-proxy.dll";
+    const string OrigAsset = "sodium-hook-orig.dll";
+
     public static string SodiumPath(AppConfig cfg) => Path.Combine(ClientManager.Root(cfg), SodiumRel);
 
     public static async Task<ClientPatchStatus> CheckAsync(AppConfig cfg, ClientManifest? manifest, CancellationToken ct)
@@ -34,6 +41,7 @@ public static class ClientPatcher
     /// <summary>
     /// 判据不看尺寸（不同构建会变），只看「文件里能不能找到服务端公钥这 32 字节」。
     /// 官方原版 libsodium 里没有这把公钥，命中 0 次；私服补丁版命中 1 次。
+    /// 竞技场 Hook 代理本身不含公钥，但它同目录/游戏根目录的 sodium_orig.dll 必须含公钥。
     /// </summary>
     public static bool IsSodiumPatched(string path)
     {
@@ -41,13 +49,60 @@ public static class ClientPatcher
         {
             if (!File.Exists(path)) return false;
             var want = Convert.FromBase64String(ServerPublicKeyBase64);
-            return Contains(File.ReadAllBytes(path), want);
+            var bytes = File.ReadAllBytes(path);
+            if (Contains(bytes, want)) return true;
+            return Contains(bytes, Encoding.ASCII.GetBytes(HookMarker)) && HasPairedOriginal(path);
         }
         catch (Exception ex)
         {
             LogService.Current?.Warn("读 sodium.dll 失败：" + ex.Message);
             return false;
         }
+    }
+
+    public static bool IsHookSodium(string path)
+    {
+        try
+        {
+            return File.Exists(path) &&
+                   Contains(File.ReadAllBytes(path), Encoding.ASCII.GetBytes(HookMarker));
+        }
+        catch { return false; }
+    }
+
+    static bool HasPairedOriginal(string sodiumPath)
+    {
+        try
+        {
+            var dir = Path.GetDirectoryName(sodiumPath);
+            if (string.IsNullOrWhiteSpace(dir)) return false;
+            var want = Convert.FromBase64String(ServerPublicKeyBase64);
+            var candidates = new List<string> { Path.Combine(dir, "sodium_orig.dll") };
+            var gameDir = Path.GetFullPath(Path.Combine(dir, "..", "..", ".."));
+            candidates.Add(Path.Combine(gameDir, "sodium_orig.dll"));
+            foreach (var c in candidates)
+            {
+                if (File.Exists(c) && Contains(File.ReadAllBytes(c), want)) return true;
+            }
+        }
+        catch (Exception ex)
+        {
+            LogService.Current?.Warn("读 sodium_orig.dll 失败：" + ex.Message);
+        }
+        return false;
+    }
+
+    static byte[]? ReadAssetBytes(string fileName)
+    {
+        var asm = Assembly.GetExecutingAssembly();
+        var name = asm.GetManifestResourceNames()
+            .FirstOrDefault(n => n.EndsWith("." + fileName, StringComparison.OrdinalIgnoreCase));
+        if (name is null) return null;
+        using var stream = asm.GetManifestResourceStream(name);
+        if (stream is null) return null;
+        using var ms = new MemoryStream();
+        stream.CopyTo(ms);
+        return ms.ToArray();
     }
 
     /// <summary>
@@ -64,7 +119,9 @@ public static class ClientPatcher
             var bytes = File.ReadAllBytes(path);
             int hits = CountOf(bytes, Convert.FromBase64String(ServerPublicKeyBase64));
             var sha = Convert.ToHexString(SHA256.HashData(bytes))[..16].ToLowerInvariant();
-            var verdict = hits > 0 ? "私服配对版" : "官方原版/未配对";
+            var verdict = hits > 0 ? "私服配对版"
+                : IsHookSodium(path) && HasPairedOriginal(path) ? "竞技场Hook版（配对）"
+                : "官方原版/未配对";
             return new SodiumFingerprint(path, true, bytes.LongLength, sha, hits, verdict);
         }
         catch (Exception ex)
@@ -126,6 +183,37 @@ public static class ClientPatcher
     {
         var dst = SodiumPath(cfg);
 
+        if (cfg.AceHookEnabled)
+        {
+            // 主路径：acehook2 负责去 ACE + 进大厅后拉起冠军模拟；sodium 保持普通私服配对版。
+            if (File.Exists(dst) && IsSodiumPatched(dst) && !IsHookSodium(dst))
+            {
+                log?.Invoke("  sodium 加密库已与服务端配对，跳过");
+                return new SodiumFixResult(true, "已配对", null);
+            }
+            var plain = ResolvePlainSodium(cfg);
+            if (plain is null)
+                return new SodiumFixResult(false,
+                    "找不到普通私服配对版 sodium（服务端目录 / 内置 sodium-hook-orig.dll 都没有）。", null);
+            return InstallPlainSodium(dst, plain, log);
+        }
+
+        if (IsHookSodium(dst) && HasPairedOriginal(dst))
+        {
+            log?.Invoke("  sodium 竞技场 Hook 已就绪，跳过");
+            return new SodiumFixResult(true, "竞技场 Hook 已就绪", null);
+        }
+
+        // 关闭 ACE 处理时保留旧路线：sodium 代理在进大厅后拉起 12345（不碰 ACE）。
+        var proxy = ReadAssetBytes(ProxyAsset);
+        var orig = proxy is not null ? ResolveOriginalSodium(cfg) : null;
+        if (proxy is not null && orig is not null)
+        {
+            var hook = InstallHookSodium(dst, proxy, orig, log);
+            if (hook.Ok) return hook;
+            log?.Invoke("  Hook 代理没装上，退回普通 sodium：" + hook.Message);
+        }
+
         if (IsSodiumPatched(dst))
         {
             log?.Invoke("  sodium 加密库已与服务端配对，跳过");
@@ -168,6 +256,124 @@ public static class ClientPatcher
         {
             LogService.Current?.Warn("替换 sodium.dll 失败：" + ex.Message);
             return new SodiumFixResult(false, "替换失败：" + ex.Message, bak);
+        }
+    }
+
+    static byte[]? ResolvePlainSodium(AppConfig cfg)
+    {
+        var want = Convert.FromBase64String(ServerPublicKeyBase64);
+        var candidates = new List<string>();
+        if (!string.IsNullOrWhiteSpace(cfg.ServerExePath))
+        {
+            var serverDir = Path.GetDirectoryName(cfg.ServerExePath);
+            if (!string.IsNullOrWhiteSpace(serverDir))
+                candidates.Add(Path.Combine(serverDir, "sodium.dll"));
+        }
+        candidates.Add(Path.Combine(AppContext.BaseDirectory, "补丁", "sodium.dll"));
+        candidates.Add(Path.Combine(AppContext.BaseDirectory, "sodium.dll"));
+        foreach (var c in candidates)
+        {
+            try
+            {
+                if (!File.Exists(c)) continue;
+                var bytes = File.ReadAllBytes(c);
+                if (Contains(bytes, want) && !Contains(bytes, Encoding.ASCII.GetBytes(HookMarker)))
+                    return bytes;
+            }
+            catch { }
+        }
+        var embedded = ReadAssetBytes(OrigAsset);
+        return embedded is not null && Contains(embedded, want) ? embedded : null;
+    }
+
+    static SodiumFixResult InstallPlainSodium(string dst, byte[] bytes, Action<string>? log)
+    {
+        string? bak = null;
+        try
+        {
+            var dir = Path.GetDirectoryName(dst);
+            if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir))
+                return new SodiumFixResult(false, "客户端目录不存在：" + dir, null);
+            if (File.Exists(dst))
+            {
+                bak = dst + ".bak-" + DateTime.Now.ToString("yyyyMMdd-HHmmss");
+                if (!File.Exists(bak)) File.Copy(dst, bak, true);
+            }
+            File.WriteAllBytes(dst, bytes);
+            if (IsHookSodium(dst) || !IsSodiumPatched(dst))
+                return new SodiumFixResult(false, "复制后复核未通过", bak);
+            log?.Invoke("  sodium 加密库已改为普通私服配对版（ACE hook 负责冠军模拟器）");
+            if (bak is not null) log?.Invoke("  原文件已备份：" + Path.GetFileName(bak));
+            return new SodiumFixResult(true, "已改为普通私服配对版", bak);
+        }
+        catch (Exception ex)
+        {
+            LogService.Current?.Warn("替换 sodium.dll 失败：" + ex.Message);
+            return new SodiumFixResult(false, "替换失败：" + ex.Message, bak);
+        }
+    }
+
+    static byte[]? ResolveOriginalSodium(AppConfig cfg)
+    {
+        var want = Convert.FromBase64String(ServerPublicKeyBase64);
+        var src = FindSodiumSource(cfg);
+        if (src is not null)
+        {
+            try
+            {
+                var bytes = File.ReadAllBytes(src);
+                if (Contains(bytes, want)) return bytes;
+            }
+            catch { }
+        }
+        var embedded = ReadAssetBytes(OrigAsset);
+        return embedded is not null && Contains(embedded, want) ? embedded : null;
+    }
+
+    static SodiumFixResult InstallHookSodium(string dst, byte[] proxy, byte[] orig, Action<string>? log)
+    {
+        string? bak = null;
+        try
+        {
+            var dir = Path.GetDirectoryName(dst);
+            if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir))
+                return new SodiumFixResult(false, "客户端目录不存在：" + dir, null);
+
+            if (File.Exists(dst))
+            {
+                bak = dst + ".bak-" + DateTime.Now.ToString("yyyyMMdd-HHmmss");
+                if (!File.Exists(bak)) File.Copy(dst, bak, true);
+            }
+            File.WriteAllBytes(dst, proxy);
+
+            var origPlugin = Path.Combine(dir, "sodium_orig.dll");
+            if (File.Exists(origPlugin))
+            {
+                var ob = origPlugin + ".bak-" + DateTime.Now.ToString("yyyyMMdd-HHmmss");
+                if (!File.Exists(ob)) File.Copy(origPlugin, ob, true);
+            }
+            File.WriteAllBytes(origPlugin, orig);
+
+            var gameDir = Path.GetFullPath(Path.Combine(dir, "..", "..", ".."));
+            var origRoot = Path.Combine(gameDir, "sodium_orig.dll");
+            if (File.Exists(origRoot))
+            {
+                var ob = origRoot + ".bak-" + DateTime.Now.ToString("yyyyMMdd-HHmmss");
+                if (!File.Exists(ob)) File.Copy(origRoot, ob, true);
+            }
+            File.WriteAllBytes(origRoot, orig);
+
+            if (!IsHookSodium(dst) || !HasPairedOriginal(dst))
+                return new SodiumFixResult(false, "安装后复核未通过", bak);
+
+            log?.Invoke("  sodium 竞技场 Hook 已安装（代理 DLL + sodium_orig.dll）");
+            if (bak is not null) log?.Invoke("  原文件已备份：" + Path.GetFileName(bak));
+            return new SodiumFixResult(true, "已安装竞技场 Hook 代理", bak);
+        }
+        catch (Exception ex)
+        {
+            LogService.Current?.Warn("安装 sodium Hook 失败：" + ex.Message);
+            return new SodiumFixResult(false, "Hook 安装失败：" + ex.Message, bak);
         }
     }
 

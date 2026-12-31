@@ -185,11 +185,18 @@ public static class CloudCdn
             // 游戏不是 HttpClient，只认 WinINET 系统代理，所以这里必须按 SystemProxyEnabled 判。
             // 仍在系统代理开着的场景保留原设计：钉了 IP 请求就绕开代理，加速器白开
             // （2026-12-13 实测同一份文件：钉 IP 直连 0.3 MB/s vs 走代理 4.9 MB/s）。
-            if (NetProxy.SystemProxyEnabled() && DnsReachable(Host))
+            // 「系统代理开着就让 cloud 走代理」这条分支默认不再生效（见 AppConfig.CloudViaProxy）。
+            // 2026-12-15 00:18 实况：Clash Verge 开了系统代理 → 走这条 → cloud 钉行被省掉，
+            // 可官方早把域名 CNAME 到 black.nikke-kr.com 黑洞，客户端资源校验 NameResolutionFailure，
+            // 弹的却是「系统错误」这个和网络八竿子打不着的标题，绕了一整轮才定位。
+            // DnsReachable 只看「这一刻 DNS 缓存」，几分钟后游戏自己解析就是另一回事，
+            // 拿它当开关等于把稳定性赌在缓存 TTL 上 —— 所以默认永远钉 IP。
+            // 实测 pin 之后 43.174.12.42 / 18.245.60.23 / 108.156.144.16 三个节点都直接 200。
+            if (cfg.CloudViaProxy && NetProxy.SystemProxyEnabled() && DnsReachable(Host))
                 return new CdnPin("", "proxy",
-                    $"系统代理已开启且 {Host} 解析可用 —— 不钉 IP，让它走代理");
+                    $"系统代理已开启且 {Host} 解析可用 —— 按配置不钉 IP，让它走代理");
 
-            log?.Invoke($"  系统代理未开启 —— {Host} 钉 IP（不依赖 DNS，避免缓存里的黑洞记录）");
+            log?.Invoke($"  {Host} 钉 IP（不依赖 DNS，避开官方黑洞 CNAME 与缓存残留）");
 
             // 这里**不测吞吐**，只测延迟 + 证书。两个原因：
             //   ① 这个域名的用途是「拿 pck 清单 / catalogue」，都是几百字节到几十 MB，延迟决定卡不卡；
@@ -205,7 +212,9 @@ public static class CloudCdn
                 var speed = best.Kbps is { } k ? $" / {k / 1024.0:N1} MB/s" : "";
                 var detail = same
                     ? $"hosts 里已有的地址，实测可用：{best.LatencyMs} ms{speed}"
-                    : $"本机实测最优：{best.LatencyMs} ms{speed}（按延迟 + 证书选，共 {pick.Rows.Count} 个候选）";
+                    : pick.Rows.Count > 0
+                        ? $"本机实测最优：{best.LatencyMs} ms{speed}（按延迟 + 证书选，共 {pick.Rows.Count} 个候选）"
+                        : $"本机实测最优：{best.LatencyMs} ms{speed}（沿用缓存结果）";
                 return new CdnPin(best.Ip, same ? "hosts" : "picked", detail);
             }
 

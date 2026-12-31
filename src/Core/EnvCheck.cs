@@ -61,14 +61,13 @@ public static class EnvCheckService
     {
         using var scope = LogScope.Begin("env.check", new { root = cfg.Root, port = cfg.ServerPort });
         var timeout = budget ?? TimeSpan.FromSeconds(3);
-        var cts = new CancellationTokenSource(timeout);
+        using var cts = new CancellationTokenSource(timeout);
         var report = new EnvReport();
         var issues = new List<EnvIssue>();
 
         var envTask = Task.Run(() => EnvController.Check(cfg), cts.Token);
-        var clientTask = ClientManager.CheckAsync(cfg, false, cts.Token);
 
-        try { await Task.WhenAll(envTask, clientTask).WaitAsync(timeout, cts.Token); }
+        try { await envTask.WaitAsync(timeout, cts.Token); }
         catch (Exception ex)
         {
             // 限时内没跑完 ≠ 环境有问题：以前这里 Warn，慢机器上每次刷新都刷一条
@@ -78,7 +77,6 @@ public static class EnvCheckService
         }
 
         var env = envTask.Status == TaskStatus.RanToCompletion ? envTask.Result : null;
-        var client = clientTask.Status == TaskStatus.RanToCompletion ? clientTask.Result : null;
 
         // 1 路径
         // 官服那一半必须走 OfficialPaths.Normalize：用户可能填到 NIKKE 这一层、
@@ -114,28 +112,10 @@ public static class EnvCheckService
         var sodium = ClientPatcher.Probe(ClientPatcher.SodiumPath(cfg));
         ClientPatcher.TraceOnce("PATCH-0001 " + sodium.Line);
 
-        if (client is null)
-            // 清单拉取超时 ≠ 环境有问题：启动页横幅只该报「真拦路」的项（路径/hosts/证书/端口）。
-            // 客户端版本与文件完整性有版更页的显式检查，这里标成「未检测」，不计入待处理。
-            issues.Add(new EnvIssue("client", "客户端", true, $"未检测（清单拉取超时）；sodium {sodium.Verdict}"));
-        else
-        {
-            var detail = client.Status switch
-            {
-                ClientStatus.NotInstalled => "未安装客户端",
-                ClientStatus.UpdateAvailable => $"需更新：{client.LocalVersion} → {client.TargetVersion}",
-                ClientStatus.ClientNewer => "客户端过新，服务端需升级",
-                ClientStatus.NeedsRepair => $"需修复 {client.IssueCount} 个文件",
-                _ => "版本一致"
-            };
-            bool versionOk = client.Status is ClientStatus.InSync or ClientStatus.NeedsRepair;
-            bool sodiumOk = sodium.PubKeyHits > 0;
-            bool ok = versionOk && sodiumOk;
-            var text = !versionOk || sodiumOk
-                ? $"{detail}；sodium {sodium.Verdict}"
-                : $"版本一致但 sodium 不配对（{sodium.Size:N0} B, hits={sodium.PubKeyHits}）—— 进游戏会握手成功、登录后第一批加密包全 500";
-            issues.Add(new EnvIssue("client", "客户端", ok, text));
-        }
+        var local = VersionService.ReadClientRoot(cfg.ClientRoot);
+        var clientOk = local.Version is not null && sodium.PubKeyHits > 0;
+        issues.Add(new EnvIssue("client", "客户端", clientOk,
+            local.Version is null ? local.Error ?? "未安装客户端" : $"本地 {local.Version}；sodium {sodium.Verdict}"));
 
         // 4 hosts / 5 证书
         if (env is null)
@@ -174,10 +154,27 @@ public static class EnvCheckService
         issues.Add(new EnvIssue("port", "端口 " + cfg.ServerPort, portOk,
             owner is null ? "空闲" : portOk ? $"EpinelPS PID {owner.Value.Pid}" : $"被 {owner.Value.Name} 占用（PID {owner.Value.Pid}）"));
 
-        report.Items.AddRange(issues);
+        report.Items.AddRange(AdjustForOfficialBaseline(issues, env is not null && env.Mode == 0));
         // 失败时把「哪几项、为什么」写进日志：以前只留一个 ok=False，等于没写
         var failed = string.Join("; ", issues.Where(x => !x.Ok).Select(x => $"{x.Key}:{x.Detail}"));
         scope.End(report.AllOk, report.AllOk ? null : "ENV-0001", report.AllOk ? null : failed);
         return report;
+    }
+
+    /// <summary>
+    /// 官服基线（无私服 hosts 区块 + 私服证书已卸载 + 443 空闲）是点过「玩官服」后的正常状态。
+    /// 此时 hosts / cert 两项「缺失」不是故障，点「玩私服」会自动补齐；
+    /// 不改判就会在启动页刷「环境检查未通过（ENV-0104 / ENV-0105）」。
+    /// 只降这两项，其它失败项（客户端、路径、端口占用）照常报。
+    /// </summary>
+    public static List<EnvIssue> AdjustForOfficialBaseline(IReadOnlyList<EnvIssue> items, bool officialBaseline)
+    {
+        if (!officialBaseline) return items.ToList();
+        return items.Select(i => i.Key switch
+        {
+            "hosts" when !i.Ok => i with { Ok = true, Detail = "官服模式：无私服区块（点「玩私服」会自动写入）" },
+            "cert" when !i.Ok => i with { Ok = true, Detail = "官服模式：私服根证书未安装（点「玩私服」会自动安装）" },
+            _ => i
+        }).ToList();
     }
 }

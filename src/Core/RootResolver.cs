@@ -24,7 +24,6 @@ public static class RootResolver
             var probe = Path.Combine(root, ".wprobe-" + Guid.NewGuid().ToString("N"));
             File.WriteAllText(probe, "probe");
             File.Delete(probe);
-            Directory.CreateDirectory(Path.Combine(root, "data"));
             return (true, "");
         }
         catch (Exception ex)
@@ -39,21 +38,21 @@ public static class RootResolver
         var ri = Array.FindIndex(args, a => a.Equals("--root", StringComparison.OrdinalIgnoreCase));
         if (ri >= 0 && ri + 1 < args.Length)
         {
-            if (Validate(args[ri + 1]).Ok) return New(args[ri + 1], "cli");
+            if (Validate(args[ri + 1]).Ok) return New(args[ri + 1], "cli", cfg);
             LogBad("cli", args[ri + 1]);
         }
 
         var env = Environment.GetEnvironmentVariable("LAPLACEHUB_HOME");
         if (!string.IsNullOrWhiteSpace(env))
         {
-            if (Validate(env).Ok) return New(env, "env");
+            if (Validate(env).Ok) return New(env, "env", cfg);
             LogBad("env", env);
         }
 
         var exe = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
         if (File.Exists(Path.Combine(exe, "portable.txt")) || Directory.Exists(Path.Combine(exe, "data")))
         {
-            if (Validate(exe).Ok) return New(exe, "portable");
+            if (Validate(exe).Ok) return New(exe, "portable", cfg);
             LogBad("portable", exe);
         }
 
@@ -62,7 +61,7 @@ public static class RootResolver
             if (File.Exists(RememberFile))
             {
                 var remembered = File.ReadAllText(RememberFile).Trim().Trim('"');
-                if (Validate(remembered).Ok) return New(remembered, "remembered");
+                if (Validate(remembered).Ok) return New(remembered, "remembered", cfg);
                 LogBad("remembered", remembered);
                 try { File.Move(RememberFile, RememberFile + ".bad-" + DateTime.Now.ToString("yyyyMMdd-HHmmss"), true); } catch { /* ignore: 清理/探测失败不影响主流程（I2 统一标注） */ }
             }
@@ -85,19 +84,15 @@ public static class RootResolver
             }
         }
 
-        // 扫描只做「盘根 + 第一层」，不递归：启动期不能为了找路径把盘翻一遍。
-        var (priv, _) = PathProbe.Detect();
-        if (!string.IsNullOrWhiteSpace(priv))
-        {
-            var (root, clientRel, serverRel) = Compose(priv, PathProbe.FindServerNear(priv));
-            return new RootResolution(null, root, "scan", clientRel, serverRel);
-        }
-
+        // 首次扫描只在选定工作空间后执行。
         return new RootResolution(null, null, "none", DefaultClientRel, DefaultServerRel);
     }
 
-    static RootResolution New(string root, string source) =>
-        new(root, null, source, DefaultClientRel, DefaultServerRel);
+    static RootResolution New(string root, string source, AppConfig? cfg) =>
+        cfg?.Root is { } saved && string.Equals(Path.TrimEndingDirectorySeparator(saved),
+            Path.TrimEndingDirectorySeparator(root), StringComparison.OrdinalIgnoreCase)
+            ? new(root, null, source, cfg.ClientRel, cfg.ServerRel)
+            : new(root, null, source, DefaultClientRel, DefaultServerRel);
 
     /// <summary>
     /// 从扫到的一个目录推「工作目录 + 客户端 + 服务端」。
@@ -200,8 +195,7 @@ public static class RootResolver
 
     public static void EnsureDirs(string root)
     {
-        foreach (var dir in new[] { "data", "client", "server", "cache" })
-            Directory.CreateDirectory(Path.Combine(root, dir));
+        Directory.CreateDirectory(root);
     }
 
     public static void Remember(string root)

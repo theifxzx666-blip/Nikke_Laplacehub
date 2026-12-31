@@ -13,8 +13,6 @@ public partial class LoginWindow : FluentWindow
     {
         InitializeComponent();
 
-        // 拿不到 Mica 的设备上必须换成实色底，否则登录窗就是一片白
-        BackdropService.Apply(this);
 
         if (!string.IsNullOrWhiteSpace(initialMessage))
             Status.Text = initialMessage;

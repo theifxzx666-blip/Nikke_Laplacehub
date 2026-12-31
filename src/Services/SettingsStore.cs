@@ -132,7 +132,12 @@ public static class SettingsStore
             MailBody = cfg.MailBody,
             MailDays = cfg.MailDays,
             SendByMail = cfg.SendByMail,
-            Theme = string.Equals(cfg.ThemeMode, "light", StringComparison.OrdinalIgnoreCase) ? "Light" : "Dark",
+            Theme = cfg.ThemeMode?.ToLowerInvariant() switch
+            {
+                "light" => ThemeService.Light,
+                "system" => ThemeService.System,
+                _ => ThemeService.Dark
+            },
             CollapsedGroups = cfg.CollapsedGroups ?? new(),
             BackgroundMode = LegacySettingsImport.NormalizeMode(cfg.BackgroundMode),
             BackgroundImage = cfg.BackgroundImage ?? "",

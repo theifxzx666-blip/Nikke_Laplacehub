@@ -25,7 +25,12 @@ public static class MultiDns
 {
     const ushort TypeA = 1;
     const ushort TypeAaaa = 28;
-    static readonly TimeSpan QueryTimeout = TimeSpan.FromMilliseconds(1200);
+    static readonly TimeSpan QueryTimeout = TimeSpan.FromMilliseconds(1000);
+
+    /// <summary>解析结果缓存有效期：一次选优会话内复用，过期重查（以前永久缓存，网络切了也不更新）。</summary>
+    internal const int ResolveCacheTtlSeconds = 180;
+    internal const int PoolCacheTtlSeconds = 300;
+    internal const int V6EgressCacheTtlSeconds = 300;
 
     /// <summary>公共 DNS 池（v4）。国内国外混着放 —— 谁活着用谁，答案由 IsUsable + 实测把关。</summary>
     static readonly string[] V4Servers =
@@ -65,9 +70,14 @@ public static class MultiDns
 
     const int PoolCap = 4;   // 每张池最多带几个 v6 进候选，控制探测耗时
 
-    static readonly ConcurrentDictionary<string, string[]> ResolveCache = new(StringComparer.OrdinalIgnoreCase);
-    static volatile V6Pools? _poolCache;
+    static readonly ConcurrentDictionary<string, ResolveEntry> ResolveCache = new(StringComparer.OrdinalIgnoreCase);
+    static readonly object PoolSync = new();
+    static V6Pools? _poolCache;
+    static DateTime _poolAt;
     static int _v6Live = -1;   // -1 未测 / 0 无 v6 出口 / 1 有
+    static DateTime _v6At;
+
+    sealed record ResolveEntry(DateTime At, string[] Ips);
 
     /// <summary>一次发现的 v6 边缘池，按 CDN 归属分组。</summary>
     public sealed record V6Pools(IReadOnlyList<string> CloudFront, IReadOnlyList<string> EdgeOne)
@@ -84,7 +94,9 @@ public static class MultiDns
     public static async Task<IReadOnlyList<string>> ResolveAsync(string domain, CancellationToken ct = default)
     {
         var key = domain.Trim().ToLowerInvariant();
-        if (ResolveCache.TryGetValue(key, out var hit)) return hit;
+        if (ResolveCache.TryGetValue(key, out var hit) &&
+            (DateTime.UtcNow - hit.At).TotalSeconds < ResolveCacheTtlSeconds)
+            return hit.Ips;
 
         var servers = HasLiveV6() ? V4Servers.Concat(V6Servers) : V4Servers.AsEnumerable();
         var tasks = servers
@@ -105,19 +117,31 @@ public static class MultiDns
         }
 
         var merged = list.OrderBy(ip => ip.Contains(':') ? 1 : 0).ToArray();   // v4 优先
-        ResolveCache[key] = merged;
+        // 取消导致的残缺结果不写缓存，免得把「这一秒没问全」记成 3 分钟的答案
+        if (!ct.IsCancellationRequested) ResolveCache[key] = new ResolveEntry(DateTime.UtcNow, merged);
         return merged;
     }
 
+    /// <summary>清空解析缓存与 v6 池缓存（网络切换 / 测试用）。</summary>
+    public static void ClearCaches()
+    {
+        ResolveCache.Clear();
+        lock (PoolSync) { _poolCache = null; }
+        _v6Live = -1;
+    }
+
     /// <summary>
-    /// 用捐献者域名发现 v6 边缘池。进程内缓存（一次选优会话里问一次就够）。
+    /// 用捐献者域名发现 v6 边缘池。缓存 5 分钟（<see cref="PoolCacheTtlSeconds"/>）。
     /// 没有可用的 v6 出口时返回 <see cref="V6Pools.Empty"/>。
     /// </summary>
     public static async Task<V6Pools> DiscoverV6EdgesAsync(CancellationToken ct = default)
     {
         if (!HasLiveV6()) return V6Pools.Empty;
-        var cached = _poolCache;
-        if (cached is not null) return cached;
+        lock (PoolSync)
+        {
+            if (_poolCache is { } cached && (DateTime.UtcNow - _poolAt).TotalSeconds < PoolCacheTtlSeconds)
+                return cached;
+        }
 
         var tasks = Donors.Select(d => (Donor: d,
                                Task: QueryAsync(d.Domain, BuildQuery(NextId(), d.Domain, TypeAaaa), ct)))
@@ -136,7 +160,8 @@ public static class MultiDns
         }
 
         var result = new V6Pools(cf.Take(PoolCap).ToArray(), eo.Take(PoolCap).ToArray());
-        _poolCache = result;
+        if (!ct.IsCancellationRequested)
+            lock (PoolSync) { _poolCache = result; _poolAt = DateTime.UtcNow; }
         return result;
     }
 
@@ -165,7 +190,7 @@ public static class MultiDns
     public static bool HasLiveV6()
     {
         var v = _v6Live;
-        if (v != -1) return v == 1;
+        if (v != -1 && (DateTime.UtcNow - _v6At).TotalSeconds < V6EgressCacheTtlSeconds) return v == 1;
 
         var ok = false;
         try
@@ -198,6 +223,7 @@ public static class MultiDns
         }
 
         _v6Live = ok ? 1 : 0;
+        _v6At = DateTime.UtcNow;
         return ok;
     }
 
@@ -285,33 +311,32 @@ public static class MultiDns
 
     // ---------------------------------------------------------------- 单路查询
 
-    /// <summary>向一台 DNS 发 UDP 查询。超时重发一次，两轮都死返回 null（标记该路不可用）。</summary>
+    /// <summary>
+    /// 向一台 DNS 发 UDP 查询。单次超时 1 秒（对齐 nikke-hosts-studio 的 DNSTimeoutMS）：
+    /// 12 台服务器 × A/AAAA 两路已足够冗余，超时的那一路直接放弃；
+    /// 以前每路还重发一次，49 个域名时最坏每域名白等 2.4 秒，是整轮选优拖慢的主因之一。
+    /// </summary>
     static async Task<string[]?> QueryAsync(string server, byte[] query, CancellationToken ct)
     {
-        for (var attempt = 0; attempt < 2; attempt++)
+        try
         {
-            try
-            {
-                using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                cts.CancelAfter(QueryTimeout);
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(QueryTimeout);
 
-                using var udp = new UdpClient(
-                    server.Contains(':') ? AddressFamily.InterNetworkV6 : AddressFamily.InterNetwork);
-                await udp.Client.ConnectAsync(server, 53, cts.Token).ConfigureAwait(false);
-                await udp.SendAsync(query, cts.Token).ConfigureAwait(false);
-                var res = await udp.ReceiveAsync(cts.Token).ConfigureAwait(false);
+            using var udp = new UdpClient(
+                server.Contains(':') ? AddressFamily.InterNetworkV6 : AddressFamily.InterNetwork);
+            await udp.Client.ConnectAsync(server, 53, cts.Token).ConfigureAwait(false);
+            await udp.SendAsync(query, cts.Token).ConfigureAwait(false);
+            var res = await udp.ReceiveAsync(cts.Token).ConfigureAwait(false);
 
-                var answers = ParseAnswers(res.Buffer);
-                return answers.Count == 0 ? Array.Empty<string>() : answers.ToArray();
-            }
-            catch (Exception ex) when (ex is OperationCanceledException or SocketException or ObjectDisposedException
-                                      && !ct.IsCancellationRequested)
-            {
-                // 超时/拒绝 —— 换一轮或换一台；用户取消则直接停
-                if (ct.IsCancellationRequested) throw;
-            }
+            var answers = ParseAnswers(res.Buffer);
+            return answers.Count == 0 ? Array.Empty<string>() : answers.ToArray();
         }
-        return null;
+        catch (Exception ex) when (ex is OperationCanceledException or SocketException or ObjectDisposedException)
+        {
+            if (ct.IsCancellationRequested) throw;
+            return null;
+        }
     }
 
     static ushort NextId() => (ushort)Random.Shared.Next(1, ushort.MaxValue);

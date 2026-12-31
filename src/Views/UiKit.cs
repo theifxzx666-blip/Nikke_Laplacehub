@@ -53,4 +53,48 @@ public static class UiKit
         b.Template = AccentTemplate();
         b.Cursor = System.Windows.Input.Cursors.Hand;
     }
+    internal static Button IconButton(string label, string geometry, bool danger = false)
+    {
+        var icon = new System.Windows.Shapes.Path
+        {
+            Data = Geometry.Parse(geometry), Width = 16, Height = 16, Stretch = Stretch.Uniform,
+            StrokeThickness = 1.5, StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round,
+            IsHitTestVisible = false
+        };
+        icon.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, danger ? "LogErrorBrush" : "TextPrimaryBrush");
+        var button = new Button
+        {
+            Content = icon, ToolTip = label, Width = 34, Height = 32,
+            Padding = new Thickness(0), Background = Brushes.Transparent, BorderThickness = new Thickness(1)
+        };
+        System.Windows.Automation.AutomationProperties.SetName(button, label);
+        button.SetResourceReference(Control.BorderBrushProperty, "GlassBorder");
+        return button;
+    }
+
+    internal static void SetIconExpanded(Button button, bool expanded)
+    {
+        if (expanded) button.SetResourceReference(Control.BackgroundProperty, "AccentSoft");
+        else button.Background = Brushes.Transparent;
+        System.Windows.Automation.AutomationProperties.SetHelpText(button, expanded ? "已展开" : "已折叠");
+    }
+
+    internal static Border IconGroup(params Button[] buttons)
+    {
+        var row = new StackPanel { Orientation = Orientation.Horizontal };
+        foreach (var button in buttons)
+        {
+            button.Margin = new Thickness(2, 0, 2, 0);
+            row.Children.Add(button);
+        }
+        var group = new Border
+        {
+            Child = row, Padding = new Thickness(2), BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(UiMetrics.R8), VerticalAlignment = VerticalAlignment.Center
+        };
+        group.SetResourceReference(Border.BorderBrushProperty, "GlassBorder");
+        group.SetResourceReference(Border.BackgroundProperty, "GlassStrong");
+        return group;
+    }
 }

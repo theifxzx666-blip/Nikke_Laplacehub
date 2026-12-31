@@ -407,7 +407,7 @@ public static class DiagnosticsService
                         ? "与服务端配对"
                         : "不配对：握手会成功，登录后第一批 gzip,enc 请求全部 MAC 失败（客户端弹系统错误）"
                 },
-                launcher = new { path = launcher, exists = File.Exists(launcher), fileVersion = launcherVersion, expected = "0.0.6.841" },
+                launcher = new { path = launcher, exists = File.Exists(launcher), fileVersion = launcherVersion, expected = ClientGuard.PinnedLauncherVersion(cfg) },
                 ca = new
                 {
                     nikkeData = CaState(caData, serverCa),

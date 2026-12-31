@@ -38,7 +38,7 @@
     <ScrollViewer VerticalScrollBarVisibility="Auto">
         <StackPanel Margin="{StaticResource PagePadding}">
 
-            <TextBlock Text="设置" FontSize="{StaticResource F22}" FontWeight="SemiBold" />
+            <TextBlock Text="设置" Style="{StaticResource LhH1}" />
             <TextBlock Text="路径、缓存、外观、账号都在这一页；改动即时生效并自动保存到本机配置"
                        Style="{StaticResource SectionSub}" Margin="0,4,0,0" />
 
@@ -132,8 +132,6 @@
                                          Margin="0,0,24,0" Checked="Theme_Changed" />
                             <RadioButton x:Name="RbThemeLight" Content="浅色" GroupName="theme"
                                          Margin="0,0,24,0" Checked="Theme_Changed" />
-                            <RadioButton x:Name="RbThemeSystem" Content="跟随系统" GroupName="theme"
-                                         Checked="Theme_Changed" />
                         </StackPanel>
                     </StackPanel>
                 </Border>
@@ -154,6 +152,17 @@
                         </StackPanel>
 
                         <StackPanel x:Name="ImagePanel" Margin="0,14,0,0">
+                            <Border Height="158" Margin="0,0,0,12" CornerRadius="{StaticResource R8}"
+                                    BorderThickness="1" BorderBrush="{DynamicResource GlassBorder}" ClipToBounds="True">
+                                <Grid Background="{DynamicResource GlassPanel}" ClipToBounds="True">
+                                    <Image x:Name="BackgroundPreview" Stretch="UniformToFill" />
+                                    <Rectangle x:Name="BackgroundPreviewTint" IsHitTestVisible="False" />
+                                    <Border HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="10" Padding="8,4"
+                                            CornerRadius="{StaticResource R4}" Background="{DynamicResource CardBg}">
+                                        <TextBlock x:Name="BackgroundPreviewLabel" Text="请选择图片" />
+                                    </Border>
+                                </Grid>
+                            </Border>
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
@@ -184,7 +193,7 @@
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <TextBlock Text="暗化程度" Style="{StaticResource FieldLabel}" />
+                                <TextBlock Text="遮罩强度" Style="{StaticResource FieldLabel}" />
                                 <TextBlock Grid.Column="1" Style="{StaticResource FieldLabel}"
                                            FontFamily="Consolas"
                                            Text="{Binding Value, ElementName=SldDim, StringFormat={}{0:0} %}" />

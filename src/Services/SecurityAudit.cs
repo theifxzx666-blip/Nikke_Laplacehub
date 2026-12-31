@@ -70,7 +70,7 @@ public static class SecurityAudit
 
             if (bad.Count == 0)
                 return new("安全·补丁完整性", "正常",
-                    $"启动器 {ClientGuard.PinnedLauncherVersion} · CA 已就位 · sodium 已配对", "SEC-2010", false);
+                    $"启动器 {ClientGuard.PinnedLauncherVersion(cfg)} · CA 已就位 · sodium 已配对", "SEC-2010", false);
 
             return new("安全·补丁完整性", "风险",
                 "补丁被覆盖：" + string.Join("、", bad) + "（到「版更管理」点「校验并修复」）", "SEC-2014", true);

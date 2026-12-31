@@ -49,6 +49,12 @@ public sealed class AppConfig
     public bool LaunchSpeedPick { get; set; } = false;
 
     /// <summary>
+    /// 私服启动时去 ACE：不修改磁盘上的 ACE-Base64.dll，等客户端的 nikke.exe 起来后
+    /// 立即注入进程内的 acehook2.dll。默认开；关掉后按原样加载 ACE。
+    /// </summary>
+    public bool AceHookEnabled { get; set; } = true;
+
+    /// <summary>
     /// 拉起 EpinelPS 时是否显示它的控制台窗口。默认关 = 窗口隐藏、stdout 重定向进
     /// 「服务端日志」面板（以前的唯一行为）。勾上 = 进程以独立控制台窗口运行，
     /// 输出不经过工作台，「服务端日志」面板不会再增长（文件日志 logs\app-*.log 仍在服务端目录）。
@@ -163,8 +169,8 @@ public sealed class AppConfig
 
     public static string[] DefaultCloudCdnCandidates() => new[]
     {
-        // 2026-12-13 两台机器实测一致（本机 DNS + 参考机 hosts），证书为 DigiCert 真证书。
-        "43.174.108.150"
+        // 现网 TLS 核验通过，仅作为候选，保留旧首选供显式关闭自动选优时沿用。
+        "43.174.108.150", "108.156.144.16", "18.245.60.23"
     };
 
     public static string[] DefaultLobbyCandidates() => new[]
@@ -196,6 +202,21 @@ public sealed class AppConfig
     /// 是否在启动时按本机网络自动选 CDN 节点。关掉就用 <see cref="CloudCdnCandidates"/> 的第一个。
     /// </summary>
     public bool AutoPickCdn { get; set; } = true;
+
+    /// <summary>
+    /// 是否允许「系统代理开着时，把 <c>cloud.nikke-kr.com</c> 交给 DNS、不钉 IP」。
+    ///
+    /// 默认 <c>false</c>（永远钉 IP）。2026-12-15 00:18 实况：Clash Verge 又开了系统代理，
+    /// 工作台按「代理模式」把 cloud 钉行省掉，可 DNS 那边官方早就 CNAME 到
+    /// <c>black.nikke-kr.com</c>（黑洞），客户端资源校验直接
+    /// <c>NameResolutionFailure</c> → 弹「系统错误」。
+    /// 判定用的 <c>DnsReachable</c> 只能反映「这一刻的 DNS 缓存」，跟几分钟后游戏自己解析的结果
+    /// 根本不是一回事 —— 拿它当开关等于把稳定性赌在缓存 TTL 上。
+    ///
+    /// 钉 IP 的代价只是「cloud 的几十 MB 清单不走代理」（加速器实测 4.9 MB/s 降到 0.3 MB/s，
+    /// 几十 MB 也就多等一两分钟），但换来的是必然能解析。要恢复走代理请把这里改 true。
+    /// </summary>
+    public bool CloudViaProxy { get; set; }
 
     // ---------------------------------------------------------------- 外观
 
@@ -306,6 +327,57 @@ public sealed class AppConfig
                 .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         }
     }
+    // ---------------------------------------------------------------- 兼容记录（替代硬编码 841）
+
+    /// <summary>
+    /// 兼容记录：当前构建支持的启动器版本与游戏版本。
+    /// 缺省回落到内置默认值（0.0.6.935 / 155.6.11）。
+    /// 验证通过前 compatibilityStatus=pending，不允许自动部署。
+    /// </summary>
+    public CompatibilityRecord? Compatibility { get; set; }
+
+    /// <summary>当前构建的兼容记录（运行时填充，不序列化）。</summary>
+    [JsonIgnore]
+    public CompatibilityRecord EffectiveCompatibility => Compatibility ?? CompatibilityRecord.Default();
+
+    /// <summary>
+    /// 兼容记录数据结构，对应 compatibility.json。
+    /// </summary>
+    public sealed class CompatibilityRecord
+    {
+        /// <summary>启动器版本号（如 0.0.6.935）。</summary>
+        public string? LauncherVersion { get; set; }
+
+        /// <summary>启动器完整版本名（如 nikke_launcher_0.0.6.935）。</summary>
+        public string? LauncherVersionName { get; set; }
+
+        /// <summary>游戏版本号（如 155.6.11）。</summary>
+        public string? GameVersion { get; set; }
+
+        /// <summary>游戏版本 ID（如 0.0.0.xxx），可空。</summary>
+        public string? GameVersionId { get; set; }
+
+        /// <summary>资源清单 ID，可空。</summary>
+        public string? ResourceManifestId { get; set; }
+
+        /// <summary>已验证的服务端构建号，可空。</summary>
+        public string? ValidatedServerBuild { get; set; }
+
+        /// <summary>兼容状态：pending / validated / blocked。</summary>
+        public string? CompatibilityStatus { get; set; }
+
+        /// <summary>内置默认值（935 / 155.6.11），用于兼容记录缺失时回落。</summary>
+        public static CompatibilityRecord Default() => new()
+        {
+            LauncherVersion = "0.0.6.935",
+            LauncherVersionName = "nikke_launcher_0.0.6.935",
+            GameVersion = "155.6.11",
+            GameVersionId = "0.0.0.75",
+            ValidatedServerBuild = "155.6.11",
+            CompatibilityStatus = "pending"
+        };
+    }
+
     /// <summary>客户端版本文件：sail_files\sail_version.dat。</summary>
     [JsonIgnore] public string? SailVersionPath => Join(ClientRoot, @"sail_files\sail_version.dat");
 

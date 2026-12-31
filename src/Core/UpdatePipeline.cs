@@ -84,8 +84,8 @@ public sealed class UpdateSkippedException : Exception
 public sealed class UpdatePipeline
 {
     public const string DownloadUrl = "https://codeload.github.com/EpinelPS/EpinelPS/zip/refs/heads/main";
-    public const string RequiredLauncherVersionName = "nikke_launcher_0.0.6.841";
-    public const string RequiredLauncherVersionId = "0.0.6.841";
+    public const string RequiredLauncherVersionName = "nikke_launcher_0.0.6.935";
+    public const string RequiredLauncherVersionId = "0.0.6.935";
 
     public static readonly string[] StepNames =
     {

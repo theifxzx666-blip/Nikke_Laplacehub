@@ -191,7 +191,7 @@ public static class ClientManager
             var local = client.Version;
 
             if (local is null)
-                return new ClientState(ClientStatus.NotInstalled, null, target, manifest, null, [], client.Error);
+                return new ClientState(PathProbe.IsClientDir(root) ? ClientStatus.Unknown : ClientStatus.NotInstalled, null, target, manifest, null, [], client.Error);
 
             if (Compare(local, target) < 0)
                 return new ClientState(ClientStatus.UpdateAvailable, local, target, manifest, null, [], null);
@@ -213,11 +213,12 @@ public static class ClientManager
         }
     }
 
-    // 这三个文件安装后会被 patches 改写（追加 CA / 换 841 启动器），
+    // 这几个文件安装后会被 patches 改写（追加 CA / 换启动器），
     // 清单里记的是改写前的哈希，校验时跳过，避免"装完就报损坏"。
     static readonly string[] PatchTouched =
     {
         "NIKKE/game/nikke_Data/Plugins/x86_64/intl_cacert.pem",
+        "Launcher/cacert.pem",
         "Launcher/intl_service/intl_cacert.pem",
         "Launcher/nikke_launcher.exe",
         // 运行时会被游戏自己改写的文件（反作弊、崩溃收集），以及我们换过的 sodium：
@@ -250,7 +251,6 @@ public static class ClientManager
         Action<LauncherLogLevel, string, string, string>? log, CancellationToken ct)
     {
         var root = Root(cfg);
-        Directory.CreateDirectory(root);
         var scope = LogScope.Begin("install.client", new { version = m.Version, root });
         try
         {
@@ -367,42 +367,80 @@ public static class ClientManager
         }
     }
 
+    static readonly SemaphoreSlim PatchDownload = new(1, 1);
+
+    internal static async Task<string> DownloadPatchArchiveAsync(ClientManifest manifest, CancellationToken ct,
+        IProgress<SelfUpdateProgress>? progress = null, Action<LauncherLogLevel, string, string, string>? log = null)
+    {
+        var hash = manifest.Patches.Sha256;
+        if (hash.Length != 64 || !hash.All(Uri.IsHexDigit)) throw new InvalidDataException("补丁清单摘要无效");
+        await PatchDownload.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var path = Path.Combine(Path.GetTempPath(), "Laplacehub-update", "client-patches-" + hash, manifest.Patches.Parts.Count > 0 ? "joined.zip" : "pkg.zip");
+            if (File.Exists(path) && await Task.Run(() =>
+                string.Equals(SelfUpdateDownloader.Sha256File(path), hash, StringComparison.OrdinalIgnoreCase), ct).ConfigureAwait(false))
+                return path;
+            return await DownloadAsync(manifest.Patches, "patches-" + hash, manifest, progress, log, ct).ConfigureAwait(false);
+        }
+        finally { PatchDownload.Release(); }
+    }
+
+    internal static void VerifyPatchArchive(string path, ClientArtifact expected)
+    {
+        if (expected.Sha256.Length != 64 ||
+            !string.Equals(SelfUpdateDownloader.Sha256File(path), expected.Sha256, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("补丁包与当前版本清单的 SHA-256 不一致，请重新下载对应版本。");
+        using var zip = ZipFile.OpenRead(path);
+        foreach (var name in new[] { "myCA.pem", "Launcher/nikke_launcher.exe" })
+            if (zip.Entries.Count(e => e.FullName.Replace('\\', '/') == name && e.Length > 0) != 1)
+                throw new InvalidDataException("补丁包缺少有效文件或存在重复项：" + name);
+    }
+
     static async Task ApplyPatchesAsync(AppConfig cfg, ClientManifest m, IProgress<SelfUpdateProgress>? progress,
-        Action<LauncherLogLevel, string, string, string>? log, CancellationToken ct)
+        Action<LauncherLogLevel, string, string, string>? log, CancellationToken ct, string? localArchive = null)
     {
         var root = Root(cfg);
         log?.Invoke(LauncherLogLevel.Normal, "UPD-6000", "..", "读取补丁包（证书 CA / 启动器 841）");
-        var zipPath = await DownloadAsync(m.Patches, "patches-" + m.Version, m, progress, log, ct);
-        // 注意：解压目录不能和下载目录同名，否则会把刚下好的 pkg.zip 一起删掉
-        var temp = Path.Combine(Path.GetTempPath(), "Laplacehub-update", "client-patches-extract-" + m.Version);
-        if (Directory.Exists(temp)) Directory.Delete(temp, true);
-        ZipFile.ExtractToDirectory(zipPath, temp);
+        var zipPath = localArchive ?? await DownloadPatchArchiveAsync(m, ct, progress, log);
+        using var archiveLock = File.OpenRead(zipPath);
+        VerifyPatchArchive(zipPath, m.Patches);
+        foreach (var target in new[] { @"Launcher\nikke_launcher.exe",
+            @"NIKKE\game\nikke_Data\Plugins\x86_64\intl_cacert.pem" })
+            if (!File.Exists(Path.Combine(root, target)))
+                throw new FileNotFoundException("目标文件缺失，请核对客户端目录：" + Path.Combine(root, target));
+        var temp = Path.Combine(Path.GetTempPath(), "Laplacehub-update", "verified", m.Patches.Sha256);
+        ZipFile.ExtractToDirectory(zipPath, temp, overwriteFiles: true);
 
         var caPath = Path.Combine(temp, "myCA.pem");
         if (File.Exists(caPath))
         {
-            var ca = File.ReadAllText(caPath).Trim();
+            var ca = File.ReadAllText(caPath).Trim().Replace("\r\n", "\n");
+            if (ca.Length == 0) throw new InvalidDataException("补丁包内的证书为空");
+            // 935 启动器校验 Launcher 目录完整性（改 exe / intl_service\intl_cacert.pem 都弹「文件校验失败 0.2」），
+            // 私服 CA 走两处：游戏客户端 intl_cacert.pem + 启动器信任库 Launcher\cacert.pem
+            // （后者启动时还会被启动器重写 → 运行时由 ClientGuard.HoldCacert 锁住，见其注释）。
             foreach (var rel in new[]
             {
                 @"NIKKE\game\nikke_Data\Plugins\x86_64\intl_cacert.pem",
-                @"Launcher\intl_service\intl_cacert.pem"
+                @"Launcher\cacert.pem"
             })
             {
                 var p = Path.Combine(root, rel);
                 if (!File.Exists(p))
                 {
-                    log?.Invoke(LauncherLogLevel.Warn, "UPD-6001", "WRN", $"证书文件不存在，跳过：{rel}");
+                    log?.Invoke(LauncherLogLevel.Warn, "UPD-6001", "WRN", $"[证书] 证书文件不存在，跳过：{rel}");
                     continue;
                 }
-                var text = File.ReadAllText(p);
+                var text = File.ReadAllText(p).Replace("\r\n", "\n");
                 if (text.Contains(ca, StringComparison.Ordinal))
                 {
-                    log?.Invoke(LauncherLogLevel.Normal, "UPD-6001", "..", $"证书已含 CA，跳过：{rel}");
+                    log?.Invoke(LauncherLogLevel.Normal, "UPD-6001", "..", $"[证书] 证书已含 CA，跳过：{rel}");
                     continue;
                 }
-                Backup(p);
-                File.AppendAllText(p, "\r\n" + ca + "\r\n");
-                log?.Invoke(LauncherLogLevel.Success, "UPD-6001", "OK", $"证书 CA 已追加：{rel}");
+                Backup(root, p);
+                File.AppendAllText(p, "\n" + ca + "\n");
+                log?.Invoke(LauncherLogLevel.Success, "UPD-6001", "OK", $"[证书] 证书 CA 已追加：{rel}");
             }
         }
 
@@ -411,15 +449,25 @@ public static class ClientManager
         if (File.Exists(launcherSrc) && File.Exists(launcherDst))
         {
             var ver = FileVersionInfo.GetVersionInfo(launcherDst).FileVersion ?? "";
-            if (!ver.Contains("841", StringComparison.Ordinal))
+            if (ClientGuard.LauncherMatchesAsset(cfg))
             {
-                Backup(launcherDst);
+                log?.Invoke(LauncherLogLevel.Normal, "UPD-6002", "..", $"[游戏客户端补丁] 启动器已是内置 {ver}，跳过替换");
+            }
+            else if (ClientGuard.IsPinned(ver, cfg))
+            {
+                // 版本对但字节不是内置版：用内置官服原版修回（CA 走 Launcher\cacert.pem，不动 exe）
+                ClientGuard.Repair(cfg);
+                log?.Invoke(LauncherLogLevel.Success, "UPD-6002", "OK", $"[游戏客户端补丁] 启动器 {ver} 已修回内置版");
+            }
+            else if (SelfUpdateDownloader.Sha256File(launcherDst) != SelfUpdateDownloader.Sha256File(launcherSrc))
+            {
+                Backup(root, launcherDst);
                 File.Copy(launcherSrc, launcherDst, true);
-                log?.Invoke(LauncherLogLevel.Success, "UPD-6002", "OK", $"启动器已替换（{ver} → 841）");
+                log?.Invoke(LauncherLogLevel.Success, "UPD-6002", "OK", $"[游戏客户端补丁] 启动器已替换（{ver} → 841）");
             }
             else
             {
-                log?.Invoke(LauncherLogLevel.Normal, "UPD-6002", "..", "启动器已是 841，跳过替换");
+                log?.Invoke(LauncherLogLevel.Normal, "UPD-6002", "..", "[游戏客户端补丁] 启动器与补丁包一致，跳过替换");
             }
         }
 
@@ -429,35 +477,40 @@ public static class ClientManager
         var sodiumFix = ClientPatcher.EnsureSodium(cfg,
             msg => log?.Invoke(LauncherLogLevel.Normal, "UPD-6003", "..", msg.Trim()));
         if (sodiumFix.Ok)
-            log?.Invoke(LauncherLogLevel.Success, "UPD-6003", "OK", "sodium 加密库：" + sodiumFix.Message);
+            log?.Invoke(LauncherLogLevel.Success, "UPD-6003", "OK", "[游戏客户端补丁] sodium 加密库：" + sodiumFix.Message);
         else
-            log?.Invoke(LauncherLogLevel.Warn, "UPD-6003", "WRN", "sodium 加密库未就绪：" + sodiumFix.Message);
+            log?.Invoke(LauncherLogLevel.Warn, "UPD-6003", "WRN", "[游戏客户端补丁] sodium 加密库未就绪：" + sodiumFix.Message);
     }
 
     public static async Task<ClientPatchStatus> GetPatchStatusAsync(AppConfig cfg, ClientManifest m,
-        Action<LauncherLogLevel, string, string, string>? log, CancellationToken ct)
+        Action<LauncherLogLevel, string, string, string>? log, CancellationToken ct, string? localArchive = null)
     {
         var root = Root(cfg);
         try
         {
-            var zipPath = await DownloadAsync(m.Patches, "patches-" + m.Version, m, null, log, ct);
-            var temp = Path.Combine(Path.GetTempPath(), "Laplacehub-update", "client-patches-extract-" + m.Version);
-            if (Directory.Exists(temp)) Directory.Delete(temp, true);
-            ZipFile.ExtractToDirectory(zipPath, temp);
-            var ca = Path.Combine(temp, "myCA.pem");
-            var caText = File.Exists(ca) ? File.ReadAllText(ca).Trim() : "";
+            var zipPath = localArchive ?? await DownloadPatchArchiveAsync(m, ct, null, log);
+            using var archiveLock = File.OpenRead(zipPath);
+            VerifyPatchArchive(zipPath, m.Patches);
+            using var archive = ZipFile.OpenRead(zipPath);
+            using var reader = new StreamReader(archive.GetEntry("myCA.pem")!.Open());
+            var caText = (await reader.ReadToEndAsync(ct)).Trim();
             bool caApplied = caText.Length > 0 &&
                 CaContains(Path.Combine(root, @"NIKKE\game\nikke_Data\Plugins\x86_64\intl_cacert.pem"), caText) &&
-                CaContains(Path.Combine(root, @"Launcher\intl_service\intl_cacert.pem"), caText);
-            bool launcherApplied = false;
+                CaContains(Path.Combine(root, @"Launcher\cacert.pem"), caText);
+            bool launcherApplied = ClientGuard.LauncherMatchesAsset(cfg);
             var launcher = Path.Combine(root, "Launcher", "nikke_launcher.exe");
-            if (File.Exists(launcher))
-                launcherApplied = (FileVersionInfo.GetVersionInfo(launcher).FileVersion ?? "").Contains("841", StringComparison.Ordinal);
+            if (!launcherApplied && File.Exists(launcher))
+            {
+                var entry = archive.Entries.Single(e => e.FullName.Replace('\\', '/') == "Launcher/nikke_launcher.exe");
+                using var expectedLauncher = entry.Open();
+                var expectedHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(expectedLauncher));
+                launcherApplied = string.Equals(expectedHash, SelfUpdateDownloader.Sha256File(launcher), StringComparison.OrdinalIgnoreCase);
+            }
             var sodium = Path.Combine(root, @"NIKKE\game\nikke_Data\Plugins\x86_64\sodium.dll");
             // 一次读取拿全「体积 + sha16 + 公钥命中」，判据只看命中次数（尺寸只是构建差异）
             var fp = ClientPatcher.Probe(sodium);
             ClientPatcher.TraceOnce("PATCH-0001 " + fp.Line);
-            return new ClientPatchStatus(caApplied, launcherApplied, fp.PubKeyHits > 0, fp.Size, null);
+            return new ClientPatchStatus(caApplied, launcherApplied, ClientPatcher.IsSodiumPatched(sodium), fp.Size, null);
         }
         catch (Exception ex)
         {
@@ -466,9 +519,9 @@ public static class ClientManager
     }
 
     public static async Task ApplyPatchesOnlyAsync(AppConfig cfg, ClientManifest m,
-        Action<LauncherLogLevel, string, string, string>? log, CancellationToken ct)
+        Action<LauncherLogLevel, string, string, string>? log, CancellationToken ct, string? localArchive = null)
     {
-        await ApplyPatchesAsync(cfg, m, null, log, ct);
+        await ApplyPatchesAsync(cfg, m, null, log, ct, localArchive);
     }
 
     public static Task<int> RestorePatchesAsync(AppConfig cfg)
@@ -477,6 +530,7 @@ public static class ClientManager
         var files = new[]
         {
             Path.Combine(root, @"NIKKE\game\nikke_Data\Plugins\x86_64\intl_cacert.pem"),
+            Path.Combine(root, @"Launcher\cacert.pem"),
             Path.Combine(root, @"Launcher\intl_service\intl_cacert.pem"),
             Path.Combine(root, "Launcher", "nikke_launcher.exe"),
             // sodium 也一起还原：私服补丁版留着，玩官服时按官方原版回滚才干净
@@ -485,10 +539,13 @@ public static class ClientManager
         int restored = 0;
         foreach (var file in files)
         {
-            if (!File.Exists(file)) continue;
             var dir = Path.GetDirectoryName(file)!;
+            if (!Directory.Exists(dir)) continue;
             var name = Path.GetFileName(file);
-            var bak = Directory.GetFiles(dir, name + ".bak-*").OrderByDescending(x => x).FirstOrDefault();
+            var stored = PatchBackupDirectory(root, file);
+            var bak = Directory.Exists(stored) ? Directory.GetFiles(stored, name + ".bak-*")
+                .OrderByDescending(Path.GetFileName, StringComparer.Ordinal).FirstOrDefault() : null;
+            bak ??= Directory.GetFiles(dir, name + ".bak-*").OrderByDescending(x => x).FirstOrDefault();
             if (bak is null) continue;
             File.Copy(bak, file, true);
             restored++;
@@ -497,14 +554,34 @@ public static class ClientManager
     }
 
     static bool CaContains(string path, string ca)
-        => File.Exists(path) && File.ReadAllText(path).Contains(ca, StringComparison.Ordinal);
+        => File.Exists(path) && File.ReadAllText(path).Replace("\r\n", "\n")
+            .Contains(ca.Replace("\r\n", "\n"), StringComparison.Ordinal);
 
-    static void Backup(string path)
+    static string PatchBackupDirectory(string root, string file) =>
+        Path.Combine(root, "backup", "client-patches", Path.GetRelativePath(root, file));
+
+    static void Backup(string root, string path)
     {
         if (!File.Exists(path)) return;
-        var bak = path + ".bak-" + DateTime.Now.ToString("yyyyMMdd-HHmmss");
-        if (File.Exists(bak)) return;
-        File.Copy(path, bak, true);
+        var dir = PatchBackupDirectory(root, path);
+        Directory.CreateDirectory(dir);
+        var name = Path.GetFileName(path);
+        var file = Path.Combine(dir, name + ".bak-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fffffff"));
+        File.Copy(path, file, overwrite: false);
+
+        var old = Directory.EnumerateFiles(dir, name + ".bak-*")
+            .OrderByDescending(Path.GetFileName, StringComparer.Ordinal).Skip(3);
+        foreach (var item in old)
+        {
+            try
+            {
+                var recycle = Path.Combine(root, "回收站", "client-patches", Path.GetRelativePath(Path.Combine(root, "backup", "client-patches"), dir));
+                Directory.CreateDirectory(recycle);
+                File.Move(item, Path.Combine(recycle, Path.GetFileName(item)));
+            }
+            catch (IOException ex) { LogService.Current?.Warn("[游戏客户端补丁] 备份回收失败：" + ex.Message); }
+            catch (UnauthorizedAccessException ex) { LogService.Current?.Warn("[游戏客户端补丁] 备份回收失败：" + ex.Message); }
+        }
     }
     static void WriteStamp(string root, string version, string source)
     {
@@ -578,21 +655,14 @@ public static class ClientManager
                     if (string.Equals(url, part.Url, StringComparison.OrdinalIgnoreCase)) continue;
                     asset.Mirrors.Add(url);
                 }
-                await SelfUpdateDownloader.DownloadAsync(asset, $"client-{tag}-p{index:D3}",
-                    new Progress<SelfUpdateProgress>(p =>
-                    {
-                        progress?.Report(new SelfUpdateProgress
-                        {
-                            Received = done + p.Received,
-                            Total = total
-                        });
-                    }), log, ct);
+                var completed = done;
+                var cached = await SelfUpdateDownloader.DownloadAsync(asset, $"client-{tag}-p{index:D3}",
+                    new PartProgress(progress, completed, total, part.Size), log, ct);
 
-                // DownloadAsync 返回的是它自己的缓存路径；这里以 sha256 校验结果为准，把内容并进总文件
-                var cached = Path.Combine(Path.GetTempPath(), "Laplacehub-update", $"client-{tag}-p{index:D3}", "pkg.zip");
                 using (var input = File.OpenRead(cached))
                     await input.CopyToAsync(output, ct);
                 done += new FileInfo(cached).Length;
+                progress?.Report(new SelfUpdateProgress(done, total, Fraction(done, total)));
                 File.Delete(cached);
             }
         }
@@ -605,6 +675,20 @@ public static class ClientManager
         log?.Invoke(LauncherLogLevel.Success, "UPD-7002", "OK", $"分卷下载完成（{artifact.Parts.Count} 卷，{done / 1048576.0:0.0} MB）");
         return joined;
     }
+    internal static double Fraction(long received, long total) =>
+        total > 0 ? Math.Clamp((double)received / total, 0, 1) : 0;
+
+    sealed class PartProgress(IProgress<SelfUpdateProgress>? target, long done, long total, long size) : IProgress<SelfUpdateProgress>
+    {
+        long reported;
+        public void Report(SelfUpdateProgress value)
+        {
+            reported = Math.Max(reported, Math.Clamp(value.Received, 0, size > 0 ? size : long.MaxValue));
+            var received = done + reported;
+            target?.Report(new SelfUpdateProgress(received, total, Fraction(received, total)));
+        }
+    }
+
     static int Compare(string a, string b)
     {
         if (Version.TryParse(a, out var va) && Version.TryParse(b, out var vb)) return va.CompareTo(vb);

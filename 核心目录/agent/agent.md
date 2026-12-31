@@ -7,7 +7,7 @@
 > 交接全文：`核心目录\方案_接手交接_v2_20261214.md`（会话 ID / 仓库与令牌 / 未完成事项 / 文件地图 / 门禁 / 待裁决 / 第一小时清单）
 > 上一版：`核心目录\方案_接手交接_v1_20261213.md`（架构分层与六条坑仍有效）
 
-- **版本**：csproj `<Version>` = **1.40.15**（已打包上机测试，**未发布**）；`<FileVersion>` 已同步 1.40.15.0。
+- **版本**：csproj `<Version>` = **1.42.0**（已打包，`20_交付\Laplacehub-v1.42.0-win-x64.zip`，**未上传/未发布**）；`<FileVersion>` 已同步 1.42.0.0。
 - **最新已发布**：v1.40.14（2026-12-14 11:55，GitHub Release + Gitee release + raw 清单双通道验证通过）。
 - **HEAD**：工位仓 `ae8683d`（日志粘底滚动 / 服务端窗口开关 / agent 错误记录）；根仓 `cdcdbb9`。
 - **门禁**：`dotnet build src -c Release`（0/0）→ `dotnet test tests\Laplacehub.Tests`（**291**）→ `python "00_规范\工具\校验工位结构.py"`。
@@ -536,6 +536,9 @@ WinForms 那版仍留在 `02_工位\50_客户端运维\双服切换\`，作为�
 
 | 编号 | 目标 | 影响 | 优先级 | 状态 | 验收 | 回滚 |
 | :--- | :--- | :--- | :-: | :--- | :--- | :--- |
+| CHG-20261217-03 | 游戏运行时 Bot 热更新与刷新反馈 | PVP、会话刷新 | P1 | 已核对 | 运行中同步 Bot；刷新成功/失败可见 | 恢复 ArenaStore 与 ShellWindow 上一版 |
+| CHG-20261217-02 | 同步与补角修复 | PVP | P1 | 已核对 | 宿主、队伍回读、紧凑布局 | 恢复第一版测试包 |
+| CHG-20261217-01 | 竞技场 V12 接入 | GM 导航、队伍存档 | P1 | 已核对 | 隔离副本、构建、门禁、UI | 还原模块和导航，备份恢复 |
 | CHG-20261212-01 | 开发框架 v1 + 门禁脚本 | 文档/工具/流程 | P0 | 已登记（待实施 P0-G0） | `架构体检.py` 可跑出报告；两份文档落地 | 删文档与脚本，无业务影响 |
 | CHG-20261212-02 | P0-G1 清场（旧副本/产物/死代码） | src 目录、磁盘 | P0 | 待核对 | gate 通过、源码树 ≤120MB | 归档区可移回 |
 | CHG-20261212-03 | P0-G2/G3 配置收口 + Path/VersionService | 配置/版本判定 | P0 | 待核对 | UTF-16 与旧 153 布局识别正确 | 备份 config.v3.json |
@@ -1656,3 +1659,161 @@ DSH 侧把剩余待办收到只剩 B13（MVVM 切片）与 B14（签名/arm64）
 - 本机（有代理）`resolve=source=proxy ip=(不写)` —— 代理分支生效，hosts 不钉。
 - `--ui hosts` + `LH_HOST_PLAN_AUTO=1` 截图验收：工具栏 6 个按钮不挤、结果区正常滚动。
 - **「最优」只能是「当下最优」**：同一个 `43.174.12.42` 半小时内 96ms/0.2 → 48ms/0.6。缓存 12 小时就是要它过期。
+
+
+## 2026-12-15 · HostsTool 对照
+
+CHG-20261215-01 已核对。目标是同步分段测速。影响范围为 HostPlan，验收为分段响应检查及现有私服回归，回滚仅撤销本次测速改动。
+
+## 2026-12-15 · Laplacehub 1.40.17 发布
+
+用户在 CET 测试包成功进入游戏后确认发布。GitHub v1.40.17 使用从远端基线生成的单提交快照 7e59790，绕开含令牌的本地历史。正式 ZIP 保留实测 EXE，包含 01–10 源码补丁与两个脚本，另附独立补丁 ZIP。GitHub API 回读三个附件摘要匹配，Gitee 更新清单原始字节回读一致。
+
+私服客户端 154.8.6 已在原渠道提供九分卷及适配补丁，整包摘要和适配补丁摘要与清单一致。EpinelPS 现有三分卷对应旧包，竞技场探针缺失。r5 制品需服务端按完整补丁树构建及验收后更新。
+CHG-20261215-02 已核对 | P1 | 版更单次检查、日志、主题、卡池与活动交互 | 客户端 | 回归及本地试包 | 回滚本次差异并保留既有工作区
+CHG-20261215-02 本地测试包完成，未发布。启动检查与版更页共享视图，空目录只报未安装。旧管理员启动体检在验收时自动改写系统 hosts，获授权按 11:51:28 备份恢复（SHA-256 F432EA83…AF5AC8C1），已移除启动自动写入和同步选线。指标测试曾间歇失败，隔离后两轮 309/309。Release 0 警告 0 错误，架构通过，自检 62/62。终验空工作区联网汇总工作台已是最新。未登录 GM，未写存档或重启服务端。全站结构退出 1，工位 4/8 OK。ZIP 13917ae4160081b62bcf62d002cf71481368f057ea58207d55c4f31fc2b06079。
+CHG-20261215-03 已核对 | P1 | 体检修复反馈、作业结算、补丁交付 | 回滚本轮界面和文档差异
+CHG-20261215-03 已出 1.40.19 CET 本地测试包。提权和修复转到后台，按修复前后读数记录变化，体检窗口只取消自己未完成的作业。309 单测、62 包内自检、架构门禁通过。全站结构校验退出 1，Laplacehub 通过。未执行实际主机修复。补丁 154.8.6 原包与清单尺寸、摘要及导入结构一致。
+CHG-20261215-04 已核对 | 统一页面留白与标题层级，移除重复说明 | 验收：构建、单测和试包 | 回滚本轮 UI 差异
+CHG-20261215-04 本地交付 v1.40.20 CET。统一主页面留白和标题，简化版更卡片及说明。309 单测、62 自检，Release 0 警告 0 错误、架构门禁通过。深浅主题截图预览 12 页；单人突袭未登录时回到启动页。全站结构退出 1，Laplacehub 工位通过。
+CHG-20261215-05 已核对 | 卡池勾选列、提示布局、侧栏与顶部主题 | 验收：测试包及界面复查 | 回滚本轮差异
+CHG-20261215-05 完成 v1.40.21 CET 测试包。卡池勾选列随批量模式显示，启动选项与补丁区独立布局，侧栏仅保留底部设置。UI 自动化回读浅色、跟随系统、深色三种持久化配置。309 单测、62 自检、架构门禁通过；Release 0 警告 0 错误。截图为离线配置，卡池真实数据的批量勾选仍待登录复测。
+CHG-20261215-06 已核对 | 侧栏、启动初始化反馈和背景预览 | 启动页布局先交原型 | 回滚本轮差异
+CHG-20261215-06 完成 v1.40.22 CET 本地试包。侧栏前置箭头与整行高亮；初始化展示步骤与动画，本地报告共享，启动日志核实仅检查一次；目录加载动效、背景预览和文字对比度调整。启动页布局交付 HTML 原型待确认，实际布局沿用。Release 0 警告 0 错误，309 单测、62 包内自检、架构门禁通过。全站结构退出 1，Laplacehub 工位通过。
+CHG-20261215-07 已核对 | 落地已确认的启动页和日志图标布局 | 验收：展开互斥、按钮可访问、回归及测试包 | 回滚本轮 UI 差异
+
+## 2026-12-15 客户端补丁包交付
+
+- 目标：生成可导入的 `client-patches-154.8.6.zip` + 匹配清单。
+- 决策：`打包客户端.ps1` 增 `-PatchOnly`；因重打 ZIP 时间戳变化导致 sha 与远端清单不符，且三项内容与已发布包逐字节相同，故保留/还原已发布字节（sha 3db1eb62…，597274 B），清单同步回该值。
+- 踩坑：`打包客户端.ps1 -PatchOnly` 每次生成的 README.txt 时间戳不同 → ZIP sha 必变；改补丁内容后需同时上传 ZIP 与清单（远端 raw + release）。界面导入按清单 sha 强校验。
+- 待办：无（补丁内容未变，无需发版）。
+
+## 2026-12-15 服务端补丁包 r5 重打
+
+- 目标：交付含全套服务端补丁的可分发服务端包。
+- 决策：补丁只改 .cs → 复用旧包非 exe 条目，仅替换 EpinelPS.exe（e09689d2…），重切三卷并更新 server-manifest.json。
+- 踩坑：本地 `20_交付/server` 停留在 r4（缺竞技场/内联锁/令牌修复）；manifest patches 版本号固定 154.8.6，同版本已装机器不会触发工作台更新提示；远端分卷与清单需同步上传才是真正生效。
+- 待办：上传 Gitee release 三分卷 + GitHub release manifest 并回读 sha256。
+
+
+## 2026-12-15 服务端补丁包 r5 上传云端
+
+- 目标：让新装/重装拿到含全套补丁的 r5 服务端包。
+- 动作：Gitee release `154.8.6` 删旧三卷重传 r5；GitHub release `server-154.8.6` 覆盖三卷 + manifest；Gitee raw manifest 更新。
+- 踩坑：Gitee 上传走本机代理只有 30–60 KB/s 且会 `Send failure: Connection was reset`，必须 `curl --noproxy "*"` 直连（约 600 KB/s）；Gitee release 附件 ID 需从 `/releases/{id}/attach_files` 取，release JSON 里没有。
+- 验证：Gitee 三卷下载回读 SHA 匹配清单；GitHub digest 匹配；两处 manifest 均为 r5。
+- 待办：无。已装 154.8.6 同版本机器不会自动提示更新，需「导入服务端文件」或重装。
+CHG-20261215-07 完成 v1.40.23 CET 本地试包。启动与维护同排，图标面板默认折叠、互斥展开并可再次点击收起，已用 UI 自动化验证。日志标题栏四图标，沿用原操作。Release 0 警告 0 错误，309 单测、62 包内自检、架构门禁通过；全站结构退出 1，Laplacehub 工位通过。ZIP SHA-256 回读一致。
+CHG-20261215-08 已核对 | 功能补丁分区、主题、分卷进度、备份与启动检查 | 验收：探针、回归、原型及本地包 | 回滚本轮客户端差异。后续优先私服补丁与 GM。
+CHG-20261215-08 完成 v1.40.24 CET 本地试包。功能补丁台账 01–10，服务端完整 ZIP 云端/导入均受清单及探针约束，03、04 待实测。Gitee 154.8.6 三卷回读 SHA-256 全匹配，拼接 f12b7cd687e4c08919d0e03c9f9ecb592ba674723831e6ef7053a8a2dfe74c1a，实际 EXE 含 09、10 探针。未替换服务端。分卷进度修复，客户端备份分目录保留三份、余件移回收站；其他旧备份后续迁移。标题栏单击深浅色，深色登录截图通过。启动右侧工具另交原型。314 单测、62 自检、架构通过，Release 0/0。全站结构退出 1，工位通过。
+CHG-20261215-09 已核对 | 独立服务端补丁包、表格、启动工具栏、自动路径与版更、主题和初始化原型 | 验收：全探针、回滚备份、测试包及 Gitee 回读 | 回滚本轮客户端与补丁清单差异
+CHG-20261215-09 完成 v1.40.25 CET。Gitee 独立 ZIP 和 raw 清单公开回读通过，63,449,130 字节。隔离测试核对仅替换 EXE、备份旧程序、存档仍在。右侧工具弹层互斥经 UI 自动化验证。联网冷启动自动补路径后只跑一次环境检查，并产生更新汇总。317 单测、62 自检、架构通过；全站结构退出 1，工位通过。
+CHG-20261215-10 已核对 | 实装初始化卡片与版本号；补丁列表增加应用状态 | 验收：状态回读、截图、测试包 | 回滚本轮 UI 与状态记录差异
+CHG-20261215-10 完成 v1.40.26 CET。初始化卡片按真实步骤显示，右上角运行版本，已截图。功能补丁增加应用状态并回读程序摘要，旧版无记录时显示已检出。测试确认程序变化后不沿用已应用记录。修复安装测试日志集合并发读写，连续两轮 317/317；62 包内自检；Release 0/0，架构通过。全站结构退出 1，本工位通过。
+CHG-20261215-11 已核对 | 增加侧栏关于／赞助入口，保留设置内入口 | 验收：实机点击及测试包 | 回滚本轮界面差异
+CHG-20261215-11 完成 v1.40.27 CET。侧栏关于／赞助位于设置上方，UI 自动化已打开共用窗口，设置内原绑定保留。Release 0 警告 0 错误，317 单测、62 自检、架构通过。全站结构退出 1，工位通过。
+CHG-20261215-12 已核对 | 主窗口外框圆角，Win10 回退 | 验收：窗口区域、最大化、测试包 | 回滚本轮主窗口差异
+CHG-20261215-12 完成 v1.40.28 CET。Win10 实测普通窗口圆角、最大化解除裁切、还原恢复圆角。Win11 沿用 DWM，未实机复测。Release 0 警告 0 错误，317 单测、62 自检及架构门禁通过；全站结构退出 1，工位通过。
+CHG-20261215-13 已核对 | 常用 CDN 候选、测速样本校验、私服模板和代理保护 | 验收：单测及本地试包 | 回滚本轮 Hosts 客户端差异
+CHG-20261215-13 验收 | 1.40.29 测试包 SHA256 180fa33df2fe8332541458fcf32ea24585e8d1747f5a18d0b5f7109d995a655a，322 单测、62 自检，测速 1/1。跨会话系统 hosts 摘要不同，未覆盖。
+CHG-20261215-14 已核对 | P0 私服启动前补丁核验及补齐、版更摘要、初始化及体检进度、登录恢复 | 影响客户端启动与安装 | 验收互斥单测、构建、打包自检 | 回滚本次源码差异并使用 1.40.29 测试包
+CHG-20261215-14 本地验收 | 1.40.30 CET-TEST ZIP 73458393 字节 SHA256 95f146840600811cf2e36760b87c02d03a1c411ca1d5f236cca9838106866d6c。构建 0/0，331 单测、62 自检、架构通过。旧启动提醒列表从未填充，改为实际复核；启动与写补丁互斥，摘要缓存避免同时下载。工具只按原哈希人工确认运行，未实跑。03/04 需实测。全站校验退出 1，Laplacehub 4/8 OK，存在工位外问题。测试前后系统 hosts SHA256 01A38E69371B442CA24EA8C20312DA8920D06EA12DE98D8C50CE8DC8EF283360。未发布。
+CHG-20261215-15 已核对 | P0 用户确认发布 1.40.30，限工作台及附带源码补丁 | 验收双站附件和 raw 摘要 | 回滚清单至上版并保留历史附件
+CHG-20261215-15 已发布 | 1.40.30 正式 ZIP 73458582 字节，SHA256 730ce553e5092e3da2ea2b72f89fce3f82c6a655b96d66305fed4bf226b8c961，实测 EXE 保持一致。GitHub latest 05099ec，三附件摘要一致。Gitee release 1458832 主包与源码补丁直链回读一致，清单 a3e8430 API 与 raw SHA256 3bfa7d41e7749b856bd26865431f3cc6667293b0b7a5ae4cb5fea2be34ab0a1e。旧清单在临时车间/release/1.40.30/previous-manifest.json。
+
+## CHG-20261217-02 · PVP 同步回归
+
+旧测试包早于修复构建，另存新版到原任务输出的 PVP-同步修复02。已比对主程序集与全部页面资源，519 项归档校验通过。样本能识别 215 名角色，宿主记录显示取消确认后恢复。独立测试先核对旧队与目标不同，再调用服务端 JsonDb.Reload，内存中新人进攻首队与写入结果一致。服务端读取其自身目录的 db.json，磁盘回读无法证明在用进程和游戏账号一致。未修改实际存档或部署服务。
+
+## CHG-20261217-01 · PVP 管理隔离验证
+按用户授权同时做独立服务端补丁，未修改在用服务、客户端二进制或权威补丁集。工作台游戏配置下新增 Features/Arena。复用现存 V12 页面，原生 WPF 宿主选本机已装 WebView2 1.0.3485.44，避免重写页面或用外部浏览器暴露管理接口。参考词条模块定位账号和存档，显式写入单队、原子备份和重载。Bot 独立副本，身份不可查真实用户表。官服模拟结果内层按 IsRedWin 转换，不能把它当作大厅 WinnerUsn。已通过工作台零警告构建、架构门禁、62 项自检、WPF/UIA 宿主与隔离组件联测。未发布。待办：实机重载、全练度转译、赛季规则、正式调度和奖励。工作台按目录携带 Web 资源，单文件升级未验收。
+## 2026-12-17 · Bot 写入与服务端读取
+
+10:27:44 已生成三组 Bot 配置。在用单文件含 ArenaRivalBuilder，缺少 ArenaWorkbench。配套补丁 14 已构建为独立 EXE。实际配置和存档副本通过 Rivals 两种模式，共 12 队 60 站位比对。旧程序已备份，测试时客户端仍运行，未切换。
+
+## 2026-12-17 · 竞技场不限次数修复
+
+诊断日志确认新人竞技场与特殊竞技场的读取回包均为 99 次，但战斗结算回包仍为 0，客户端因此弹出购买次数且无法继续。已将两种结算回包统一改为 99，重新编译并替换 `F:\[Game]Nikke_Local\EpinelPS\EpinelPS.exe`。原程序已备份，`db.json` 与 Bot 配置未改动。新版服务端进程已启动，80/443 正常监听。未完成真实对战回包验收。
+
+## 2026-12-17 · 竞技场购票接口
+
+最新日志确认客户端在 11:45 请求 `/wallet/buyticket`，服务端原先记录 `No handler for: /wallet/buyticket`，导致购买后返回空包，无法进入战斗。新增 Wallet/BuyTicket 处理器，忽略扣款并回填新人与特殊竞技场票据各 99，已编译替换并重启服务端。存档未替换，真实战斗待回归。
+
+## 2026-12-17 · PVP 战力、特殊队伍与冠军决赛
+
+修复五项：高等级角色战力找不到精确等级时回退到可用等级记录；冠军匹配请求组号 0 默认归第 1 组；新增 `/arena/champion/finallist`；保留无限票据与用户次数回包。已重新编译替换服务端并保留原程序备份。特殊竞技场队伍 2、3 的完整显示与冠军决赛实机回放仍待客户端回归。
+
+
+## 2026-12-17 · PVP Bot 热更新与客户端刷新反馈
+
+诊断包 Laplacehub-diagnostics-20261217_120534.zip 记录 12:04:41 和 12:04:59 两次 竞技场：请重新读取存档。根因是 Bot 独立配置写入复用了主存档哈希校验，而游戏运行期间服务端会更新 db.json，导致哈希变化。Bot 配置写入已解除该校验，主存档队伍写入仍保留原校验。标题栏「刷新客户端数据」继续使用现有会话失效接口，并新增可见成功/失败提示。
+
+
+## 2026-12-17 · 冠军路由与启动探针对齐
+
+14:53 诊断显示决赛页面因缺少 Battle8 分组而中断。测试构建为 Battle8 和 Battle4 提供未开赛占位，保留已发布的 Battle2 对阵。战力按 V2.0 的技能组映射补入魔方和收藏品的内部战力。工作台区分未发布锁阵和未收到模拟结果。服务端构建与工作台 331 项测试通过，运行中的程序待切换，战力预览和战报产出待完成。
+
+按 V2.0 的养成计算顺序计入已确认的装备超载战力，并将好感与研究纳入核心强化前的属性。未压缩服务端构建通过，尚未部署。官服精确值、配队预览和决赛全流程待验证。
+
+本地服务端按好感等级查表，并让有效冠军决赛锁阵触发入口和徽章的决赛阶段。未压缩构建通过。运行服务端的切换被执行策略拦截，官服战力对照与决赛客户端实测仍待验证。
+
+特殊竞技场列表按实际三轮参战角色汇总战力，同时填充对手玩家资料的战力字段。未压缩服务端构建、补丁探针及部署摘要校验通过，本地 HTTPS 返回 200。客户端显示及官服公式待对照。当前冠军赛回包停在小组赛，运行目录无决赛锁阵文件。
+
+V2.0 备份对照发现新人列表同时填玩家资料与队伍战力，已补齐资料字段。特殊竞技场详情外层队号改为与实际轮次队号一致。未压缩构建发布成功，部署摘要一致，已登记探针通过，本地 HTTPS 200。客户端显示、官服战力公式与冠军决赛仍待核验。
+
+13:09 的启动失败来自压缩单文件构建无法通过二进制探针，下载候选包也缺少 11–13 项。重新部署未压缩构建后，实际服务端文件通过全部 11 项已登记探针，监听 80 和 443，本地 HTTPS 返回 200。游戏登录待验证。
+
+诊断包 Laplacehub-diagnostics-20261217_125400.zip 记录服务端处理器已改为 /arena/champion/group，但工作台 ServerFeaturePatches 仍按旧字符串 /arena/champion/groupresult 扫描，触发 UPD-2100 服务端包缺少功能探针。已将探针改为真实客户端请求路由，避免修复后的服务端在重启时被误拦截。
+
+## 2026-12-23 · ACE 处理选项卡（CHG-20261223-01）
+
+- 需求：用户问 LaplaceHub 是否集成 ACE 处理；确认之前只有启动页勾选框和后端注入，没有独立页，按用户要求补成左侧「工具」组的「ACE 处理」页，并出新包。
+- 改动：`src\Views\AcePage.cs`（状态卡：内嵌 hook / ACE 原件 / 私服客户端；开关 `AceHookEnabled`；立即注入运行中客户端；刷新；打开启动页）；`src\Modules\FeatureModules.cs` 注册 `AceModule`（id=ace，Title=ACE 处理，Icon=ShieldCheckmark24，Order=60，RequiresLogin=false）；`src\Views\ShellWindow.xaml.cs` 将其加入「工具」分组；`src\Core\AceBypass.cs` 增加 `Probe` / `InjectRunning`；`src\App.xaml.cs` 增加 `--ui ace` 验收入口；`tests\Laplacehub.Tests\AceBypassTests.cs` 增加模块发现与 Probe 测试。
+- 版本：csproj 1.42.0 / FileVersion 1.42.0.0；CHANGELOG 增加 1.42.0「ACE 处理选项卡」。
+- 验证：`dotnet build src\Laplacehub.sln -c Release -warnaserror` 0 警告 0 错误；`dotnet test src\Laplacehub.sln -c Release` 337 通过；`核心目录\工具\架构体检.py --gate` 通过；`Laplacehub.exe --ui ace` 深色截图通过；`20_交付\Laplacehub-v1.42.0-win-x64.zip` 在干净目录解压后 `--ui ace` 复测通过。
+- 包：`20_交付\Laplacehub-v1.42.0-win-x64.zip`，93,244,950 B，SHA-256 `652be6e8cd5fce6112eae5e5f590981c9a4993cb2e3a5546822af0ac38d388e7`；清单 `20_交付\manifest-1.42.0.json`。未上传 GitHub/Gitee，未覆盖运行中的 `F:\[Game]Nikke_Local\Laplacehub\Laplacehub.exe`。
+- 说明：ACE 仍为进程内注入（`assets\acehook2.dll`，磁盘 `ACE-Base64.dll` 不改）；本轮测试时用户客户端仍在运行（ACE 驱动运行中），未强关重跑完整游戏启动；真机流程证据仍引用 2026-12-18 的 `正式产物\ACE移除方案_20261218`。
+
+
+## 2026-12-31 · 935 启动器适配（官方 exe + 锁 cacert.pem）
+
+- 目标：让 0.0.6.935 启动器在私服下过完整性校验并信任私服 CA。
+- 决策：放弃「改 exe 内嵌 CA 包」——935 启动器校验 exe 的 Authenticode 签名（2026-12-31 实测：只改 PE 检查和不报 0.2，改代码/数据报 0.2 且 5 秒退出）。改为：exe 与 `intl_service\intl_cacert.pem` 保持官服原样；私服 CA 追加到 `Launcher\cacert.pem`（启动器 HTTP 唯一信任库）；启动时由 `ClientGuard.HoldCacert` 以只共享读句柄锁住该文件，使启动器的重写失败、信任盘上带 CA 的版本。
+- 落地：`ClientGuard`（CaFiles + HoldCacert/ReleaseCacert）、`Runtime.StartClient`（私服分支：Repair→HoldCacert→启动→等进程退出释放）、`ClientManager`（ApplyPatches/GetPatchStatus/Restore/Verify 同步加 `Launcher/cacert.pem`）、`assets\launcher-0.0.6.935.exe` 换回官服原版、测试 +2 共 342。
+- 踩坑：935 登录框密码输入会被启动器先做 MD5 再提交 → 应填明文口令 `<本地测试口令>`（md5=<md5 摘要>），别填 32 位 hash；密码框有 20 字符上限（多打会被截）。锁 cacert.pem 是必须的：不锁时启动器每次启动都会用内嵌 CA 包覆盖回官方 118 证版。
+- 验证：真机「玩私服」→ EpinelPS → 启动器无 0.2 → 登录 → 大厅；`login-debug.txt` 收到 <md5 摘要>；部署 `E://[3]Nikke//Laplacehub//Laplacehub.exe` sha256 3a433e84…。
+- 待办：未打 20_交付 zip、未提交 git、未改 csproj 版本号。
+
+## 2026-12-31 · Hosts 分配优化（参考 nikke-hosts-studio，私服/官服两套独立）
+
+- 需求：官服经常「无法登录 / 加载错误」；按 `nikke-hosts-studio` 优化 Laplacehub 的 hosts 分配，私服与官服方案独立。
+- 决策：官方方案由 17 域名扩为 49（主域名/资源/网关/账号/论坛，`HostCatalog.IntlTargets` + `Seeds`）；官方区块 `schema=2`，旧版自动重写一次；写前把回环残留（`ShadowLoopbackOfficial`）和区块外同名行（`ShadowBlockedByPins`）全部压注释；网关排序用稳定性采样（`StabilityScoreAsync`：P95+抖动+尖峰×80+失败×500），资源域名只测前 3 候选吞吐；候选只取「本域名的 hosts 行」（`HostsIpsFor`），不再拿 cloud 的 IP 给所有域名当候选。
+- 踩坑：① 回环 lobby（`#NIKKE-PRIV-OFF# 127.0.0.1`）经 `Unshadow` 还原后 `CountLiveLobby>0`，旧逻辑「沿用已有入口」会丢掉测速结果 → 只认 `CloudCdn.IsUsable` IP；② hosts 里同名域名多 IP 并存（旧块外残留）→ 写入前压注释；③ 并发探测 49 域名时 `sg-act.playerinfinite.com`/`sg-dr.intlgame.com` 单次 TLS 握手偶发超 5s（实际可达，curl/Python 0.4–1.0s）→ `ShouldRetryTls` TCP 通就重试一次，重测 **49/49**；④ `ParseOfficialRows` 一行一域名，多域名行才需按字段全扫。
+- 验证：`dotnet build -c Release -warnaserror` 0/0；`dotnet test` **353 通过**；`--selftest` 62 项；`--host-plan --intl` 49/49 选中；部署 160 版 `E:\[3]Nikke\Laplacehub\Laplacehub.exe` sha256 `e6a638be…`；真机 160：玩私服（19 生效/16 回环/EpinelPS 起）→ 玩官服（缓存命中 5.5s，`hosts 写入 49 条，清理 41 条… 48 个域名各写各的 IP`，含 sg-act/sg-dr，`schema=2 domains=48`，loopback 生效行 0，CA 卸载）→ 官方启动器 → `nikke.exe` 进游戏。
+- 待办：未打 20_交付 zip、未提交 git、csproj 版本仍 1.42.2；`%APPDATA%\Laplacehub\backup\hosts_*.bak` 与 `C:\Windows\System32\drivers\etc\hosts.bak-*` 为测试备份可留可清。
+
+## 2026-12-31 · GM 名称字典升 155 + 指令补全（161 版）
+
+- 需求：新版角色（桃乐丝：女神 c474）、新道具、新活动没进 GM 工具。
+- 落地：155 的 12 张 `Locale_*.sqlite` + 旧字典打底重建三份字典（gm_names 46015 / gm_char_tids 2084 全解析 / name_map 61724，两处工具同 md5 `8477c279…`）；`EventTypeNames.Map` 33→69 全枚举；`EventsView` 加 `LocalizeName` 用内置字典兜底 localkey；`CommandCatalog` 27→30（`arena-final-settle`/`arena-final-reset`/`add-locale`，新分类「竞技场」）。
+- 验证：build -warnaserror 0/0；test 353；selftest 62（NameDb 46015、命令 30）；发布 `hub_publish_161` → `E://[3]Nikke//Laplacehub//Laplacehub.exe` sha256 `002f979149980f2a7edf713053a356e431bfccd74416cafcad6f928bbf5539f1`，旧版备份 `Laplacehub.exe.old-20261231-2125`。
+- 待办：源 85268 进程仍旧；未打 20_交付 zip；未提交 git；服务端 `cache\local-locale` 仍是 154 表（活动名现由客户端字典兜底，服务端侧未换）。
+
+## 2026-12-31 · 环境检查官服基线误报修复（162 版）
+
+- 现象：点过玩官服后启动页横幅报「环境检查未通过：私服 hosts 映射缺失(ENV-0104)、根证书未安装(ENV-0105)」，切回私服也一直挂着。
+- 根因：① EnvCheckService 在官服基线（Mode=0：无私服区块+CA 已卸+443 空闲）仍把 hosts/cert 判失败；② LaunchPage.RunEnv 切完模式不重采 EnvReport，旧失败快照留在 LauncherState。
+- 修复：新增纯函数 `EnvCheckService.AdjustForOfficialBaseline`（官服基线时 hosts/cert 降为正常并注明官服模式，其他失败项照报），RunAsync 末尾接入；`RunEnv` finally 调 `RefreshEnvReportAsync` 重采快照。
+- 验证：build -warnaserror 0/0；test 356（新增 EnvCheckTests 3 项）；selftest 62；发布 162 版 `E://[3]Nikke//Laplacehub//Laplacehub.exe` sha256 `fee5416ba0dac04c9b8591dcc7270dc3f1717a0c74c179ca649253c8060a2cb9`，旧版备份 `.old-20261231-2147`；运行中 PID 114860 需重启生效。
+
+
+## 2026-12-31 · 单角色养成 + Hosts 选优提速（163 版 / 1.43.0 正式包）
+
+- 需求：玩家数据页不能自定义单个角色养成；host 检测过高频、等待久、没有百分比进度（参考 nikke-hosts-studio）。
+- 单角色养成：新增 `Data\CharacterBook.cs`（嵌入 `Resources\character_grades.json`，155 CharacterTable 2,084 条变体，NameCode+GradeCoreId→Tid）、`Data\CharacterProgression.cs`（范围校验 / 档位联动 / 好感上限：普通 SSR 30、朝圣者与超规格 40，规则照抄服务端 SetCoreLevel / SetSkillLevel / SetCharacterLevel / GetMaxAttractiveLevel）、`PlayerSave.ReadCharacters / UpdateCharacter`（写前备份、原子替换、同步 BondInfo 的 Lv/Exp）；`PlayerDataPage` 新增「单角色养成」卡片（搜索角色 → 等级 1–999 / 爆裂技能与技能 1/2（1–10）/ 核心突破下拉 / 好感等级，保存后自动 `reload-db`，可选客户端重登；「填入拉满值」只填不写）。`App.xaml.cs` 新增 `--ui player` 截图验收入口。
+- 踩坑：① GradeItem 未重写 ToString，下拉框显示类型名（已补 ToString，该列加宽到 1.4*）；② ComboBox Height=30 文字纵向截断，改 32 与其它下拉统一。
+- Hosts 选优：新增 `Core\ProbeCache.cs`（TTL 180s + single-flight）与 `Core\HostPlanProgress.cs`（`[NN%] 文案`）；`HostPlan.cs` 重写 Build / ProbeDomain：域名内候选全并行快速 TCP 预检（800ms×2 轮，失败不缓存；预检全灭时用 LatencyAsync 兜底复测防丢 SYN 误杀）→ 每协议族最多 6 个做 TLS（缓存）→ 网关稳定性采样（缓存）/ 非网关 top4 完整延迟（缓存）；CDN 前 4 候选 256KB 粗测 → 前 2 名 2MB 正式测速；域名间 12 路并行、候选准备 24 路；`MultiDns` 加 180s DNS 缓存 / 300s 池缓存 TTL、查询超时 1000ms 且去掉重发循环；`EnvController.GoPrivate` 向 `CloudCdn.Resolve` 透传 progress；`LaunchPage` / `HostsWindow` 用 `HostPlanProgress.TryParse` 驱动进度条（Maximum=100）与「42% · 文案」。
+- 验证：build 0/0；test 386（新增 30：CharacterProgressionTests 13 + HostPlanSpeedTests 7 等）；selftest 62；架构体检 `--gate` 通过；`--host-plan --intl` 49/49 可用、27–35 秒（旧 3 分 43 秒）；`--ui player` 浅/深色与 `LH_HOST_PLAN_AUTO=1 --ui hosts` 进度截图通过；干净目录解压发布包 `--selftest` 62 通过 + `--ui player` 通过。
+- 发布：csproj 1.43.0 / FileVersion 1.43.0.0；CHANGELOG 1.43.0 正式版条目；`发布.ps1` 产出 `20_交付\Laplacehub-v1.43.0-win-x64.zip`（94,882,793 B，sha256 `968949ce…e865`，exe sha256 `3bcb7b2b…34d7`，补丁 15 个），`校验发布包.py` OK；部署 `E://[3]Nikke//Laplacehub//Laplacehub.exe`（旧版备份 `.old-20261231-2244`）+ manifest.json + docs + Features；`20_交付\manifest.json` 同步为 1.43.0。
+- 待办：运行中的 Laplacehub.exe PID 114860 仍是 162 版，需重启；未上传 GitHub/Gitee（无 gh、无 GITEE_TOKEN，git 130 项未提交）；`--ui hosts` 验收时自动跑过真实选优并重写 hosts 私服区块（session=20261231224055，当时检测到代理故 cloud 未钉）。

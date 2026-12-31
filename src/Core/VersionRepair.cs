@@ -15,7 +15,7 @@ namespace Laplacehub.Core;
 /// </summary>
 public static class VersionRepair
 {
-    public const string TargetLauncherVersion = "nikke_launcher_0.0.6.841";
+    public const string TargetLauncherVersion = "nikke_launcher_0.0.6.935";
 
     public sealed record Status(
         string WantedLauncher,
@@ -45,7 +45,7 @@ public static class VersionRepair
         return new Status(wanted, actual, launcherOk, packPath, staticOk, game.Error);
     }
 
-    /// <summary>把 gameversion 里的启动器版本改回 0.0.6.841（改前自动备份 .bak-时间戳）。</summary>
+    /// <summary>把 gameversion 里的启动器版本改回 0.0.6.935（改前自动备份 .bak-时间戳）。</summary>
     public static (bool Ok, string Message) FixLauncher(AppConfig cfg)
     {
         var path = cfg.GameVersionPath;

@@ -110,7 +110,12 @@ public static class LegacySettingsImport
     }
 
     public static string NormalizeTheme(string? theme)
-        => string.Equals(theme, "Light", StringComparison.OrdinalIgnoreCase) ? "light" : "dark";
+        => theme?.ToLowerInvariant() switch
+        {
+            "light" => "light",
+            "system" => "system",
+            _ => "dark"
+        };
 
     public static string NormalizeMode(string? mode) => mode?.ToLowerInvariant() switch
     {

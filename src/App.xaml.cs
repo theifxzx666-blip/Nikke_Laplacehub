@@ -58,9 +58,10 @@ public partial class App : Application
             {
                 var cfg = ConfigStore.Load() ?? new AppConfig();
                 var lines = new List<string> { $"mode={mode}", $"elevated={Elevation.IsElevated()}", $"time={DateTime.Now:O}" };
-                if (mode is "hosts" or "all") lines.Add("hosts=" + HostsManager.Enable(cfg, CloudCdn.Resolve(cfg)?.Ip,
+                var status = EnvController.Check(cfg);
+                if (mode is "hosts" || (mode == "all" && !status.HostsBlock)) lines.Add("hosts=" + HostsManager.Enable(cfg, CloudCdn.Resolve(cfg)?.Ip,
                     NetProxy.Current().Proxy is not null));
-                if (mode is "cert" or "all") lines.Add("cert=" + CertManager.Install(cfg));
+                if (mode is "cert" || (mode == "all" && !status.CaInstalled)) lines.Add("cert=" + CertManager.Install(cfg));
                 lines.Add("ok=true");
                 File.WriteAllLines(logPath, lines);
                 Environment.Exit(0);
@@ -74,6 +75,7 @@ public partial class App : Application
         }
         // 验收入口：直接打开某个窗口，配合 LH_WINDOW_SHOT 截图后自动退出。
         //   set LH_WINDOW_SHOT=%TEMP%\hosts.png && Laplacehub.exe --ui hosts
+        //   set LH_WINDOW_SHOT=%TEMP%\player.png && Laplacehub.exe --ui player
         //   set LH_WINDOW_SHOT=%TEMP%\login.png && Laplacehub.exe --ui login
         //   LH_THEME=dark/light 指定主题；LH_FORCE_SOLID=1 模拟 Win10 实色兜底（Mica 机器上
         //   RenderTargetBitmap 抓不到 DWM 合成层，透明窗口截出来全是假白色，实色分支才截得真）。
@@ -92,16 +94,56 @@ public partial class App : Application
             if (Environment.GetEnvironmentVariable("LH_FORCE_SOLID") == "1")
                 BackdropService.ForceSolid = true;
 
+            if (e.Args[1].Equals("workspace", StringComparison.OrdinalIgnoreCase))
+            {
+                var workspace = new Views.FirstRunWindow(null);
+                Views.UiShot.Arm(workspace);
+                workspace.ShowDialog();
+                Shutdown();
+                return;
+            }
+
             // LoginWindow 等业务窗口要读设置/日志服务：无 DI 的轻初始化（与单测同路径）。
             try { AppServices.Init(); } catch { /* 验收路径失败不阻塞 */ }
+
+            if (e.Args[1].Equals("ace", StringComparison.OrdinalIgnoreCase))
+            {
+                var aceWindow = new Window
+                {
+                    Title = "ACE 处理",
+                    Width = 1100,
+                    Height = 760,
+                    Content = new Laplacehub.Views.AcePage()
+                };
+                aceWindow.Show();
+                Laplacehub.Views.UiShot.Arm(aceWindow);
+                return;
+            }
+
+            if (e.Args[1].Equals("player", StringComparison.OrdinalIgnoreCase))
+            {
+                // 玩家数据页（含单角色养成卡片）验收：Loaded 后会自动读取存档并选中首个账号，只读不写。
+                var playerWindow = new Window
+                {
+                    Title = "玩家数据",
+                    Width = 1180,
+                    Height = 920,
+                    Content = new Laplacehub.Views.PlayerDataPage()
+                };
+                playerWindow.Show();
+                Laplacehub.Views.UiShot.Arm(playerWindow, 1500);
+                return;
+            }
 
             Window window = e.Args[1].ToLowerInvariant() switch
             {
                 "hosts" => new Laplacehub.Views.HostsWindow(),
+                "startup" => new StartupCard(),
                 "login" => new Laplacehub.Views.LoginWindow("验收模式：这是状态栏示例文案"),
                 _ => new Laplacehub.Views.HostsWindow()
             };
             window.Show();
+            if (window is StartupCard startupDemo) { startupDemo.Enter.IsEnabled = true; startupDemo.ShowProgress(2); UiShot.Arm(startupDemo); }
             return;
         }
 
@@ -331,7 +373,7 @@ public partial class App : Application
         // 离线自检：不开界面、不联网，验证核心逻辑并写报告
         if (e.Args.Contains("--selftest", StringComparer.OrdinalIgnoreCase))
         {
-            int code = SelfTest.Run(null);
+            int code = SelfTest.Run(e.Args.Length == 2 ? e.Args[1] : null);
             Environment.ExitCode = code;
             Shutdown();
             return;
@@ -446,7 +488,7 @@ public partial class App : Application
             if (!v.Ok) throw new InvalidOperationException("这个目录不能写入：" + v.Error);
             ConfigStore.SetRoot(root);
             RootResolver.EnsureDirs(root);
-            RootResolver.Remember(root);
+            if (!e.Args.Contains("--shot", StringComparer.OrdinalIgnoreCase)) RootResolver.Remember(root);
 
             // 用户选的是「客户端目录 / 服务端目录」；在根目录下的存相对路径，外面的存绝对路径
             var (clientRel, serverRel) = RootResolver.RelFromDirs(root, clientDirOrRel, serverDirOrRel);
@@ -490,13 +532,8 @@ public partial class App : Application
             catch (Exception ex) { ShowStartupError(ex); }
         }
 
-        // 配置里有根、但客户端/服务端已经挪走的机器：扫一次并把找到的位置接上，别让用户去猜。
-        string? repairNote = null;
-        try { repairNote = RepairMissingPaths(); } catch { /* ignore: 清理/探测失败不影响主流程（I2 统一标注） */ }
-
-        // 初始化可能要读客户端目录/名称字典，慢的时候界面会像卡死。
-        // 先popping一个置顶的「正在初始化」小窗，并把各步骤耗时写日志，便于定位真正的瓶颈。
-        var splash = BuildSplash();
+        ThemeService.Apply(ConfigStore.Load()?.ThemeMode);
+        var splash = new StartupCard();
         splash.Show();
         var sw = System.Diagnostics.Stopwatch.StartNew();
         void Mark(string step) => TryLog("startup", new Exception($"{sw.ElapsedMilliseconds}ms {step}"));
@@ -504,6 +541,12 @@ public partial class App : Application
         try
         {
             Mark("init:start");
+            string? repairNote = null;
+            try { repairNote = await Task.Run(() => RepairMissingPaths()); }
+            catch (Exception ex) { TryLog("startup.paths", ex); }
+            Mark("init:paths");
+            splash.ShowProgress(1);
+            await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
             _services = BuildServices();
             AppServices.Bind(_services);
             AppServices.Init();
@@ -517,8 +560,32 @@ public partial class App : Application
                 AppServices.Log.Error("日志颜色演示：错误");
             }
 
+            async Task CheckEnvironmentAsync()
+            {
+                try
+                {
+                    var startupConfig = ConfigStore.Load() ?? new AppConfig();
+                    LauncherState.SetEnvReport(await Task.Run(() => EnvCheckService.RunAsync(startupConfig, TimeSpan.FromSeconds(8))));
+                }
+                catch (Exception ex) { TryLog("startup.environment", ex); }
+            }
+
+            LauncherState.StartupEnvironment = CheckEnvironmentAsync();
             var shell = new ShellWindow();
             MainWindow = shell;
+            splash.Enter.IsEnabled = true;
+            async Task PrepareAsync()
+            {
+                await LauncherState.StartupEnvironment;
+                if (splash.IsVisible) splash.ShowProgress(2);
+                try { await shell.StartChecksAsync(); }
+                catch (Exception ex) { AppServices.Log.Warn("启动版更检测失败：" + ex.Message); }
+                if (splash.IsVisible) splash.ShowProgress(3);
+            }
+            var preparation = PrepareAsync();
+            await Task.WhenAny(preparation, splash.EnterRequest.Task);
+            if (preparation.IsCompleted) await preparation;
+            else AppServices.Log.Info("已提前进入，环境和版更检测将在后台继续");
             shell.Show();
             splash.Close();
             MetricsStore.Record("startup.ready", sw.Elapsed.TotalMilliseconds);
@@ -684,40 +751,6 @@ public partial class App : Application
         }
         catch { /* ignore: 清理/探测失败不影响主流程（I2 统一标注） */ }
         AppServices.Dialog.Error(null, "Laplacehub", "启动失败：\r\n" + ex.Message + "\r\n\r\n日志：" + log);
-    }
-
-    /// <summary>极简启动遮罩：不拦截输入，只告诉用户「程序在干活」。</summary>
-    static Window BuildSplash()
-    {
-        var w = new Window
-        {
-            Title = "Laplacehub",
-            Width = 320,
-            Height = 120,
-            WindowStyle = WindowStyle.None,
-            ResizeMode = ResizeMode.NoResize,
-            WindowStartupLocation = WindowStartupLocation.CenterScreen,
-            Topmost = true,
-            ShowInTaskbar = false,
-            AllowsTransparency = true,
-            Background = Brushes.Transparent,
-        };
-        var card = new Border
-        {
-            CornerRadius = new CornerRadius(UiMetrics.R12),
-            Background = new SolidColorBrush(Color.FromRgb(0x1C, 0x1F, 0x26)),
-            Padding = new Thickness(20),
-            Child = new StackPanel
-            {
-                Children =
-                {
-                    new System.Windows.Controls.TextBlock { Text = "Laplacehub", FontSize = UiMetrics.F15, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White },
-                    new System.Windows.Controls.TextBlock { Text = "正在初始化，首次启动可能需要十几秒…", FontSize = UiMetrics.F11_5, Margin = new Thickness(0, 8, 0, 0), Foreground = new SolidColorBrush(Color.FromRgb(0x9B, 0xA2, 0xAA)) }
-                }
-            }
-        };
-        w.Content = card;
-        return w;
     }
 
     /// <summary>已静默的良性「探测取消」异常计数（每次会话独立）。</summary>

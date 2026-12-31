@@ -48,6 +48,12 @@ public static class HostsManager
     public const string OfficialBegin = "# >>> NIKKE-OFFICIAL-BEGIN";
     public const string OfficialEnd = "# <<< NIKKE-OFFICIAL-END";
 
+    /// <summary>
+    /// 官方区块格式版本。2 = 覆盖主域名 / 网关 / CDN / 账号 / 官方论坛全表（对齐 nikke-hosts-studio）；
+    /// 旧版区块没有 schema 标记、只有网关与 CDN，切官服时要重测重写（否则主域名/账号域名仍缺映射）。
+    /// </summary>
+    public const int OfficialSchema = 2;
+
     static readonly System.Text.Encoding Raw = System.Text.Encoding.Latin1;
 
     public static string HostsPath => Path.Combine(
@@ -81,7 +87,7 @@ public static class HostsManager
         if (start < 0 || end < 0) return false;
 
         var inside = MappingEntries(lines.GetRange(start + 1, end - start - 1));
-        var expected = ExpectedEntries(cfg, cdnIp);
+        var expected = ExpectedEntries(cfg, cdnByProxy ? null : cdnIp);
         if (!inside.SequenceEqual(expected, StringComparer.OrdinalIgnoreCase)) return false;
 
         // 官服区块是我们自己写的、Enable 时整段摘掉，它的行不该算「区块外冲突」。
@@ -99,6 +105,15 @@ public static class HostsManager
         if (start < 0) return (-1, -1);
         var end = lines.FindIndex(start + 1, l => l.StartsWith(OfficialEnd, StringComparison.Ordinal));
         return (start, end);
+    }
+
+    /// <summary>官方区块是否存在且是旧版格式（缺 schema 标记）。没有区块 / 已是新版都返回 false。</summary>
+    public static bool IsOfficialSchemaStale(IEnumerable<string>? lines = null)
+    {
+        var list = lines ?? ReadLines();
+        var header = list.FirstOrDefault(l => l.StartsWith(OfficialBegin, StringComparison.Ordinal));
+        if (header is null) return false;
+        return !header.Contains($"schema={OfficialSchema}", StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -130,19 +145,19 @@ public static class HostsManager
     /// </summary>
     public static List<string> ExpectedEntries(AppConfig cfg, string? cdnIp)
     {
-        var list = new List<string>();
-        foreach (var d in cfg.PrivateHosts ?? Array.Empty<string>())
-        {
-            if (string.IsNullOrWhiteSpace(d)) continue;
-            if (d.Equals(CloudCdn.Host, StringComparison.OrdinalIgnoreCase)) continue;
-            list.Add("127.0.0.1 " + d.Trim().ToLowerInvariant());
-        }
+        var list = PrivateLoopbackDomains(cfg).Select(domain => "127.0.0.1 " + domain).ToList();
 
         if (CloudCdn.IsUsable(cdnIp))
             list.Add(cdnIp!.Trim() + " " + CloudCdn.Host);
 
         return list;
     }
+
+    static IEnumerable<string> PrivateLoopbackDomains(AppConfig cfg) =>
+        (cfg.PrivateHosts ?? []).Where(d => !string.IsNullOrWhiteSpace(d))
+            .Select(d => d.Trim().ToLowerInvariant())
+            .Where(d => !d.Equals(CloudCdn.Host, StringComparison.OrdinalIgnoreCase))
+            .Distinct(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>把若干行 hosts 归一化成「ip 域名」，用于逐行比对（注释、空行、大小写差异都抹掉）。</summary>
     static List<string> MappingEntries(IEnumerable<string> lines)
@@ -165,7 +180,7 @@ public static class HostsManager
                                   int skipFrom2 = -1, int skipTo2 = -1,
                                   bool cdnByProxy = false)
     {
-        var set = new HashSet<string>(cfg.PrivateHosts ?? Array.Empty<string>(), StringComparer.OrdinalIgnoreCase);
+        var set = PrivateLoopbackDomains(cfg).ToHashSet(StringComparer.OrdinalIgnoreCase);
         // cloud 不按「同名」判：它本来就该有一条指向真 CDN 的行，甚至可能已经由 EpinelPS 自己写好。
         // 只按 IP 判（回环/黑洞/与要钉的不同才算冲突）。
         set.Remove(CloudCdn.Host);
@@ -191,7 +206,7 @@ public static class HostsManager
     /// </summary>
     static int ShadowConflicts(List<string> lines, AppConfig cfg, string? cdnIp, bool cdnByProxy = false)
     {
-        var set = new HashSet<string>(cfg.PrivateHosts ?? Array.Empty<string>(), StringComparer.OrdinalIgnoreCase);
+        var set = PrivateLoopbackDomains(cfg).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var n = 0;
         for (var i = 0; i < lines.Count; i++)
         {
@@ -344,12 +359,9 @@ public static class HostsManager
             $"{MarkerBegin} session={at:yyyyMMddHHmmss} time={at:yyyy-MM-dd HH:mm:ss}"
         };
 
-        foreach (var d in cfg.PrivateHosts ?? Array.Empty<string>())
-        {
-            if (string.IsNullOrWhiteSpace(d)) continue;
-            if (d.Equals(CloudCdn.Host, StringComparison.OrdinalIgnoreCase)) continue;
-            block.Add($"127.0.0.1\t{d.Trim()}");
-        }
+        block.Add("# Private game / launcher routes use the local server.");
+        foreach (var domain in PrivateLoopbackDomains(cfg))
+            block.Add($"127.0.0.1\t{domain}");
 
         if (CloudCdn.IsUsable(cdnIp))
         {
@@ -388,7 +400,7 @@ public static class HostsManager
 
         ShadowConflicts(lines, cfg, cdnIp, cdnByProxy);
 
-        var block = BuildBlock(cfg, cdnIp);
+        var block = BuildBlock(cfg, cdnByProxy ? null : cdnIp);
 
         var merged = new List<string>(block.Count + lines.Count);
         merged.AddRange(block);
@@ -417,11 +429,11 @@ public static class HostsManager
 
     // ---------------------------------------------------------------- 官服基线
 
-    /// <summary>只有 lobby 域名需要钉 IP；intlgame 那批走 DNS 能正常解析，不碰。</summary>
+    /// <summary>lobby 域名（官方网关的一类）。官服方案管理的不止它 —— 见 <see cref="OfficialDomains"/>。</summary>
     public static bool IsLobbyDomain(string d) =>
         d.EndsWith("-lobby.nikke-kr.com", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>文件里还有多少条生效的 lobby 条目。</summary>
+    /// <summary>文件里还有多少条生效的 lobby 条目。回环/黑洞 IP 不算 —— 那连不上官服。</summary>
     public static int CountLiveLobby(List<string> lines)
     {
         var n = 0;
@@ -430,12 +442,12 @@ public static class HostsManager
             var t = line.Trim();
             if (t.Length == 0 || t.StartsWith('#')) continue;
             var parts = t.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-            if (parts.Length >= 2 && IsLobbyDomain(parts[1])) n++;
+            if (parts.Length >= 2 && IsLobbyDomain(parts[1]) && CloudCdn.IsUsable(parts[0])) n++;
         }
         return n;
     }
 
-    /// <summary>生效的 lobby 条目用的 IP（取第一条），没有则 null。</summary>
+    /// <summary>生效的 lobby 条目用的 IP（取第一条可用公网 IP），没有则 null。</summary>
     public static string? FindLobbyIp(List<string> lines)
     {
         foreach (var line in lines)
@@ -443,9 +455,67 @@ public static class HostsManager
             var t = line.Trim();
             if (t.Length == 0 || t.StartsWith('#')) continue;
             var parts = t.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-            if (parts.Length >= 2 && IsLobbyDomain(parts[1])) return parts[0];
+            if (parts.Length >= 2 && IsLobbyDomain(parts[1]) && CloudCdn.IsUsable(parts[0])) return parts[0];
         }
         return null;
+    }
+
+    /// <summary>官方方案管理的域名（主域名 / 资源 CDN / 网关 lobby+match / 账号 / 官方论坛），从 <see cref="HostCatalog.IntlTargets"/> 取。</summary>
+    static readonly HashSet<string> OfficialManagedDomains =
+        new(OfficialDomains(), StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// 把「官方域名 + 不可用 IP（回环/黑洞）」的生效行重新注释掉，返回处理条数。幂等。
+    ///
+    /// 为什么必需：<see cref="Unshadow"/> 会把本机历史上遗留的 <c>#NIKKE-PRIV-OFF# 127.0.0.1 *-lobby</c>
+    /// 还原成生效行。这些行既连不上官服（443 没人监听），又会被 <see cref="CountLiveLobby"/> 当成
+    /// 「已有官方入口」→ EnableOfficialCore 直接沿用、丢掉测速结果（2026-12-31 官服路径实测踩到）。
+    /// </summary>
+    internal static int ShadowLoopbackOfficial(List<string> lines)
+    {
+        var n = 0;
+        for (var i = 0; i < lines.Count; i++)
+        {
+            var t = lines[i].Trim();
+            if (t.Length == 0 || t.StartsWith('#')) continue;
+            var parts = t.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length < 2) continue;
+            if (CloudCdn.IsUsable(parts[0])) continue;
+            var domain = parts[1];
+            if (!IsLobbyDomain(domain) && !OfficialManagedDomains.Contains(domain)) continue;
+            lines[i] = ShadowPrefix + lines[i];
+            n++;
+        }
+        return n;
+    }
+
+    /// <summary>
+    /// 区块外凡是「官方区块马上就要写的域名」的生效行都注释掉，返回处理条数。幂等。
+    ///
+    /// 为什么必需：hosts 同名多行会被系统合并返回，旧官方区块残留、用户手工行、
+    /// 第三方工具写的行都会和新 IP 一起生效 —— 客户端可能连到过期/被拒的旧 IP，
+    /// 表现就是官服「经常无法登录、加载错误」。参考 nikke-hosts-studio 的写入规则：
+    /// 清单里的域名只保留推荐的那一条，其余同名记录全部让位。
+    /// </summary>
+    internal static int ShadowBlockedByPins(List<string> lines, IReadOnlyDictionary<string, string> pins)
+    {
+        if (pins.Count == 0) return 0;
+        var hit = new HashSet<string>(pins.Keys, StringComparer.OrdinalIgnoreCase);
+        var n = 0;
+        for (var i = 0; i < lines.Count; i++)
+        {
+            var t = lines[i].Trim();
+            if (t.Length == 0 || t.StartsWith('#')) continue;
+            var parts = t.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length < 2) continue;
+            var touches = false;
+            for (var k = 1; k < parts.Length; k++)
+                if (hit.Contains(parts[k])) { touches = true; break; }
+            if (!touches) continue;
+            lines[i] = ShadowPrefix + lines[i];
+            n++;
+        }
+        return n;
     }
 
     public static bool HasOfficialBlock(List<string> lines) =>
@@ -541,7 +611,8 @@ public static class HostsManager
         var used = OfficialDomains().Where(pins.ContainsKey).ToArray();
         var detail = used.Length == 0
             ? "选优结果里没有可用的官服域名，hosts 未改动"
-            : $"{used.Length} 个域名各写各的 IP（实测）" + (proxy is not null ? "；检测到代理，资源 CDN 不钉" : "");
+            : $"{used.Length} 个域名各写各的 IP（实测：主域名/网关/CDN/账号/论坛）"
+              + (proxy is not null ? "；检测到代理，资源 CDN 不钉" : "");
         return EnableOfficialCore(d => pins.GetValueOrDefault(d), detail, used, overwrite);
     }
 
@@ -562,11 +633,16 @@ public static class HostsManager
         return filtered;
     }
 
-    /// <summary>官服要钉的域名：网关（大厅/匹配）+ 资源 CDN。主域名留 DNS，不碰。</summary>
+    /// <summary>
+    /// 官服方案要钉的全部域名（<see cref="HostCatalog.IntlTargets"/>）：主域名 + 资源 CDN +
+    /// 网关（lobby/match）+ 账号（Level Infinite Pass）+ 官方论坛。
+    ///
+    /// 参考 nikke-hosts-studio：本机 DNS 把主域名污染成 127.0.0.1、网关/CDN 污染成 0.0.0.1，
+    /// 官服登录还依赖账号与论坛域名 —— 只钉网关和 CDN 会让官服「经常无法登录、加载错误」。
+    /// 私服方案是另一套（<see cref="AppConfig.PrivateHosts"/> → 127.0.0.1 + 真 CDN），两者互不复用。
+    /// </summary>
     public static IEnumerable<string> OfficialDomains() =>
-        HostCatalog.IntlTargets
-            .Where(t => t.Role is HostCatalog.RoleGateway or HostCatalog.RoleCdn)
-            .Select(t => t.Domain);
+        HostCatalog.IntlTargets.Select(t => t.Domain);
 
     /// <summary>
     /// 官服区块正文（抽出来是为了能单测：写 hosts 要管理员权限）。
@@ -586,7 +662,7 @@ public static class HostsManager
 
         var block = new List<string>
         {
-            $"{OfficialBegin} plan={at:yyyyMMddHHmmss} time={at:yyyy-MM-dd HH:mm:ss} domains={rows.Count}"
+            $"{OfficialBegin} schema={OfficialSchema} plan={at:yyyyMMddHHmmss} time={at:yyyy-MM-dd HH:mm:ss} domains={rows.Count}"
         };
         if (rows.Count > 0)
         {
@@ -606,6 +682,9 @@ public static class HostsManager
         var lines = StripBlock(ReadLines());
         lines = StripOfficial(lines);
         var restored = Unshadow(lines);
+        // 还原出来的回环官方域名行（旧私服脚本残留的 127.0.0.1 lobby/match/主域名/账号域名）
+        // 再压回注释，否则既连不上官服、又会干扰 CountLiveLobby / 顶掉实测 IP。
+        var shadowed = ShadowLoopbackOfficial(lines);
         var bak = Backup("");
 
         var live = CountLiveLobby(lines);
@@ -613,6 +692,7 @@ public static class HostsManager
         {
             Save(lines);
             var extra = restored > 0 ? $"，还原 {restored} 条" : "";
+            if (shadowed > 0) extra += $"，重新注释 {shadowed} 条回环残留";
             return (bak, false, $"沿用已有 {live} 条官方入口{extra}");
         }
 
@@ -623,13 +703,36 @@ public static class HostsManager
         if (written == 0)
             return (bak, false, detail);
 
+        // 区块外同名域的生效行（旧区块残留 / 第三方工具 / 手写）全部让位，避免同名多 IP 并存
+        var pins = ParseOfficialRows(block);
+        var shadowedConflicts = ShadowBlockedByPins(lines, pins);
+
         var merged = new List<string>(block.Count + lines.Count);
         merged.AddRange(block);
         merged.AddRange(lines);
         if (merged.Count > 0 && merged[^1].Trim().Length != 0) merged.Add("");
 
         Save(merged);
-        return (bak, true, $"写入 {written} 条 → {detail}");
+        var extraNote = shadowed + shadowedConflicts > 0
+            ? $"，清理 {shadowed + shadowedConflicts} 条旧/回环条目"
+            : "";
+        return (bak, true, $"写入 {written} 条{extraNote} → {detail}");
+    }
+
+    /// <summary>把 <see cref="BuildOfficialBlock"/> 写出的映射行读回「域名 → IP」。</summary>
+    internal static Dictionary<string, string> ParseOfficialRows(IEnumerable<string> block)
+    {
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var line in block)
+        {
+            var t = line.Trim();
+            if (t.Length == 0 || t.StartsWith('#')) continue;
+            if (t.Equals(OfficialEnd, StringComparison.Ordinal) ||
+                t.Equals(OfficialBegin, StringComparison.Ordinal)) continue;
+            var parts = t.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length >= 2) map[parts[1]] = parts[0];
+        }
+        return map;
     }
 
     /// <summary>有效行里是否还有新闻域名指向本机 —— 广告页复发的第一信号。</summary>

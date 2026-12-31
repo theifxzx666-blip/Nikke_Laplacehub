@@ -21,7 +21,7 @@
         </Style>
     </UserControl.Resources>
 
-    <Grid Margin="18,16,18,14">
+    <Grid Margin="{StaticResource PagePadding}">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -32,7 +32,8 @@
 
         <!-- 标题 -->
         <StackPanel Grid.Row="0">
-            <TextBlock x:Name="TitleText" FontSize="{StaticResource F19}" FontWeight="SemiBold" />
+            <TextBlock x:Name="TitleText" Style="{StaticResource LhH1}" />
+            <ProgressBar x:Name="CatalogLoading" Height="3" Margin="0,8,0,0" IsIndeterminate="True" Visibility="Collapsed"/>
             <TextBlock x:Name="SubText" FontSize="{StaticResource F12}" Opacity="0.66" Margin="0,4,0,0" LineHeight="19" LineStackingStrategy="MaxHeight" />
         </StackPanel>
 

@@ -15,6 +15,13 @@ namespace Laplacehub.Tests;
 /// </summary>
 public class HostPlanTests
 {
+    [Theory]
+    [InlineData("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 512-1023/4096", true)]
+    [InlineData("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-511/4096", false)]
+    [InlineData("HTTP/1.1 200 OK\r\nContent-Length: 4096", false)]
+    public void SpeedRangeRequiresMatchingPartialResponse(string headers, bool expected)
+        => Assert.Equal(expected, HostPlanBuilder.MatchesSpeedRange(headers, 512, 512));
+
     static IpScore Score(string ip, int ms, CertState cert = CertState.Ok, long? kbps = null) =>
         new(ip, ms, cert, null, kbps, "candidate");
 
@@ -34,6 +41,26 @@ public class HostPlanTests
 
         Assert.NotNull(best);
         Assert.Equal("108.156.144.16", best!.Ip);
+    }
+
+    [Fact]
+    public void Rank_网关稳定性得分优先于单次延迟()
+    {
+        var fastFlaky = Score("flaky", 30) with { StabilityMs = 900 };
+        var slowerStable = Score("stable", 55) with { StabilityMs = 140 };
+
+        var best = HostPlanBuilder.Rank(new[] { fastFlaky, slowerStable }, preferThroughput: false);
+
+        Assert.Equal("stable", best!.Ip);
+    }
+
+    [Fact]
+    public void SeedsFor_账号与论坛域名带内置候选()
+    {
+        Assert.NotEmpty(HostCatalog.SeedsFor("pass.levelinfinite.com"));
+        Assert.NotEmpty(HostCatalog.SeedsFor("aws-na.intlgame.com"));
+        Assert.NotEmpty(HostCatalog.SeedsFor("www.blablalink.com"));
+        Assert.NotEmpty(HostCatalog.SeedsFor("nikke-kr.com"));
     }
 
     [Fact]
@@ -169,15 +196,22 @@ public class HostPlanTests
     }
 
     [Fact]
-    public void OfficialDomains_含网关与CDN_不含主域名()
+    public void OfficialDomains_含主域名网关CDN与账号论坛()
     {
         var domains = HostsManager.OfficialDomains().ToArray();
 
         Assert.Contains("jp-lobby.nikke-kr.com", domains);
         Assert.Contains("global-match.nikke-kr.com", domains);
         Assert.Contains("cloud.nikke-kr.com", domains);
-        // 主域名（nikke-jp.com 这类）是启动器入口，DNS 能用，不该被钉死
-        Assert.DoesNotContain("nikke-jp.com", domains);
+        // 主域名 DNS 在本机被污染成 127.0.0.1 —— 官服方案必须钉（参考 nikke-hosts-studio）
+        Assert.Contains("nikke-jp.com", domains);
+        Assert.Contains("nikke-kr.com", domains);
+        Assert.Contains("nikke-en.com", domains);
+        // 账号（Level Infinite Pass）与官方论坛依赖
+        Assert.Contains("pass.levelinfinite.com", domains);
+        Assert.Contains("sg-act.playerinfinite.com", domains);
+        Assert.Contains("aws-na.intlgame.com", domains);
+        Assert.Contains("www.blablalink.com", domains);
     }
 
     [Fact]
@@ -269,6 +303,24 @@ public class HostPlanTests
     }
 
     [Fact]
+    public void IsOfficialSchemaStale_旧版无schema区块判过期_新版与无区块不判()
+    {
+        var fresh = HostsManager.BuildOfficialBlock(new[] { "jp-lobby.nikke-kr.com" }, _ => "43.174.250.69");
+        Assert.False(HostsManager.IsOfficialSchemaStale(fresh));
+
+        var legacy = new List<string>
+        {
+            HostsManager.OfficialBegin,
+            "43.174.250.69\tjp-lobby.nikke-kr.com",
+            HostsManager.OfficialEnd
+        };
+        Assert.True(HostsManager.IsOfficialSchemaStale(legacy));
+
+        // 用户手配（没有我们的官方区块）不判过期
+        Assert.False(HostsManager.IsOfficialSchemaStale(new List<string> { "43.174.250.69\tjp-lobby.nikke-kr.com" }));
+    }
+
+    [Fact]
     public void ParseOfficialPlanAt_没有区块或用户手配条目返回null()
     {
         Assert.Null(HostsManager.ParseOfficialPlanAt(null));
@@ -356,6 +408,15 @@ public class HostPlanTests
 
         // 老配置反序列化后 HostSeeds 会是空字典 —— 不能因此就没有候选
         Assert.NotEmpty(HostCatalog.SeedsFor("cloud.nikke-kr.com", cfg));
+    }
+
+    [Fact]
+    public void ShouldRetryTls_仅对TCP通但握手失败重试()
+    {
+        Assert.True(HostPlanBuilder.ShouldRetryTls(CertState.Unreachable, 87));
+        Assert.False(HostPlanBuilder.ShouldRetryTls(CertState.Unreachable, null));   // TCP 都不通，重试没意义
+        Assert.False(HostPlanBuilder.ShouldRetryTls(CertState.Ok, 87));
+        Assert.False(HostPlanBuilder.ShouldRetryTls(CertState.Mismatch, 87));
     }
 
     [Fact]

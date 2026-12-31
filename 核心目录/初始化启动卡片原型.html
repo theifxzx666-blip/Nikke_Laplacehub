@@ -1,0 +1,18 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Laplacehub 初始化卡片原型</title><style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#e9edf4;color:#172336;font:14px "Microsoft YaHei UI",sans-serif;padding:20px}
+main{width:min(440px,100%);background:#fcfdff;border:1px solid #c5cedc;border-radius:20px;box-shadow:0 18px 64px #24314b24;padding:24px}
+header{display:flex;align-items:center;gap:12px}h1{font-size:19px;margin:0}p{margin:5px 0 0;color:#50617a}svg{width:38px;height:38px;padding:8px;border-radius:11px;background:#e2eeff;stroke:#1a65b0;fill:none;stroke-width:1.7}
+progress{width:100%;height:8px;margin:20px 0 10px;display:block;accent-color:#206cba}li{padding:10px 0;border-bottom:1px solid #e1e6ef;display:flex;justify-content:space-between;gap:10px}ol{margin:0;padding:0;list-style:none}li span{color:#566783}.active span{color:#145fa8;font-weight:600}footer{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:18px}button{border:1px solid #bacce3;border-radius:8px;padding:8px 12px;color:#145fa8;background:#edf5ff;cursor:pointer}
+i{display:inline-block;width:13px;height:13px;border:2px solid #bfcee0;border-top-color:#236eba;border-radius:50%;vertical-align:-2px;margin-right:7px;animation:spin .8s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){i{animation:none}}@media(prefers-color-scheme:dark){body{background:#141b25;color:#eaf1fa}main{background:#1e2a3a;border-color:#445570}p,li span{color:#b9c8dc}li{border-color:#394a63}.active span{color:#93c8ff}button{background:#273e5b;color:#d3e9ff;border-color:#547499}}
+</style><main><header><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h5l4 12 3-8h6M5 19h14"/></svg><div><h1>Laplacehub</h1><p>正在准备私服工作空间</p></div></header>
+<progress max="3" value="0" aria-label="已完成步骤"></progress>
+<ol><li>定位资源目录 <span></span></li><li>检查本地环境 <span></span></li><li>打开工作台 <span></span></li></ol>
+<footer><p id="status" aria-live="polite"></p><button type="button">重播原型</button></footer></main>
+<script>
+const rows=[...document.querySelectorAll("li")], bar=document.querySelector("progress"), status=document.querySelector("#status");
+let index=0,timer;
+function render(){bar.value=index;rows.forEach((r,i)=>{r.classList.toggle("active",i===index);r.lastElementChild.textContent=i<index?"完成":i===index?"进行中":"等待"});status.innerHTML=index<rows.length?"<i aria-hidden='true'></i> "+index+" / 3 步已完成":"准备就绪，版更检测在主界面继续"}
+function play(){clearInterval(timer);index=0;render();timer=setInterval(()=>{index++;render();if(index===rows.length)clearInterval(timer)},1200)}
+document.querySelector("button").addEventListener("click",play);play();
+</script></html>

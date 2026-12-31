@@ -51,7 +51,6 @@ public partial class SettingsView : UserControl
         switch (s.Theme)
         {
             case ThemeService.Light: RbThemeLight.IsChecked = true; break;
-            case ThemeService.System: RbThemeSystem.IsChecked = true; break;
             default: RbThemeDark.IsChecked = true; break;
         }
 
@@ -89,6 +88,7 @@ public partial class SettingsView : UserControl
 
     private void UpdatePanels()
     {
+        RefreshBackgroundPreview();
         ImagePanel.Visibility = RbImage.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         ColorPanel.Visibility = RbSolid.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -163,21 +163,22 @@ public partial class SettingsView : UserControl
         if (_loading) return;
 
         string mode = RbThemeLight.IsChecked == true ? ThemeService.Light
-            : RbThemeSystem.IsChecked == true ? ThemeService.System
             : ThemeService.Dark;
 
-        AppServices.Settings.Theme = mode;
-        ThemeService.Apply(mode);
+        if (Window.GetWindow(this) is ShellWindow shell) shell.ApplyThemePreference(mode);
+    }
 
-        // 图片背景的底色与纯色背景都要跟着主题走，重算一次
-        if (Window.GetWindow(this) is ShellWindow shell)
+    internal void SyncThemeSelection(string mode)
+    {
+        var wasLoading = _loading;
+        _loading = true;
+        try
         {
-            shell.ApplyBackground();
-            // 纯 C# 页面把刷子对象抱在手里，换主题后不会自己更新 → 整页重建一次
-            shell.RebuildPagesForTheme();
+            RbThemeLight.IsChecked = mode == ThemeService.Light;
+            RbThemeDark.IsChecked = mode == ThemeService.Dark;
         }
-
-        AppServices.SaveSettings();
+        finally { _loading = wasLoading; }
+        RefreshBackgroundPreview();
     }
 
     // ───────────────────────────── 背景 ─────────────────────────────
@@ -207,6 +208,7 @@ public partial class SettingsView : UserControl
         // 主线程被占满，鼠标事件堆积，看起来就是「滑块不跟手、每次只跳 1 级」。
         if (Window.GetWindow(this) is ShellWindow shell)
             shell.PreviewBackground(SldBlur.Value, SldDim.Value);
+        RefreshBackgroundPreview();
 
         _bgDebounce.Stop();
         _bgDebounce.Start();
@@ -430,10 +432,14 @@ public partial class SettingsView : UserControl
         else
         {
             cfg.Root = dlg.FolderName;
+            cfg.ClientRel = RootResolver.DefaultClientRel;
+            cfg.ServerRel = RootResolver.DefaultServerRel;
+            cfg.OfficialRoot = null;
+            PathService.ResolveWorkspace(cfg);
             ConfigStore.SetRoot(cfg.Root);
             RootResolver.EnsureDirs(cfg.Root);
             RootResolver.Remember(cfg.Root);
-            AppServices.Dialog.Info(Window.GetWindow(this), "工作目录", "已切换工作目录；客户端/服务端如果不在新目录下，请分别重选一次。");
+            AppServices.Dialog.Info(Window.GetWindow(this), "工作目录", "已按新工作空间识别路径。其他盘的安装可分别选取。");
         }
         ConfigStore.Save(cfg);
         BuildPathSection();
@@ -459,10 +465,24 @@ public partial class SettingsView : UserControl
 
         if (client)
         {
+            var selected = dlg.FolderName;
+            if (!PathProbe.IsClientDir(selected))
+            {
+                var parent = Directory.GetParent(selected)?.FullName;
+                var hits = PathProbe.Scan(0, 400, preferredRoots: [selected], includeDrives: false)
+                    .Where(h => h.Kind != PathKind.Server).ToList();
+                if (parent is not null && PathProbe.IsClientDir(parent)) selected = parent;
+                else if (hits.Count == 1) selected = hits[0].Dir;
+                else if (hits.Count > 1)
+                {
+                    AppServices.Dialog.Info(Window.GetWindow(this), "路径", "发现多个安装，请选到包含 sail_files 的目录。");
+                    return;
+                }
+            }
             var server = string.IsNullOrWhiteSpace(cfg.ServerRel) ? null : cfg.ServerDir;
             var serverMissing = cfg.ServerExePath is null || !File.Exists(cfg.ServerExePath);
-            if (serverMissing) server = PathProbe.FindServerNear(dlg.FolderName) ?? server;
-            var (cl, sv) = RootResolver.RelFromDirs(cfg.Root, dlg.FolderName, server);
+            if (serverMissing) server = PathProbe.FindServerNear(selected) ?? server;
+            var (cl, sv) = RootResolver.RelFromDirs(cfg.Root, selected, server);
             cfg.ClientRel = cl;
             cfg.ServerRel = sv;
         }
@@ -471,9 +491,9 @@ public partial class SettingsView : UserControl
             var (cl, sv) = RootResolver.RelFromDirs(cfg.Root, cfg.ClientRel, dlg.FolderName);
             cfg.ClientRel = cl;
             cfg.ServerRel = sv;
-            if (cfg.ClientRoot is null || !Directory.Exists(cfg.ClientRoot))
+            if (!PathService.ClientConfigured(cfg))
             {
-                var near = PathProbe.FindServerNear(dlg.FolderName);
+                var near = PathProbe.FindClientNear(dlg.FolderName);
                 if (near is not null) cfg.ClientRel = RootResolver.RelFromDirs(cfg.Root, near, cfg.ServerRel).ClientRel;
             }
         }
@@ -511,14 +531,37 @@ public partial class SettingsView : UserControl
                 .Where(p => !string.IsNullOrWhiteSpace(p) && Directory.Exists(p)!)
                 .Select(p => p!)
                 .ToList();
-            return PathProbe.Scan(2, 3000, job.Token, preferred);
+            if (cfg0.ClientRoot is { } clientRoot && PathService.ClientConfigured(cfg0) &&
+                cfg0.ServerDir is { } serverDir && PathService.ServerConfigured(cfg0))
+                return new List<PathHit>
+                {
+                    new(PathKind.Client, clientRoot, null, null),
+                    new(PathKind.Server, serverDir, null, null)
+                };
+            using var budget = CancellationTokenSource.CreateLinkedTokenSource(job.Token);
+            budget.CancelAfter(TimeSpan.FromSeconds(5));
+            return PathProbe.Scan(2, 1500, budget.Token, preferred);
         }, job.Token);
 
-        var client = hits.FirstOrDefault(h => h.Kind == PathKind.Client);
-        var server = hits.FirstOrDefault(h => h.Kind == PathKind.Server);
-        var official = hits.FirstOrDefault(h => h.Kind == PathKind.Official);
+        var current = ConfigStore.Load() ?? new AppConfig();
+        PathHit? Pick(PathKind kind, string? preferred)
+        {
+            var candidates = hits.Where(h => h.Kind == kind).ToList();
+            var exact = candidates.Find(h => string.Equals(h.Dir, preferred, StringComparison.OrdinalIgnoreCase));
+            if (exact is not null) return exact;
+            if (current.Root is { } root)
+            {
+                var local = candidates.Where(h => h.Dir.StartsWith(Path.TrimEndingDirectorySeparator(root) +
+                    Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)).ToList();
+                if (local.Count > 0) candidates = local;
+            }
+            return candidates.Count == 1 ? candidates[0] : null;
+        }
+        var client = Pick(PathKind.Client, current.ClientRoot);
+        var server = Pick(PathKind.Server, current.ServerDir);
+        var official = Pick(PathKind.Official, current.OfficialRoot);
 
-        var cfg = ConfigStore.Load() ?? new AppConfig();
+        var cfg = current;
         var changed = new List<string>();
 
         // 工作目录还没定：用扫到的位置推一个（客户端和服务端同父目录时就是那个父目录）
@@ -558,9 +601,12 @@ public partial class SettingsView : UserControl
         LauncherState.SetServerReady(LauncherState.ServerReady);
         _ = RefreshEnvAsync();
 
-        AppServices.Dialog.Info(Window.GetWindow(this), "重新扫描", changed.Count > 0
-                ? "已更新：\r\n" + string.Join("\r\n", changed)
-                : "没扫到客户端或 EpinelPS。旧包如果装在别的盘或被改名，用行尾的「选取」手动选一次。");
+        var clientResult = PathService.ClientConfigured(cfg) ? cfg.ClientRoot : "未确认，请选取含 sail_files 的目录";
+        var serverResult = PathService.ServerConfigured(cfg) ? cfg.ServerDir : "未确认，请选取含 EpinelPS.exe 的目录";
+        var summary = $"私服客户端：{clientResult}\n私服服务端：{serverResult}";
+        if (changed.Count > 0) summary += "\n已更新配置：" + string.Join("、", changed);
+        AppServices.Log.Info("路径核对：" + summary.Replace("\n", "；"));
+        AppServices.Dialog.Info(Window.GetWindow(this), "路径核对", summary);
         }
         catch (OperationCanceledException) { /* ignore: 用户取消扫描 */ }
         catch (Exception ex) { LogService.Current?.Warn("重新扫描失败：" + ex.Message); }
@@ -601,10 +647,21 @@ public partial class SettingsView : UserControl
         try { LauncherState.SetEnvReport(await EnvCheckService.RunAsync(ConfigStore.Load() ?? new AppConfig())); } catch (Exception ex) { LogService.Current?.Warn("后台环境检查失败：" + ex.Message); }
     }
 
+    private void RefreshBackgroundPreview()
+    {
+        if (BackgroundPreview is null) return;
+        BackgroundPreview.Source = (Window.GetWindow(this) as ShellWindow)?.BackgroundPreviewSource;
+        BackgroundPreviewTint.Fill = ThemeService.IsDark ? System.Windows.Media.Brushes.Black : System.Windows.Media.Brushes.White;
+        BackgroundPreviewTint.Opacity = BackgroundPreview.Source is null ? 0 :
+            ShellWindow.BackgroundTintOpacity(SldDim?.Value ?? 0);
+        BackgroundPreviewLabel.Text = BackgroundPreview.Source is null ? "请选择图片" : "背景预览";
+    }
+
     private void ApplyAndSave()
     {
         if (Window.GetWindow(this) is ShellWindow shell)
             shell.ApplyBackground();
+        RefreshBackgroundPreview();
 
         AppServices.SaveSettings();
     }
