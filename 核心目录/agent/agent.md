@@ -1871,5 +1871,5 @@ V2.0 备份对照发现新人列表同时填玩家资料与队伍战力，已补
 - 打包：zip 94,887,586 B sha256 `f16528337e56633852c4a7bd617787bd37d0b03ceb4d9c29f3a1c26ea2ed65d1`（exe `76500f12…b179d4`，16 补丁）；发布清单 sha256 `50e1b7393f840dc2f9c99031a8883eba8374e48ff081cce4f4e91713e9706864`；`校验发布包.py` OK。
 - 部署：`E:/[3]Nikke/Laplacehub/Laplacehub.exe` 已换 1.43.2（旧 exe 备份 `.old-20270101-0256`），`manifest.json` / `docs` / `Features` 同步；旧进程 PID 201352 停止 → 新 PID **221760**，FileVersion 1.43.2.0；部署目录 `--selftest` 62 通过。
 - 上线：commit `9647d23` + tag `v1.43.2` 推 GitHub；GitHub Release `v1.43.2`（id 505730021）传 zip + manifest.json，digest 一致；`/releases/latest` = v1.43.2（非 pre），`latest/download/manifest.json` 200 version 1.43.2；资源 release `server-155.6.11` / `client-155.6.11` 保持 prerelease。Gitee `nikke_laplacehub` Release `v1.43.2`（id 1554271，附件 id 4493470/4493471），回读 zip sha256 MATCH；raw `manifests/manifest.json` 1.43.2（blob `642d900`，commit `0609593`）与本地逐字节一致；`校验Gitee直链.py` 15 条失败 0。
-- 附带：后台把 `client-base-155.6.11.zip.001–010` 补传到 GitHub `client-155.6.11`，让第 2 项补的分卷规则真正有备用源可用（原只有 4 个附件，规则展开会 404）。
+- 附带（已完成）：`client-base-155.6.11.zip.001–010` 已补传 GitHub `client-155.6.11`（该 release 共 14 个附件），逐卷 digest 与本地一致；GitHub latest 仍为 v1.43.2。第 2 项补的分卷规则（Gitee → GitHub）现在有真实备用源。
 - 待办：实机 UI「服务端更新 → 预检」对 155 整包确认 16 号探针显示通过；实机走一遍 154.8.6 → 155.6.11 客户端更新。
