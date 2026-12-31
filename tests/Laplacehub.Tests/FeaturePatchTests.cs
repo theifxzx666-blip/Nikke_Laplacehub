@@ -28,6 +28,22 @@ public sealed class FeaturePatchTests
         Assert.Equal("待实测", states.Single(s => s.Patch.Id == "03").Status);
     }
 
+    [Fact]
+    public void StaticData155PackMarkersRequiredForPatch16()
+    {
+        using var binary = new MemoryStream();
+        binary.Write(Encoding.Unicode.GetBytes("qa-261231-12c"));
+        binary.Position = 0;
+        var partial = ServerFeaturePatches.Inspect(binary).Single(s => s.Patch.Id == "16");
+        Assert.Equal("缺少探针", partial.Status);
+        Assert.Contains("DispatchUnlockField155", partial.Detail);
+
+        binary.Write(Encoding.UTF8.GetBytes(" DispatchUnlockField155"));
+        binary.Position = 0;
+        var full = ServerFeaturePatches.Inspect(binary).Single(s => s.Patch.Id == "16");
+        Assert.Equal("探针通过", full.Status);
+    }
+
     [Theory]
     [InlineData(0, 0, 0)]
     [InlineData(150, 300, 0.5)]

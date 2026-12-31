@@ -1824,3 +1824,13 @@ V2.0 备份对照发现新人列表同时填玩家资料与队伍战力，已补
 - 待办：运行中的 Laplacehub.exe PID 114860 仍是 162 版，需重启；`--ui hosts` 验收时自动跑过真实选优并重写 hosts 私服区块（session=20261231224055，当时检测到代理故 cloud 未钉）；服务端 `cache\local-locale` 仍 154 表；`ServerFeaturePatches.Catalog` 仍 15 条（缺 16 号 155 探针，下次发版补）。
 
 - 复盘（2026-12-31）：`核心目录\复盘_1.43.0_单角色养成与Hosts选优_20261231.md` —— 需求→落点、单角色规则表、选优参数表与缓存纪律、踩坑清单、**下次发版 SOP（§6）**、可复用资产索引、遗留项；同轮修正 AGENTS.md / 流程_变更提案与评审.md / 本文件 §三 的旧部署路径与旧产物路径（F 盘 → `E://[3]Nikke//Laplacehub`、`src\release` → `临时车间\release\<ver>`）。
+
+## 2027-01-01 · 1.43.1 探针补 16 号 + 155 服务端包与更新清单切换
+
+- 变更：`Core\ServerFeaturePatches.cs` 的 `Catalog` 补 `16 155 静态表适配`（`qa-261231-12c` UTF-16 + `DispatchUnlockField155` ASCII），与 `双服切换\补丁\build-server.ps1` 的 28 项探针同步；`tests\FeaturePatchTests.cs` 新增 `StaticData155PackMarkersRequiredForPatch16`（只含四元组时报缺 `DispatchUnlockField155`，补全后通过）。
+- 验证：build 0/0；test 387；`--selftest` 62；`架构体检.py --gate` 通过；发布包 `Laplacehub-v1.43.1-win-x64.zip` 94,886,961 B sha256 `d3001dd9…f712`（exe `2a1ea46b…4afe`，包内 16 个补丁），`校验发布包.py` OK；干净目录解压 `--selftest` 62 通过。
+- 部署：`E:\[3]Nikke\Laplacehub\Laplacehub.exe` 已换 1.43.1（旧 exe 备份 `.old-20270101-0157`），`manifest.json` / `docs` / `Features` 同步；重启运行中 PID 114860 → 新进程 1.43.1。
+- 155 服务端发布包（供工作台自动更新）：`20_交付\server\server-155.6.11.zip` 99,711,258 B sha256 `7e9e7c08…f249`（2 卷 × 50MiB；`server-manifest.json` version=155.6.11，`mirrorRules` 主源 Gitee → 镜像 GitHub `server-155.6.11`；旧清单备份 `server-manifest-154.8.6.json`）。内容：155 publish + 155/935 config + 155 本地化表 12 张 + 沿用 3 张 + 155 StaticData.pack + 种子 db.json/epinelps.db/gamecommon.json/myCA.pem/sodium.dll。生成脚本 `核心目录\工具\打包服务端包.py`；`校验服务端包.py` OK。
+- 上传：Gitee `nikke_-epine-ips` release `155.6.11`（id 1554037）加两卷 + raw `manifests/server-manifest.json` 切到 155.6.11（提交 `8d42d05`，blob `991768e`）；GitHub `Nikke_Laplacehub` release `server-155.6.11`（id 505669981）传 manifest + 两卷，digest 一致；从 Gitee 下载两卷回拼 sha256 与本地一致。旧 publish-only 存档 `EpinelPS-155.6.11-build_155-win-x64.zip` 保留但非自动更新包。
+- 服务端 `cache\local-locale`：154 的 14 张 → 12 张 155 表 + `Locale_Memorial` + 沿用 Monster/Outpost/Trigger 共 15 张；旧目录移至 `E:\[3]Nikke\回收站\cleanup_20270101-0200\local-locale-154`；EpinelPS 当时未运行，无需重启（`LocaleNameResolver` 首次加载后静态缓存，下次启动生效）。
+- 遗留：客户端资源包仍为 154.8.6（`20_交付\client`），155.6.11-935 只有本地暂存目录；GM 控制台 v2.6.6 未推 GitHub。

@@ -1,4 +1,12 @@
-﻿## 1.43.0 — 2026-12-31（已发布：GitHub v1.43.0，Gitee 待同步）
+﻿## 1.43.1 — 2027-01-01（GitHub / Gitee 双通道）
+
+### 服务端功能探针补 16 号（155 静态表适配）
+`Core/ServerFeaturePatches.cs` 的 `Catalog` 新增 `16 155 静态表适配`：`qa-261231-12c`（UTF-16，`StaticDataController.Info` 的 155 静态表四元组）与 `DispatchUnlockField155`（ASCII，`JsonStaticData.DispatchRecord` 第 13 字段），与 `双服切换\补丁\build-server.ps1` 的 28 项探针同步。此前 `Catalog` 只有 01–15，工作台预检 155 服务端程序/155 整包时不会校验这两个标记。
+
+### 验证
+`dotnet build src\Laplacehub.sln -c Release -warnaserror` 0 警告 0 错误；`dotnet test` **387** 通过（新增 `StaticData155PackMarkersRequiredForPatch16`：只有 155 四元组时 16 号报缺少 `DispatchUnlockField155`，补全后探针通过）；`--selftest` 62 项全过；`架构体检.py --gate` 通过。
+
+## 1.43.0 — 2026-12-31（已发布：GitHub v1.43.0 / Gitee v1.43.0 已同步）
 
 ### 单角色养成
 「玩家数据」页新增单角色养成：按角色名 / Tid / NameCode / Csn 搜索并选择角色，单独修改等级（1–999）、爆裂技能与技能 1/2（1–10）、核心突破档位（自动联动 Tid 与 Grade，档位取自 155 客户端 CharacterTable 的 2,084 条变体）和好感等级（上限随突破档位校验）；写入前自动备份存档，写入后自动让服务端 reload-db，可选让客户端重登。

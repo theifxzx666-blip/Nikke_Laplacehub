@@ -29,7 +29,8 @@ internal static class ServerFeaturePatches
             ("arena-final-settle", true),
             ("ArenaWorkbench", false)
         ]),
-        new("15", "冠军模拟静态数据 sidecar 路由", [("/staticdata/get", false)])
+        new("15", "冠军模拟静态数据 sidecar 路由", [("/staticdata/get", false)]),
+        new("16", "155 静态表适配", [("qa-261231-12c", true), ("DispatchUnlockField155", false)])
     ];
 
     internal static State[] Inspect(Stream? input)
