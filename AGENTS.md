@@ -44,7 +44,8 @@
 | `核心目录\agent\agent.md` | 决策、踩坑、发布流程 |
 | `log\` | 构建与发布日志 |
 
-**运行时部署**（不在本工位内）：`F:\[Game]Nikke_Local\Laplacehub\`，含 `Laplacehub.exe` + `补丁\` + `docs\` + `Laplacehub.json` + `logs\` + `backup\`。
+**运行时部署**（不在本工位内）：`E:\[3]Nikke\Laplacehub\`，含 `Laplacehub.exe` + `补丁\` + `docs\` + `Features\` + `manifest.json` + `Laplacehub.json` + `logs\` + `backup\`。
+**完整发布 SOP（1.43.0 实测，下次发版照抄）**：`核心目录\复盘_1.43.0_单角色养成与Hosts选优_20261231.md` §6。
 
 ---
 
@@ -54,7 +55,7 @@
 | :--- | :--- |
 | 构建（单文件） | `dotnet publish src\Laplacehub.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o 临时车间\publish` |
 | 打包发布 | `pwsh -File src\scripts\发布.ps1 -Version <ver>`（版本号留空则读 csproj；会同时产出**包内** `manifest.json`（记 exe sha）与 release 清单（记 zip sha）） |
-| 部署 | 把 `临时车间\publish\Laplacehub.exe` + `manifest.json` + `docs\` 拷到 `F:\[Game]Nikke_Local\Laplacehub\` |
+| 部署 | 把 `临时车间\publish\Laplacehub.exe` + `manifest.json` + `docs\` + `Features\` 拷到 `E:\[3]Nikke\Laplacehub\`（旧 exe 先改名 `.old-<ts>`） |
 | 自更新检查 | 工作台「更新」页 → 检查工作台更新（远端 manifest: GitHub `releases/latest/download/manifest.json`；离线时读 exe 旁包内清单做自检） |
 
 ---
@@ -90,7 +91,7 @@
 ## 红线
 
 - 改动 `gameversion.json` 的启动器版本会被上游覆盖，**部署后必须改回 `nikke_launcher_0.0.6.841`**，否则下次开启动器被文件校验拦死。
-- `正式产物` 不再作为部署位置；运行时文件统一在 `F:\[Game]Nikke_Local\Laplacehub\`。
+- `正式产物` 不再作为部署位置；运行时文件统一在 `E:\[3]Nikke\Laplacehub\`。
 - 不 commit / push 到 `Nikke_Laplacehub` 前，先确认 release 资产与本地构建一致（版本、sha256）。
 - **禁止在 `src\bootstrap-1.18.4` 上开发**：那是 1.18.4 的整份旧副本（444 文件 / 247MB，54 个文件与现版逐字节相同），只作取证；任何修复只改现工程。
 - **`src\` 不进产物**：zip / exe / publish / release 一律放 `20_交付\` 或 `临时车间\`；`src\release`、`src\publish` 属历史遗留，逐步清出。

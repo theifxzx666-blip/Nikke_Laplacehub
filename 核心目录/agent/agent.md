@@ -68,12 +68,15 @@ WinForms 那版仍留在 `02_工位\50_客户端运维\双服切换\`，作为�
 
 ## 三、发布流程
 
-1. 改 `src\Laplacehub.csproj` 的 `<Version>` / `<FileVersion>`（**唯一版本来源**，脚本也读它）；
-2. 跑 `pwsh -File src\scripts\发布.ps1`：publish → 写**包内** `manifest.json`（记 exe sha）→ 打 zip → 写 release 清单（记 zip size/sha256）→ 自检 exe 哈希；
-3. 包 = `Laplacehub.exe + manifest.json + 补丁\ + docs\`；产物在 `src\release\<ver>\`，拷一份到 `20_交付\`（zip + `manifest-<ver>.json`）；
-4. 建 GitHub release `v<ver>`，上传 zip + 发布清单（token 从 `git credential fill` 取，不落盘）；
-5. 部署到 `F:\[Game]Nikke_Local\Laplacehub\`（exe + manifest.json + docs；旧 exe 先改名 `.bak-<ts>`）；
-6. 验一条：`releases/latest/download/manifest.json` 200 且 `version` 对得上；本地跑起来日志里应出现「包内清单：v<ver>」。
+> 完整 SOP（命令块、门禁、验收截图、Release API、回滚）：`核心目录\复盘_1.43.0_单角色养成与Hosts选优_20261231.md` §6。
+
+1. 改 `src\Laplacehub.csproj` 的 `<Version>` / `<FileVersion>`（**成对改**，唯一版本来源，脚本也读它）；
+2. `dotnet build src\Laplacehub.sln -c Release -warnaserror` → `dotnet test tests\Laplacehub.Tests\Laplacehub.Tests.csproj -c Release --no-build` → `--selftest` → `python 核心目录\工具\架构体检.py --gate` → UI 截图（`--ui <page>` + `LH_WINDOW_SHOT`，浅/深各一张）；
+3. 跑 `src\scripts\发布.ps1`：publish 到 `临时车间\publish` → 写**包内** `manifest.json`（记 exe sha）→ 打 zip 到 `临时车间\release\<ver>\` → 写 release 清单（记 zip size/sha256）；
+4. `python 核心目录\工具\校验发布包.py 临时车间\release\<ver>\Laplacehub-v<ver>-win-x64.zip`；拷 zip + `manifest-<ver>.json` 到 `20_交付\`，并同步 `20_交付\manifest.json`；解压到干净目录跑 `--selftest` + 一个 `--ui` 截图；
+5. 部署到 `E:\[3]Nikke\Laplacehub\`（旧 exe 先改名 `.old-<ts>`；拷 exe + manifest.json + docs + Features），新 exe `--selftest`，提醒用户重启旧进程；
+6. 建 GitHub release `v<ver>`：提交 + tag + push（`git -c http.proxy=... -c http.version=HTTP/1.1`），REST API 上传 zip + manifest.json（token 从 `git credential fill` 取，不落盘），回读 `releases/latest/download/manifest.json` 核对；
+7. 发布记录写进 `CHANGELOG.md` / `agent.md` / 项目 memory，再 commit + push 一次。
 
 ## 四、待办（明细见 `核心目录\待办与路线图_v2_20261212.md`）
 
@@ -1818,3 +1821,5 @@ V2.0 备份对照发现新人列表同时填玩家资料与队伍战力，已补
 - 发布：csproj 1.43.0 / FileVersion 1.43.0.0；CHANGELOG 1.43.0 正式版条目；`发布.ps1` 产出 `20_交付\Laplacehub-v1.43.0-win-x64.zip`（94,882,793 B，sha256 `968949ce…e865`，exe sha256 `3bcb7b2b…34d7`，补丁 15 个），`校验发布包.py` OK；部署 `E://[3]Nikke//Laplacehub//Laplacehub.exe`（旧版备份 `.old-20261231-2244`）+ manifest.json + docs + Features；`20_交付\manifest.json` 同步为 1.43.0。
 - 上线：源码已提交 main `f36d720` + tag `v1.43.0` 推 GitHub（含 12-14 以来 34 个本地提交与本次 620 文件）；GitHub Release [v1.43.0](https://github.com/theifxzx666-blip/Nikke_Laplacehub/releases/tag/v1.43.0)（id 505490248）已上传 zip + manifest.json，回读 digest 与本地一致；提交前把文档里的测试口令与口令摘要脱敏；`src/assets/acehook2.dll.bak-20261223` 未入库。
 - 待办：运行中的 Laplacehub.exe PID 114860 仍是 162 版，需重启；Gitee 未同步（缺 GITEE_TOKEN，release 与 raw 清单仍指旧版，国内走 ghfast/gh-proxy 兜底）；`--ui hosts` 验收时自动跑过真实选优并重写 hosts 私服区块（session=20261231224055，当时检测到代理故 cloud 未钉）；服务端 `cache\local-locale` 仍 154 表。
+
+- 复盘（2026-12-31）：`核心目录\复盘_1.43.0_单角色养成与Hosts选优_20261231.md` —— 需求→落点、单角色规则表、选优参数表与缓存纪律、踩坑清单、**下次发版 SOP（§6）**、可复用资产索引、遗留项；同轮修正 AGENTS.md / 流程_变更提案与评审.md / 本文件 §三 的旧部署路径与旧产物路径（F 盘 → `E://[3]Nikke//Laplacehub`、`src\release` → `临时车间\release\<ver>`）。
