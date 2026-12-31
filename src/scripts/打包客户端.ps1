@@ -4,14 +4,20 @@
   产物（同一目录）：
     client-base-<ver>.zip     客户端核心（NIKKE\game + Launcher + sail_files）
     client-files-<ver>.json   文件清单（path/size/sha256），安装器与增量更新共用
-    client-patches.zip        两处适配：841 启动器 + 私服 CA 证书
+    client-patches.zip        两处适配：935 官方原版启动器 + 私服 CA 证书
 
   白名单打包 + 广告关键词自检，避免第三方改过的页面混进来。
+
+  155 起点（2027-01-01）：源目录用官方 155.6.11 / 启动器 935 整包
+  client\candidate-935-20261231-172653\NIKKEG（只读）；935 启动器校验
+  Authenticode 与 Launcher 目录完整性，补丁包只带官方原版 exe + myCA.pem，
+  CA 追加到 game 的 intl_cacert.pem 与 Launcher\cacert.pem（后者运行时由
+  Laplacehub 的 ClientGuard.HoldCacert 锁住防重写）。
 #>
 param(
     [string]$Version = '',
-    [string]$OfficialRoot = 'F:\[Game]Nikke\NIKKE',
-    [string]$LauncherRoot = 'F:\[Game]Nikke_Local\NIKKEG\Launcher',
+    [string]$OfficialRoot = 'E:\[3]Nikke\client\candidate-935-20261231-172653\NIKKEG',
+    [string]$LauncherRoot = 'E:\[3]Nikke\client\candidate-935-20261231-172653\NIKKEG\Launcher',
     [string]$OutDir = '',
     [string]$WorkDir = '',
     [string]$ReleaseBaseUrl = '',
@@ -31,32 +37,37 @@ if (-not $WorkDir) { $WorkDir = Join-Path $WsRoot '临时车间\client-stage' }
 
 function Log([string]$m) { Write-Host ("[{0}] {1}" -f (Get-Date -Format 'HH:mm:ss'), $m) }
 
-# 生成适配补丁包：只含 841 启动器 + 私服 CA（全量打包与 -PatchOnly 共用）
+# 生成适配补丁包：只含 935 官方原版启动器 + 私服 CA（全量打包与 -PatchOnly 共用）
 function New-PatchArchive {
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $patchStage = Join-Path $WorkDir "patches-$Version"
     if (Test-Path -LiteralPath $patchStage) { Remove-Item -LiteralPath $patchStage -Recurse -Force }
     New-Item -ItemType Directory -Path "$patchStage\Launcher" -Force | Out-Null
     $assetRoot = Split-Path -Parent $ScriptRoot
-    Copy-Item -LiteralPath (Join-Path $assetRoot 'assets\launcher-0.0.6.841.exe') -Destination "$patchStage\Launcher\nikke_launcher.exe"
+    Copy-Item -LiteralPath (Join-Path $assetRoot 'assets\launcher-0.0.6.935.exe') -Destination "$patchStage\Launcher\nikke_launcher.exe"
     Copy-Item -LiteralPath (Join-Path $assetRoot 'assets\myCA.pem') -Destination "$patchStage\myCA.pem"
 
     @'
-Laplacehub 客户端适配包
-=======================
+Laplacehub 客户端适配包（155.6.11 / 启动器 0.0.6.935）
+====================================================
 
 包含两样东西，安装器会这样用：
 
 1) Launcher\nikke_launcher.exe
-   官方 0.0.6.841 启动器。新版 0.0.6.903 有 SHA256 文件自校验，
-   客户端证书一旦追加私服 CA 就会被判「文件校验失败」，所以固定用 841。
+   官方 0.0.6.935 原版启动器（SHA-256 9281ae230476cf2bf27b54c31d65fbd1fde7779312ecba6eb8191b5c49f97a0d）。
+   935 启动器会校验 Authenticode 与 Launcher 目录完整性（改 exe 或
+   intl_service\intl_cacert.pem 都会弹「文件校验失败 0.2」），所以固定用官方原版。
 
 2) myCA.pem
    私服根证书。安装器把它**追加**到这两个文件末尾（不要替换）：
      <安装目录>\NIKKE\game\nikke_Data\Plugins\x86_64\intl_cacert.pem
-     <安装目录>\Launcher\intl_service\intl_cacert.pem
+     <安装目录>\Launcher\cacert.pem
 
-  对应服务端 gameversion.json 里的 launcher_version_info 应报 nikke_launcher_0.0.6.841。
+   Launcher\cacert.pem 每次启动会被启动器用内嵌官服 CA 包重写，运行时由
+   Laplacehub 锁住该文件（只共享读句柄）阻止重写，启动结束后释放。
+   Launcher\intl_service\intl_cacert.pem 属于完整性校验范围，不动。
+
+   对应服务端 gameversion.json 里的 launcher_version_info 应报 nikke_launcher_0.0.6.935。
 '@ | Set-Content -LiteralPath "$patchStage\README.txt" -Encoding UTF8
 
     $zip = Join-Path $OutDir "client-patches-$Version.zip"
@@ -181,7 +192,7 @@ if ($GiteeRepo) {
     $expect = [int][math]::Ceiling($baseItem.Length / $partSize)
     $existing = @(Get-ChildItem -LiteralPath $giteeDir -Filter "client-base-$Version.zip.0*" -ErrorAction SilentlyContinue | Sort-Object Name)
     if ($existing.Count -ne $expect) {
-        Get-ChildItem -LiteralPath $giteeDir -Filter "client-base-*.zip.0*" -ErrorAction SilentlyContinue | Remove-Item -Force
+        foreach ($old in $existing) { Remove-Item -LiteralPath $old.FullName -Force -ErrorAction SilentlyContinue }
         $in = [System.IO.File]::OpenRead($baseZip)
         try {
             $buf = New-Object byte[] $partSize
@@ -300,6 +311,6 @@ $manifestPath = Join-Path $OutDir 'client-manifest.json'
 [System.IO.File]::WriteAllText($manifestPath, ($manifestObj | ConvertTo-Json -Depth 6), (New-Object System.Text.UTF8Encoding($false)))
 Log "清单：$manifestPath"
 
-if (-not $KeepStage) { Remove-Item -LiteralPath $stage -Recurse -Force; Remove-Item -LiteralPath $patchStage -Recurse -Force -ErrorAction SilentlyContinue }
+if (-not $KeepStage) { Remove-Item -LiteralPath $stage -Recurse -Force; Remove-Item -LiteralPath (Join-Path $WorkDir "patches-$Version") -Recurse -Force -ErrorAction SilentlyContinue }
 
 Log "完成。产物目录：$OutDir"

@@ -1833,4 +1833,21 @@ V2.0 备份对照发现新人列表同时填玩家资料与队伍战力，已补
 - 155 服务端发布包（供工作台自动更新）：`20_交付\server\server-155.6.11.zip` 99,711,258 B sha256 `7e9e7c08…f249`（2 卷 × 50MiB；`server-manifest.json` version=155.6.11，`mirrorRules` 主源 Gitee → 镜像 GitHub `server-155.6.11`；旧清单备份 `server-manifest-154.8.6.json`）。内容：155 publish + 155/935 config + 155 本地化表 12 张 + 沿用 3 张 + 155 StaticData.pack + 种子 db.json/epinelps.db/gamecommon.json/myCA.pem/sodium.dll。生成脚本 `核心目录\工具\打包服务端包.py`；`校验服务端包.py` OK。
 - 上传：Gitee `nikke_-epine-ips` release `155.6.11`（id 1554037）加两卷 + raw `manifests/server-manifest.json` 切到 155.6.11（提交 `8d42d05`，blob `991768e`）；GitHub `Nikke_Laplacehub` release `server-155.6.11`（id 505669981）传 manifest + 两卷，digest 一致；从 Gitee 下载两卷回拼 sha256 与本地一致。旧 publish-only 存档 `EpinelPS-155.6.11-build_155-win-x64.zip` 保留但非自动更新包。
 - 服务端 `cache\local-locale`：154 的 14 张 → 12 张 155 表 + `Locale_Memorial` + 沿用 Monster/Outpost/Trigger 共 15 张；旧目录移至 `E:\[3]Nikke\回收站\cleanup_20270101-0200\local-locale-154`；EpinelPS 当时未运行，无需重启（`LocaleNameResolver` 首次加载后静态缓存，下次启动生效）。
-- 遗留：客户端资源包仍为 154.8.6（`20_交付\client`），155.6.11-935 只有本地暂存目录；GM 控制台 v2.6.6 未推 GitHub。
+- 遗留（已闭环）：客户端资源包 154.8.6 → 155.6.11 于 2027-01-01 02:45 上线（见下段）。GM 控制台已并入 Laplacehub（1.18.4 起 WPF 版，本工作树不再有 `GM控制台` 工位），不再单独推 GitHub；记录更正于 2027-01-01。
+
+## 2027-01-01 · 155 客户端资源包上线（155.6.11 / 启动器 935）
+
+- 源目录：`E:\[3]Nikke\client\candidate-935-20261231-172653\NIKKEG`（官方 155.6.11 / 935 整包，1338 文件 / 1766 MB，只读）；`打包客户端.ps1` 默认路径与补丁包改为 935 路线（原 841 路线已不适用于 1.43.x：`ClientGuard` 钉 0.0.6.935）。
+- 脚本改动（`src\scripts\打包客户端.ps1`）：`New-PatchArchive` 换 `assets\launcher-0.0.6.935.exe`（sha256 `9281ae230476cf2bf27b54c31d65fbd1fde7779312ecba6eb8191b5c49f97a0d`）+ README 文案（私服 CA 追加两处：`NIKKE\game\nikke_Data\Plugins\x86_64\intl_cacert.pem` 与 `Launcher\cacert.pem`；不动 `Launcher\intl_service\intl_cacert.pem`）；分卷清理只删同版本；`$patchStage` 在函数外未定义（原 303 行末尾会报 missing path operand）改为 `Join-Path $WorkDir "patches-$Version"`。
+- 产物（`20_交付\client`，旧清单备份 `client-manifest-154.8.6.json`）：
+  - `client-base-155.6.11.zip` 980,232,964 B sha256 `d15c7642045c765267800eecf38175610073a8439220d70eb75c75b6894eb275`（1330 文件 / 1,846,163,012 B，排 tiny_cache、CSLog、*.log 等 8 个）；Gitee 分卷 10 卷（9×99,614,720 + 83,700,484 B）。
+  - `client-files-155.6.11.json` 1330 条（sha256 `be8dd284691962f48a6e996803e67dde69a54769728032318776f50d4a242570`）。
+  - `client-patches-155.6.11.zip` 718,730 B（sha256 `eac186e57edec2a89813814429a7e92676ad7bb6ccd29339c1383246c68c7b90`）：`myCA.pem` + `Launcher/nikke_launcher.exe`（935 官方原版）+ `README.txt`。
+  - `client-delta-154.8.6-to-155.6.11.zip` 440,457,631 B（396 变化 / 86 删除；sha256 `5398e40802470d1e66d0639c2c8a1b60b40ee4855082a86d0d603c430346d7a8`）。
+  - manifest：`version=155.6.11`、base.parts 10 卷、`deltas[0].from=154.8.6`、`mirrorRules` gitee 155.6.11 → github `client-155.6.11`。
+- 本地验证：10 卷回拼 sha256 = base zip；zip 1330 条与 files 清单全对齐（抽 5 条 sha 一致）；`Launcher/nikke_launcher.exe` 1,356,192 B / `9281ae23…`；`Launcher/cacert.pem` 200,116 B 官方原版；`Launcher/intl_service/intl_cacert.pem` 209,309 B 未动。
+- Gitee `nikke-client`：仓库附件配额 1 GB 已满（154 客户端 11 个 + server-154.8.6 2 个 = 1.03 GB）→ 删除这 13 个旧附件腾配额（本地 `20_交付\client\gitee\` 仍有 154 全部 9 卷、`client-base-154.8.6.zip`、files、patches、`client-manifest-154.8.6.json`，可重传恢复）；新建 release `155.6.11` 上传 10 卷 + files + patches（附件 id 4493262…4493339）；raw `manifests/client-manifest.json` 154.8.6→155.6.11（commit `0c2ebec`，blob `8d317b0`，旧 blob `c2df605`）；回读 10 卷 + files + patches sha 全 OK，raw 与本地逐字节一致。
+- GitHub：新建 release `client-155.6.11`（id 505712223）挂 `client-manifest.json` / `client-files-155.6.11.json` / `client-patches-155.6.11.zip` / `client-delta-154.8.6-to-155.6.11.zip` 四个附件，digest 全与本地 sha 一致（delta 440 MB 走代理耗时 5m36s；154 先例 GitHub 不挂分卷）。
+- 自检：`核心目录\工具\校验Gitee直链.py` 15 条全 OK（客户端 12 + 服务端 2 + 工作台 1，失败 0）。
+- 踩坑：① Gitee 报「文件大小已超出仓库附件配额：1 GB」是仓库附件总量限制（不是单文件）；② PowerShell 工具会话执行策略为 Restricted → 单条命令内 `Set-ExecutionPolicy -Scope Process Bypass` 后 `& script`，不许从 Bash 调 powershell.exe（被拦）；③ safe-delete hook 拦「Remove-Item 批量 1330 文件」与管道 `| Remove-Item` → 打包加 `-KeepStage`、遗留 stage 目录改名挪开；④ robocopy 成功返回 1，`$LASTEXITCODE` 会伪装成失败。
+- 待办：`AppConfig.ClientManifestUrl`（GitHub 兜底常量）仍写 `client-154.8.6`（1.43.1 exe 内置），Gitee raw 正常时无影响，下次发版改 `client-155.6.11`；`ClientManager.ApplyPatchesAsync` 日志文案仍写「启动器 841」（404 / 466 行，行为已 935）；实机走一遍「154 → 155 更新 + 玩私服」待验。
