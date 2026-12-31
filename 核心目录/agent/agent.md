@@ -1860,3 +1860,16 @@ V2.0 备份对照发现新人列表同时填玩家资料与队伍战力，已补
 - 旧版升到 1.43.1 后：`ServerManifestUrls` / `ClientManifestUrls` 默认 Gitee raw（155 清单），多源取版本最高 → 拿到 155.6.11；154.8.6 客户端 → delta `client-delta-154.8.6-to-155.6.11.zip`（440 MB，GitHub，gh-proxy 前缀可用 206；ghfast 本机 0.03s 失败）或 base 10 卷（Gitee 200）。
 - 规矩（下次发版必守）：**资源类 GitHub Release（`server-*` / `client-*`）一律 `prerelease=true`**，否则会抢走 `releases/latest` 导致所有无 Gitee 镜像的旧版工作台自更新 404。工作台 release（`v*`）才保持正式。
 - 待 1.43.2 修：① `AppConfig.ServerManifestUrl` / `ClientManifestUrl` GitHub 兜底常量仍是 154（Gitee 挂时回落 154）；② `ClientManager.DownloadAsync` 调 `DownloadPartsAsync` 未传 `m.MirrorRules`（客户端 base 分卷没有 GitHub 备用源，服务端那边传了）；③ `ClientManager` / `ClientPatcher` / `UpdatePipeline` 的「启动器 841」遗留文案（行为已 935）。
+
+## 2027-01-01 · 1.43.2 升级链路三处修复（已发布双端）
+
+- 变更：
+  1. `Core\AppConfig.cs`：GitHub 兜底常量 `ServerManifestUrl` / `ClientManifestUrl` 由 `server-154.8.6` / `client-154.8.6` 改为 `server-155.6.11` / `client-155.6.11`；`HealMirrorSources` 把老配置里仍等于 154 旧内置串的地址就地迁到 155（自填地址不动）。
+  2. `Core\ClientManager.cs`：`DownloadAsync` 调 `DownloadPartsAsync` 补传 `m.MirrorRules`（此前漏传，客户端的 base 分卷没有 GitHub 备用源；服务端分卷一直有传）。
+  3. 清理 841 遗留文案：`ClientManager` 404/466 行改 `ClientGuard.PinnedLauncherVersion(cfg)`；`ClientPatcher.Missing`、`CheckReportWindow` 体检详情、`UpdatePipeline` 585 行报错改读兼容记录（0.0.6.935）；注释、README、使用说明、`--net-check` 样例链接同步 155。
+- 验证：build 0/0；test **390**（新增 `DefaultConfig_GithubFallbacks_Pin155`、`HealMirrorSources_UpgradesLegacy154GithubFallback`、`HealMirrorSources_KeepsCustomManifestUrl`）；`--selftest` 62；`架构体检.py --gate` 通过；干净目录解压 selftest 62 通过。
+- 打包：zip 94,887,586 B sha256 `f16528337e56633852c4a7bd617787bd37d0b03ceb4d9c29f3a1c26ea2ed65d1`（exe `76500f12…b179d4`，16 补丁）；发布清单 sha256 `50e1b7393f840dc2f9c99031a8883eba8374e48ff081cce4f4e91713e9706864`；`校验发布包.py` OK。
+- 部署：`E:/[3]Nikke/Laplacehub/Laplacehub.exe` 已换 1.43.2（旧 exe 备份 `.old-20270101-0256`），`manifest.json` / `docs` / `Features` 同步；旧进程 PID 201352 停止 → 新 PID **221760**，FileVersion 1.43.2.0；部署目录 `--selftest` 62 通过。
+- 上线：commit `9647d23` + tag `v1.43.2` 推 GitHub；GitHub Release `v1.43.2`（id 505730021）传 zip + manifest.json，digest 一致；`/releases/latest` = v1.43.2（非 pre），`latest/download/manifest.json` 200 version 1.43.2；资源 release `server-155.6.11` / `client-155.6.11` 保持 prerelease。Gitee `nikke_laplacehub` Release `v1.43.2`（id 1554271，附件 id 4493470/4493471），回读 zip sha256 MATCH；raw `manifests/manifest.json` 1.43.2（blob `642d900`，commit `0609593`）与本地逐字节一致；`校验Gitee直链.py` 15 条失败 0。
+- 附带：后台把 `client-base-155.6.11.zip.001–010` 补传到 GitHub `client-155.6.11`，让第 2 项补的分卷规则真正有备用源可用（原只有 4 个附件，规则展开会 404）。
+- 待办：实机 UI「服务端更新 → 预检」对 155 整包确认 16 号探针显示通过；实机走一遍 154.8.6 → 155.6.11 客户端更新。
