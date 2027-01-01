@@ -18,8 +18,8 @@ function navTo(mode,side=0,round=0,pos=0){if(mode===2){if(active===3)bind(champB
 function taken(k){return state[m][s].findIndex((t,i)=>(m||i===r)&&t.some(u=>u?.k===k))}
 function card(u,action,source='',mark=''){
  if(!u)return '<button class="card empty" onclick="'+action+'">＋</button>'
- let x=D[u.k],img=f=>'<img src="img/'+f+'.webp" alt="">'
- return '<button title="'+esc(x.name)+' · '+x.role+' · '+x.weapon+'" aria-label="'+esc(x.name)+'" class="card '+(mark?'used':'')+'" data-used="'+mark+'" onclick="'+action+'" '+(source?'draggable="true" ondragstart="startDrag(event,\''+source+'\')"':'')+'><img class="person" src="img/'+u.k+'.webp" alt=""><img class="frame" src="img/large-card-frame-'+(x.rarity==='SSR'?'gold':'cyan')+'.webp" alt=""><span class="badges '+x.el+'">'+img('element-'+x.el)+img('burst-'+(x.burst==='p'?'all':x.burst))+img('weapon-'+x.weapon.toLowerCase())+'</span><i>'+rom[x.burst]+'</i><strong><em>Lv.'+u.lv+'</em>'+x.name+'</strong></button>'
+ let x=D[u.k],img=f=>'<img src="'+unitImage(f)+'" alt="">'
+ return '<button title="'+esc(x.name)+' · '+x.role+' · '+x.weapon+'" aria-label="'+esc(x.name)+'" class="card '+(mark?'used':'')+'" data-used="'+mark+'" onclick="'+action+'" '+(source?'draggable="true" ondragstart="startDrag(event,\''+source+'\')"':'')+'><img class="person" src="'+unitImage(u.k)+'" alt=""><img class="frame" src="img/large-card-frame-'+(x.rarity==='SSR'?'gold':'cyan')+'.webp" alt=""><span class="badges '+x.el+'">'+img('element-'+x.el)+img('burst-'+(x.burst==='p'?'all':x.burst))+img('weapon-'+x.weapon.toLowerCase())+'</span><i>'+rom[x.burst]+'</i><strong><em>Lv.'+u.lv+'</em>'+x.name+'</strong></button>'
 }
 function startDrag(e,x){drag=x;e.dataTransfer.setData('text/plain',x)}
 document.addEventListener('dragend',()=>{drag=null;document.querySelectorAll('.over').forEach(x=>x.classList.remove('over'))})
@@ -55,7 +55,7 @@ function library(){poolbarDraw();
 }
 function removeUnit(){snapshot();team()[p]=null;peek=null;draw()}
 function level(el,i){if(!el.checkValidity()||!el.value){say('请输入有效等级');detail();return}snapshot();if(i===-1)Object.assign(team()[p],{lv:+el.value,manual:true});else team()[p].s[i]=+el.value;draw()}
-function showArt(k){$('art').innerHTML='<img src="img/'+k+'-art.webp">';$('art').showModal()}
+function showArt(k){$('art').innerHTML='<img src="'+unitImage(k,true)+'">';$('art').showModal()}
 function modal(title,html){$('pop').className='';$('pop').innerHTML='<div class="row"><h2>'+title+'</h2><button class="end" onclick="pop.close()">关闭　×</button></div>'+html;if(!pop.open)pop.showModal()}
 function groupCopy(n){snapshot();names[m][active+1]=copy(m?labels(0):[labels(0)[n]]);state[m][1]=copy(m?state[m][0]:[state[m][0][n]]);draw();if(pop.open)versus()}
 function analysisView(){

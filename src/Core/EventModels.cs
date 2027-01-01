@@ -64,7 +64,9 @@ public sealed class EventBannerRow : INotifyPropertyChanged
     /// <summary>活动类型的中文名；没收录的保留英文枚举名。</summary>
     public string TypeText => EventTypeNames.Get(SystemTypeName);
     public bool InitiallyEnabled { get; init; }
-    public string Summary => !CanEnable ? "关联或类型待核对" : "暂无简介";
+    public string ScheduleText => OfficialSchedule.Event(EventId) is { } period
+        ? $"{period.Status(DateTimeOffset.UtcNow)} · {period.End.ToOffset(TimeSpan.FromHours(8)):MM/dd HH:mm} 截止" : Summary;
+    public string Summary => !CanEnable ? "关联或类型待核对" : $"活动 {EventId}";
 
     /// <summary>活动列显示文本：有像样的名字就用名字，否则用代号。</summary>
     public string Display => !LooksMeaningful(Name) ? Code : Name;
@@ -125,6 +127,48 @@ public sealed class EventBannerRow : INotifyPropertyChanged
 }
 
 /// <summary>EventSystemType 枚举 → 中文名。没收录的直接显示英文枚举名。</summary>
+internal static class EventResources
+{
+    static readonly Lazy<Dictionary<int,string>> Codes = new(() =>
+    {
+        var assembly = typeof(EventResources).Assembly;
+        using var stream = assembly.GetManifestResourceStream(assembly.GetManifestResourceNames()
+            .Single(n => n.EndsWith(".event_resources.json", StringComparison.Ordinal)))!;
+        return System.Text.Json.JsonSerializer.Deserialize<Dictionary<int,string>>(stream)!;
+    });
+
+    internal static string Code(int id) => Codes.Value.GetValueOrDefault(id, "");
+    internal static string Label(int id) => Code(id) switch
+    {
+        "FAIRYTALESEND" => "FAIRY TALE'S END",
+        "RAIDRUSH_MAYHEM" => "RAID RUSH · MAYHEM",
+        "GACHA_C474" => "桃乐丝：女神",
+        _ => ""
+    };
+
+    internal static string Title(int id, string fallback)
+    {
+        if (OfficialSchedule.Event(id) is { } period) return period.Title;
+        var label = Label(id);
+        if (label.Length > 0) return label;
+        var code = Code(id);
+        if (code.StartsWith("GACHA_C") && int.TryParse(code[7..], out int character))
+        {
+            var zh = AppServices.Names?.Resolve("Character:" + character).Zh;
+            if (!string.IsNullOrEmpty(zh)) return zh;
+        }
+        return code.Length > 0 && (fallback is "" or "0" || fallback.Contains("event_name_"))
+            ? code.Replace('_', ' ') : fallback;
+    }
+
+    internal static bool Matches(int id, string query)
+    {
+        static string Normalize(string text) => new(text.Where(char.IsLetterOrDigit).ToArray());
+        var key = Normalize(query);
+        return key.Length > 0 && Normalize(Code(id)).Contains(key, StringComparison.OrdinalIgnoreCase);
+    }
+}
+
 public static class EventTypeNames
 {
     private static readonly Dictionary<string, string> Map = new(StringComparer.OrdinalIgnoreCase)
@@ -160,6 +204,7 @@ public static class EventTypeNames
         ["ArenaSpecialGroupShuffle"] = "特殊竞技场分组",
         ["NKSMiniGame"] = "NKS 小游戏",
         ["DatingSimulator"] = "恋爱模拟",
+        ["68"] = "RAID RUSH",
         ["DessertRush"] = "甜点冲刺",
         ["CE003MiniGame"] = "CE003 小游戏",
         ["TowerDefense"] = "塔防",
@@ -224,7 +269,11 @@ public sealed class EventItemRow : INotifyPropertyChanged
 
     public string TypeText => EventTypeNames.Get(SystemTypeName);
     public bool InitiallyEnabled { get; init; }
-    public string Summary => !CanEnable ? "关联或类型待核对" : "暂无简介";
+    public string ScheduleText => OfficialSchedule.Event(Id) is { } period
+        ? $"{period.Status(DateTimeOffset.UtcNow)} · {period.End.ToOffset(TimeSpan.FromHours(8)):MM/dd HH:mm} 截止" : Summary;
+    public string Summary => !CanEnable ? $"待核对 · {SystemTypeName}" :
+        Id == 250001 ? "仅配置开放状态，战斗支持未验证" :
+        BannerId > 0 ? $"横幅 {BannerId}" : Resource == "0" ? "" : Resource;
 
     /// <summary>活动列：代号 → 像样的中文名 → 「活动 Id」。</summary>
     public bool CanEnable => Id > 0 && Linked && EventTypeNames.Known(SystemTypeName);
@@ -237,6 +286,7 @@ public sealed class EventItemRow : INotifyPropertyChanged
                           && !Name.Contains(':')
                           && !Name.Contains("event_name_", StringComparison.OrdinalIgnoreCase);
 
+            if (EventResources.Label(Id).Length > 0) return EventResources.Label(Id);
             if (Resource.Length > 0 && !nameOk) return Resource;
             if (nameOk) return Name;
             if (Resource.Length > 0) return Resource;

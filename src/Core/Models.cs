@@ -42,6 +42,11 @@ public sealed record LogEntry(DateTime Time, LogLevel Level, string Text, string
     /// <summary>表格里的时间列。default = 这一行没有时间戳（服务端 stdout 的响应体续行），显示空。</summary>
     public string TimeText => Time == default ? "" : Time.ToString("HH:mm:ss");
 
+    public string DisplayText => Time == default ? Text :
+        Text.StartsWith(TimeText + " ", StringComparison.Ordinal) ? Text[(TimeText.Length + 1)..] :
+        System.Text.RegularExpressions.Regex.Replace(Text,
+            @"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d,\d{3} \[\d+\] \w+\s+EpinelPS\.Utils\.Logging - ", "");
+
     public string CodeText => string.IsNullOrWhiteSpace(Code) ? (Level == LogLevel.Error ? "无原码" : "—") : Code;
 
     public string TextEnText => string.IsNullOrWhiteSpace(TextEn) ? "" : TextEn;

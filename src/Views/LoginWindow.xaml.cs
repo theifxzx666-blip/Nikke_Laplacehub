@@ -2,6 +2,7 @@ using System.Windows;
 using System.Security.Cryptography;
 using System.Text;
 using Laplacehub.Core;
+using Laplacehub.Data;
 using Laplacehub.Services;
 using Wpf.Ui.Controls;
 
@@ -9,6 +10,35 @@ namespace Laplacehub.Views;
 
 public partial class LoginWindow : FluentWindow
 {
+    StarterSave? _starter;
+
+    async Task PrefillAsync()
+    {
+        if (!StarterSave.Local(TxtUrl.Text) || TxtUser.Text.Length != 0 || TxtPass.Password.Length != 0) return;
+        try
+        {
+            var path = AppServices.Archive.DbPath ?? ConfigStore.Load()?.DbPath;
+            var seed = await Task.Run(() => StarterSave.Read(path));
+            if (seed is null || !IsLoaded || !StarterSave.Local(TxtUrl.Text) ||
+                TxtUser.Text.Length != 0 || TxtPass.Password.Length != 0) return;
+            TxtUser.Text = seed.Account;
+            TxtPass.Password = seed.Password;
+            _starter = seed;
+            if (string.IsNullOrWhiteSpace(Status.Text))
+                Status.Text = "已填入内置存档的初始账号和密码。若已改密，请输入新密码。";
+            void ClearDefault()
+            {
+                if (_starter is null) return;
+                _starter = null;
+                if (TxtPass.Password == seed.Password) TxtPass.Password = "";
+                if (Status.Text.StartsWith("已填入内置存档")) Status.Text = "";
+            }
+            TxtUrl.TextChanged += (_, _) => ClearDefault();
+            TxtUser.TextChanged += (_, _) => ClearDefault();
+        }
+        catch (Exception ex) { AppServices.Log.Warn("未能读取内置存档信息：" + ex.GetType().Name); }
+    }
+
     public LoginWindow(string? initialMessage = null)
     {
         InitializeComponent();
@@ -32,6 +62,7 @@ public partial class LoginWindow : FluentWindow
 
             // 验收：LH_WINDOW_SHOT=<png> 时截图退出（深浅色排版验收用）
             UiShot.Arm(this);
+            _ = PrefillAsync();
         };
     }
 
@@ -90,7 +121,7 @@ public partial class LoginWindow : FluentWindow
         try
         {
             var s = AppServices.Settings;
-            var (ok, msg) = await AppServices.Session.LoginAsync(url, user, pass, s.LastUserId);
+            var (ok, msg) = await AppServices.Session.LoginAsync(url, user, pass, _starter is null ? s.LastUserId : StarterSave.UserId);
 
             if (!ok)
             {

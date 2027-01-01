@@ -225,6 +225,18 @@ public sealed class ApiClient : IDisposable
         return (ok, err);
     }
     /// <summary>GET /adminapi/soloraid?userId=&amp;raidId= → 单人突袭各难度状态。</summary>
+    internal async Task<T> MuseumAsync<T>(string route, object? data = null)
+    {
+        using var req = NewRequest(data is null ? HttpMethod.Get : HttpMethod.Post, "/adminapi/soloRaidMuseum" + route);
+        if (data != null) req.Content = new StringContent(JsonSerializer.Serialize(data, JsonOpt), Encoding.UTF8, "application/json");
+        using var response = await _http.SendAsync(req);
+        if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
+            throw new InvalidOperationException("服务端未提供突袭博物馆接口，或找不到目标玩家。");
+        if (!response.IsSuccessStatusCode) throw new InvalidOperationException($"博物馆请求失败（HTTP {(int)response.StatusCode}）");
+        return JsonSerializer.Deserialize<T>(await response.Content.ReadAsStringAsync(), JsonOpt)
+            ?? throw new InvalidOperationException("博物馆响应为空。");
+    }
+
     public async Task<SoloRaidConfigDto> GetSoloRaidAsync(ulong userId, int raidId = 0)
     {
         string url = $"/adminapi/soloraid?userId={userId}" + (raidId > 0 ? $"&raidId={raidId}" : "");

@@ -51,6 +51,7 @@ public sealed class FirstRunWindow : Window
             ClipToBounds = true
         };
         var outer = new Grid();
+        outer.SetResourceReference(Grid.BackgroundProperty, "WindowBg");
         outer.Children.Add(new Border
         {
             Height = 90,
@@ -75,10 +76,10 @@ public sealed class FirstRunWindow : Window
         outer.Children.Add(titleBar);
 
         var panel = new StackPanel { Margin = new Thickness(24, 52, 24, 18) };
-        panel.Children.Add(new TextBlock { Text = "选择工作空间", FontSize = UiMetrics.F22, FontWeight = FontWeights.SemiBold });
+        panel.Children.Add(new ContentControl { Content = "选择工作空间", Tag = TryFindResource("Lap12"), Style = TryFindResource("LapHero") as Style });
         panel.Children.Add(new TextBlock
         {
-            Text = "选择一个文件夹。工作台会识别其中已有的安装，缺少的资源在下载时创建目录。其他盘的安装可在设置中选取。",
+            Text = "已有私服时，请选择安装根目录，工作台会查找已有文件。\n首次使用时，请选择空目录，再到「安装与更新」安装缺少的组件。\n请勿选择官服游戏目录。",
             FontSize = UiMetrics.F12, Opacity = 0.7, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 10)
         });
 
@@ -125,11 +126,11 @@ public sealed class FirstRunWindow : Window
         });
         var box = new TextBox
         {
-            Height = 34,
+            MinHeight = 36,
             FontSize = UiMetrics.F12_5,
             Padding = new Thickness(8, 0, 8, 0),
             VerticalContentAlignment = VerticalAlignment.Center,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden
         };
         box.TextChanged += (_, _) => box.ToolTip = box.Text;
         Grid.SetColumn(box, 1);

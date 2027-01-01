@@ -7,6 +7,7 @@
     <Border Background="{DynamicResource GlassPanel}" BorderBrush="{DynamicResource CardBorder}"
             BorderThickness="1" CornerRadius="18" Padding="24" TextElement.Foreground="{DynamicResource TextPrimaryBrush}">
         <StackPanel>
+            <ContentControl Style="{StaticResource LapHero}" Content="准备工作台" Tag="{StaticResource Lap22}"/>
             <DockPanel LastChildFill="True">
                 <Border DockPanel.Dock="Left" Width="40" Height="40" CornerRadius="10" Margin="0,0,12,0"
                         Background="{DynamicResource AccentSoft}">
@@ -17,7 +18,7 @@
                            Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12"/>
                 <StackPanel>
                     <TextBlock Text="Laplacehub" FontSize="19" FontWeight="SemiBold"/>
-                    <TextBlock Text="正在准备私服工作空间" Margin="0,3,0,0" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                    <TextBlock Text="检查本机设置与版本信息" Margin="0,3,0,0" Foreground="{DynamicResource TextSecondaryBrush}"/>
                 </StackPanel>
             </DockPanel>
             <ProgressBar x:Name="Completion" Height="7" Maximum="4" Margin="0,19,0,10"
@@ -35,7 +36,7 @@
                 </ItemsControl.ItemTemplate>
             </ItemsControl>
             <DockPanel Margin="0,14,0,0">
-                <Button x:Name="Enter" DockPanel.Dock="Right" Content="先进入工作台" Padding="12,5" IsEnabled="False"
+                <Button x:Name="Enter" DockPanel.Dock="Right" Content="进入工作台" Padding="12,5" IsEnabled="False"
                         ToolTip="检测将在后台继续" />
                 <ProgressBar x:Name="Activity" Width="38" Height="4" Margin="0,0,10,0"
                              IsIndeterminate="True" VerticalAlignment="Center"/>

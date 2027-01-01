@@ -14,6 +14,7 @@ public sealed class LogTail
     const int MaxBytesPerRead = 1024 * 1024;
 
     long _pos;
+    bool _skipRemainder;
 
     public long Position => _pos;
 
@@ -29,7 +30,7 @@ public sealed class LogTail
             if (!fi.Exists) return Array.Empty<string>();
             if (fi.Length < _pos)
             {
-                _pos = 0;
+                Reset();
                 ResetHappened = true;
             }
 
@@ -38,24 +39,25 @@ public sealed class LogTail
             if (length <= start) return Array.Empty<string>();
 
             // 首次打开：只看末尾 256KB，跳过第一行残片
-            var skipPartial = false;
+            var skipPartial = _skipRemainder;
             if (start == 0 && length > InitialTailBytes)
             {
                 start = length - InitialTailBytes;
                 skipPartial = true;
             }
 
-            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             fs.Seek(start, SeekOrigin.Begin);
 
-            var buffer = new byte[MaxBytesPerRead];
+            var buffer = new byte[(int)Math.Min(MaxBytesPerRead, length - start)];
             var n = fs.Read(buffer, 0, buffer.Length);
             if (n <= 0) { _pos = start; return Array.Empty<string>(); }
 
             if (skipPartial)
             {
                 var nl = Array.IndexOf(buffer, (byte)'\n', 0, n);
-                if (nl < 0) { _pos = start; return Array.Empty<string>(); }
+                if (nl < 0) { _pos = start + n; _skipRemainder = true; return Array.Empty<string>(); }
+                _skipRemainder = false;
                 start += nl + 1;
                 var remain = n - nl - 1;
                 if (remain <= 0) { _pos = start; return Array.Empty<string>(); }
@@ -66,7 +68,13 @@ public sealed class LogTail
             var lastNl = Array.LastIndexOf(buffer, (byte)'\n', n - 1);
             if (lastNl < 0)
             {
-                // 还没有完整的一行，等下次
+                // 超长响应超过单批上限时前移，避免永远重读同一段；常规半行等待写完。
+                if (n == MaxBytesPerRead)
+                {
+                    _pos = start + n;
+                    _skipRemainder = true;
+                    return new[] { "[WRN] 单行超过 1 MiB，已略过。完整内容请查看原始日志。" };
+                }
                 _pos = start;
                 return Array.Empty<string>();
             }
@@ -90,5 +98,5 @@ public sealed class LogTail
         }
     }
 
-    public void Reset() => _pos = 0;
+    public void Reset() { _pos = 0; _skipRemainder = false; }
 }

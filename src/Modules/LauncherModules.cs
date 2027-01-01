@@ -30,7 +30,7 @@ public sealed class GachaModule : IFeatureModule
 public sealed class UpdateModule : IFeatureModule
 {
     public string Id => "update";
-    public string Title => "版更管理";
+    public string Title => "安装与更新";
     public SymbolRegular Icon => SymbolRegular.ArrowSync24;
     public int Order => 1;
     public bool RequiresLogin => false;

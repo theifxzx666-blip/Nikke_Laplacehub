@@ -105,6 +105,7 @@ public sealed partial class UpdatePage
         if (!AppServices.Dialog.Confirm(Window.GetWindow(this), "应用服务端功能补丁",
             "请使用可信补丁。应用会备份并替换 EpinelPS.exe，请先退出当前服务端。继续？")) return;
         if (!JobManager.TryStart(JobKind.Server, "服务端功能补丁", out var job)) return;
+        using var transferScope = job.RouteDownload();
         using var ownedJob = job;
         try
         {
@@ -118,9 +119,10 @@ public sealed partial class UpdatePage
             await CheckFeaturesAsync();
             AppServices.Dialog.Info(Window.GetWindow(this), "功能补丁", result);
         }
-        catch (OperationCanceledException) { AppServices.Log.Info("[服务端补丁] 已取消"); }
+        catch (OperationCanceledException) { job.Cancel(); AppServices.Log.Info("[服务端补丁] 已取消"); }
         catch (Exception ex)
         {
+            job.Failed = true;
             AppServices.Log.Error("[服务端补丁] " + ex.Message, "UPD-2100");
             AppServices.Dialog.Error(Window.GetWindow(this), "功能补丁", ex.Message);
         }

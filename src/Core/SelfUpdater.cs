@@ -30,18 +30,26 @@ public static class SelfUpdateDownloader
     /// 选通道 → 流式下载 → sha256 校验。sha 不符整包重下一次，仍不符 UPD-7002。
     /// 首选通道 15 秒平均低于 150 KB/s 时自动切第二候选，并用 Range 从已有字节续传。
     /// </summary>
+    public sealed class PartSession
+    {
+        internal readonly AppConfig? Config = ConfigStore.Load();
+        internal volatile string? Preferred;
+    }
+
     public static async Task<string> DownloadAsync(
         SelfUpdateAsset asset,
         string version,
         IProgress<SelfUpdateProgress>? progress,
         Action<LauncherLogLevel, string, string, string>? log,
-        CancellationToken ct)
+        CancellationToken ct, PartSession? session = null)
     {
         var dir = Path.Combine(Path.GetTempPath(), "Laplacehub-update", Sanitize(version));
         Directory.CreateDirectory(dir);
         var zip = Path.Combine(dir, "pkg.zip");
 
-        var cfg = ConfigStore.Load();
+        ClientManager.RequireSpace(dir, asset.Size - (File.Exists(zip) ? new FileInfo(zip).Length : 0), "下载更新包");
+        var cfg = session is null ? ConfigStore.Load() : session.Config;
+        var preferredName = session?.Preferred ?? cfg?.SelfUpdatePreferredChannel;
         var channels = SelfUpdateMirrors.Build(asset, cfg);
         if (channels.Count == 0)
             throw new SelfUpdateException("UPD-7003", "manifest 没有可用下载通道");
@@ -52,8 +60,8 @@ public static class SelfUpdateDownloader
         {
             order = channels;
         }
-        else if (!string.IsNullOrWhiteSpace(cfg?.SelfUpdatePreferredChannel) &&
-                 channels.FirstOrDefault(c => c.Name.Equals(cfg!.SelfUpdatePreferredChannel, StringComparison.OrdinalIgnoreCase)) is { } preferred)
+        else if (!string.IsNullOrWhiteSpace(preferredName) &&
+                 channels.FirstOrDefault(c => c.Name.Equals(preferredName, StringComparison.OrdinalIgnoreCase)) is { } preferred)
         {
             order = new[] { preferred }.Concat(channels.Where(c => c != preferred)).ToList();
             log?.Invoke(LauncherLogLevel.Normal, "UPD-7000", "..",
@@ -66,6 +74,8 @@ public static class SelfUpdateDownloader
             if (fast.Count == 0) fast = probes.Take(2).ToList();
             order = fast.Select(p => channels.First(c => string.Equals(c.Url, p.Url, StringComparison.OrdinalIgnoreCase))).ToList();
             if (order.Count == 0) order = channels.Take(2).ToList();
+            // 前两名优先，其余线路保留用于故障切换。
+            order.AddRange(channels.Where(c => !order.Contains(c)).ToArray());
             var best = fast.FirstOrDefault();
             log?.Invoke(LauncherLogLevel.Success, "UPD-7000", "OK",
                 $"使用通道 {order[0].Name}（{(best is null ? 0 : best.BytesPerSecond / 1024):0} KB/s）");
@@ -84,7 +94,16 @@ public static class SelfUpdateDownloader
         {
             try
             {
-                if (File.Exists(zip)) File.Delete(zip);
+                ct.ThrowIfCancellationRequested();
+                if (attempt == 0 && File.Exists(zip) && expected.Length == 64 &&
+                    (asset.Size <= 0 || new FileInfo(zip).Length == asset.Size) &&
+                    string.Equals(await Task.Run(() => Sha256File(zip), ct), expected, StringComparison.OrdinalIgnoreCase))
+                {
+                    var length = new FileInfo(zip).Length;
+                    progress?.Report(new SelfUpdateProgress(length, length, 1));
+                    log?.Invoke(LauncherLogLevel.Success, "UPD-7002", "OK", "已复用校验通过的下载缓存");
+                    return zip;
+                }
 
                 log?.Invoke(LauncherLogLevel.Normal, "UPD-7002", "..",
                     $"开始下载（{order[0].Name}，{asset.Size / 1048576.0:0.0} MB）");
@@ -94,7 +113,8 @@ public static class SelfUpdateDownloader
                 var actual = Sha256File(zip);
                 if (string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase))
                 {
-                    if (cfg is not null)
+                    if (session is not null) session.Preferred = used.Name;
+                    else if (cfg is not null && !local && cfg.SelfUpdatePreferredChannel != used.Name)
                     {
                         cfg.SelfUpdatePreferredChannel = used.Name;
                         ConfigStore.Save(cfg);
@@ -109,7 +129,7 @@ public static class SelfUpdateDownloader
                 log?.Invoke(LauncherLogLevel.Warn, "UPD-7002", "WRN",
                     $"sha256 不符，删除重下一次（{attempt + 1}/2）");
             }
-            catch (OperationCanceledException) { throw; }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch (Exception ex)
             {
                 last = ex;
@@ -118,7 +138,7 @@ public static class SelfUpdateDownloader
                     $"下载失败（{attempt + 1}/2）：{ex.Message}");
             }
 
-            try { if (File.Exists(zip)) File.Delete(zip); } catch { /* ignore: 清理/探测失败不影响主流程（I2 统一标注） */ }
+            if (lastWasSha && File.Exists(zip)) File.Delete(zip);
 
             if (attempt == 0)
                 log?.Invoke(LauncherLogLevel.Normal, "UPD-7002", "..", "准备重试…");
@@ -161,7 +181,7 @@ public static class SelfUpdateDownloader
                 log?.Invoke(LauncherLogLevel.Warn, "UPD-7000", "WRN",
                     $"{channel.Name} 平均 {ex.BytesPerSecond / 1024:0} KB/s，已无备用通道");
             }
-            catch (Exception ex) when (i + 1 < order.Count)
+            catch (Exception ex) when (!ct.IsCancellationRequested && i + 1 < order.Count)
             {
                 last = ex;
                 log?.Invoke(LauncherLogLevel.Warn, "UPD-7000", "WRN",
@@ -203,6 +223,8 @@ public static class SelfUpdateDownloader
         if (!resp.IsSuccessStatusCode)
             throw new IOException($"HTTP {(int)resp.StatusCode}");
 
+        if (resp.StatusCode == HttpStatusCode.PartialContent && resp.Content.Headers.ContentRange?.From != start)
+            throw new IOException("下载源返回的续传位置不匹配，已停止拼接");
         if (start > 0 && resp.StatusCode != HttpStatusCode.PartialContent)
         {
             start = 0;
@@ -242,7 +264,7 @@ public static class SelfUpdateDownloader
                     $"{channel.Name} 下载 {pct}%");
             }
 
-            if (allowSwitch && sw.Elapsed.TotalSeconds >= 15)
+            if (allowSwitch && received < total && sw.Elapsed.TotalSeconds >= 15)
             {
                 var avg = (received - firstBytes) / sw.Elapsed.TotalSeconds;
                 if (avg < 150 * 1024)
@@ -250,6 +272,8 @@ public static class SelfUpdateDownloader
             }
         }
 
+        if (total > 0 && received != total)
+            throw new IOException($"下载不完整（收到 {received} / {total} 字节），将尝试续传");
         progress?.Report(new SelfUpdateProgress(received, total > 0 ? total : received,
             total > 0 ? Math.Clamp((double)received / total, 0, 1) : 1));
     }

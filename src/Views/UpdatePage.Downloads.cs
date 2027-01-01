@@ -16,6 +16,14 @@ namespace Laplacehub.Views;
 public sealed partial class UpdatePage
 {
     Border _dock = null!;
+    readonly Image _transferArt = new() { Width = 46, Height = 46, Margin = new Thickness(0,0,12,0), IsHitTestVisible = false };
+    string? _transferState;
+    void ShowTransferArt(string state)
+    {
+        if (_transferState == state) return;
+        _transferState = state;
+        _transferArt.SetResourceReference(Image.SourceProperty, state);
+    }
     Grid _dockHead = null!;
     TextBlock _dockTitle = null!;
     TextBlock _dockStep = null!;
@@ -94,6 +102,10 @@ public sealed partial class UpdatePage
         stack.Children.Add(barRow);
         stack.Children.Add(_dockIdle);
 
+        var row = new DockPanel();
+        RenderOptions.SetBitmapScalingMode(_transferArt, BitmapScalingMode.HighQuality);
+        row.Children.Add(_transferArt);
+        row.Children.Add(stack);
         _dock = new Border
         {
             BorderThickness = new Thickness(1),
@@ -101,7 +113,7 @@ public sealed partial class UpdatePage
             Padding = new Thickness(16, 10, 16, 10),
             Margin = new Thickness(0, 12, 0, 0),
             Visibility = Visibility.Collapsed,
-            Child = stack
+            Child = row
         };
         _dock.SetResourceReference(Border.BackgroundProperty, "GlassStrong");
         _dock.SetResourceReference(Border.BorderBrushProperty, "GlassBorder");
@@ -116,7 +128,8 @@ public sealed partial class UpdatePage
         var job = JobManager.Primary(downloadsOnly: true);
         if (job is null)
         {
-            var last = JobManager.History.FirstOrDefault();
+            var recent = DownloadJournal.Recent.Where(t => t.Ended).Take(8).ToArray();
+            var last = recent.FirstOrDefault();
             if (last is null)
             {
                 _dock.Visibility = Visibility.Collapsed;
@@ -128,7 +141,10 @@ public sealed partial class UpdatePage
             _dockBar.Visibility = Visibility.Collapsed;
             _dockPercent.Visibility = Visibility.Collapsed;
             _dockIdle.Visibility = Visibility.Visible;
+            ShowTransferArt(last.Job.Canceled ? "Lap15" : !last.Job.Failed ? "Lap21" : "Lap26");
             _dockIdle.Text = IdleText(last);
+            _dockIdle.ToolTip = "本次启动的下载记录" + Environment.NewLine +
+                string.Join(Environment.NewLine, recent.Select(x => IdleText(x).Replace("上次：", "")));
             return;
         }
 
@@ -138,8 +154,9 @@ public sealed partial class UpdatePage
         _dockPercent.Visibility = Visibility.Visible;
         _dockIdle.Visibility = Visibility.Collapsed;
 
+        ShowTransferArt("Lap18");
         _dockTitle.Text = job.Title;
-        var extra = JobManager.RunningCount - 1;
+        var extra = DownloadJournal.Recent.Count(t => !t.Ended) - 1;
         _dockStep.Text = (job.Step ?? "准备中") + (extra > 0 ? $"（另有 {extra} 个任务在跑）" : "");
         _dockBar.Value = Math.Clamp(job.Percent, 0, 100);
         _dockBar.IsIndeterminate = job.Percent == 0 && job.Total <= 0;
@@ -149,7 +166,7 @@ public sealed partial class UpdatePage
         _dockCancel.Content = job.Canceled ? "正在取消…" : "取消";
     }
 
-    static string StatText(JobHandle job)
+    internal static string StatText(JobHandle job)
     {
         // 百分比已经由进度条长度表达，这里不再重复一遍数字，只补「进度条说不出来」的：
         // 已下/总量、速率、剩余。
@@ -168,14 +185,8 @@ public sealed partial class UpdatePage
         ? $"{(int)t.TotalMinutes} 分 {t.Seconds} 秒"
         : $"{t.TotalSeconds:0} 秒";
 
-    static string IdleText(JobRecord record)
-    {
-        var state = record.Canceled ? "已取消" : record.Percent >= 100 ? "已完成" : "已结束";
-        var took = record.Seconds >= 60
-            ? $"{(int)(record.Seconds / 60)} 分 {record.Seconds % 60:0} 秒"
-            : $"{record.Seconds:0} 秒";
-        return $"上次：{record.StartedAt:HH:mm} {record.Title} · {state} · 用时 {took}";
-    }
+    static string IdleText(DownloadJournal task) =>
+        $"上次：{task.Job.StartedAt:HH:mm} {task.Job.Title} · {task.Status}";
 
     /// <summary>
     /// 开发期用：<c>--dock-demo</c> 造一个约 20 秒的假下载任务。

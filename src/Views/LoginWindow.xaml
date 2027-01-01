@@ -4,7 +4,7 @@
                  xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
                  Title="登录 · Laplacehub"
                  Icon="pack://application:,,,/Laplacehub;component/Resources/laplacehub.ico"
-                 Width="430" Height="540"
+                 Width="490" Height="630"
                  ResizeMode="NoResize"
                  WindowStartupLocation="CenterScreen"
                  WindowBackdropType="None"
@@ -29,19 +29,19 @@
                       HorizontalScrollBarVisibility="Disabled">
             <StackPanel Margin="30,8,30,24">
 
-            <TextBlock Text="登录服务端" FontSize="{StaticResource F24}" FontWeight="SemiBold" />
+            <ContentControl Style="{StaticResource LapHero}" Content="登录服务端" Tag="{StaticResource Lap05}"/>
 
             <TextBlock Text="服务器地址" FontSize="{StaticResource F12}" Opacity="0.7" Margin="0,0,0,5" LineHeight="19" LineStackingStrategy="MaxHeight" />
-            <ui:TextBox x:Name="TxtUrl" Height="34" VerticalContentAlignment="Center"
+            <ui:TextBox x:Name="TxtUrl" Padding="8,3" MinHeight="36" VerticalContentAlignment="Center"
                         PlaceholderText="https://localhost" />
 
             <TextBlock Text="账号" FontSize="{StaticResource F12}" Opacity="0.7" Margin="0,14,0,5" LineHeight="19" LineStackingStrategy="MaxHeight" />
-            <ui:TextBox x:Name="TxtUser" Height="34" VerticalContentAlignment="Center"
-                        PlaceholderText="管理员邮箱" />
+            <ui:TextBox x:Name="TxtUser" Padding="8,3" MinHeight="36" VerticalContentAlignment="Center"
+                        PlaceholderText="本机存档账号" />
 
             <TextBlock Text="密码" FontSize="{StaticResource F12}" Opacity="0.7" Margin="0,14,0,5" LineHeight="19" LineStackingStrategy="MaxHeight" />
             <!-- 必须用 ui:PasswordBox：原生 PasswordBox 不吃 WPF-UI 主题，深色模式下是刺眼白框 -->
-            <ui:PasswordBox x:Name="TxtPass" Height="34" VerticalContentAlignment="Center" ClearButtonEnabled="False" />
+            <ui:PasswordBox x:Name="TxtPass" MinHeight="36" VerticalContentAlignment="Center" ClearButtonEnabled="False" />
 
             <Grid Margin="0,18,0,0">
                 <Grid.ColumnDefinitions>
@@ -68,7 +68,7 @@
 
             <TextBlock Margin="0,26,0,0" FontSize="{StaticResource F11_5}" Opacity="0.62"
                        TextWrapping="Wrap"
-                       Text="密码使用 Windows DPAPI 加密后保存在本机，不会以明文写盘。" LineHeight="18" LineStackingStrategy="MaxHeight" />
+                       Text="勾选记住后，密码由 Windows 加密保存在本机。内置账号为公开体验账号。" LineHeight="18" LineStackingStrategy="MaxHeight" />
             </StackPanel>
         </ScrollViewer>
     </Grid>

@@ -15,7 +15,7 @@ public sealed class PlayerDataPage : UserControl
 {
     readonly AppConfig _cfg = ConfigStore.Load() ?? new AppConfig();
 
-    readonly ComboBox _users = new() { Width = 240, Height = 32, VerticalContentAlignment = VerticalAlignment.Center };
+    readonly ComboBox _users = new() { Width = 240, MinHeight = 36, VerticalContentAlignment = VerticalAlignment.Center };
     readonly TextBox _nickname = NumBox(240);
     readonly TextBox _userLevel = NumBox(120);
     readonly TextBox _userExp = NumBox(160);
@@ -31,12 +31,12 @@ public sealed class PlayerDataPage : UserControl
 
     // 单角色养成块
     readonly TextBox _charSearch = NumBox(200);
-    readonly ComboBox _charList = new() { Width = 420, Height = 32, VerticalContentAlignment = VerticalAlignment.Center };
+    readonly ComboBox _charList = new() { Width = 420, MinHeight = 36, VerticalContentAlignment = VerticalAlignment.Center };
     readonly TextBox _charLevel = NumBox(90);
     readonly TextBox _charUlt = NumBox(80);
     readonly TextBox _charSkill1 = NumBox(80);
     readonly TextBox _charSkill2 = NumBox(80);
-    readonly ComboBox _charGrade = new() { Height = 32, VerticalContentAlignment = VerticalAlignment.Center };
+    readonly ComboBox _charGrade = new() { MinHeight = 36, VerticalContentAlignment = VerticalAlignment.Center };
     readonly TextBox _charBond = NumBox(80);
     readonly TextBlock _charSummary = new() { FontSize = UiMetrics.F12, Opacity = 0.85, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
     readonly TextBlock _charState = new() { FontSize = UiMetrics.F12, Opacity = 0.75, VerticalAlignment = VerticalAlignment.Center };
@@ -59,7 +59,7 @@ public sealed class PlayerDataPage : UserControl
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var titles = new StackPanel();
-        titles.Children.Add(new TextBlock { Text = "玩家数据管理", Style = (Style)Application.Current.FindResource("LhH1") });
+        titles.Children.Add(new ContentControl { Content = "玩家数据", Height = 66, Tag = FindResource("Lap12"), Style = (Style)Application.Current.FindResource("LapHero") });
         titles.Children.Add(new TextBlock
         {
             Text = "保存前自动备份存档。修改后请重新登录游戏。",
@@ -287,6 +287,8 @@ public sealed class PlayerDataPage : UserControl
     // ───────────────────────── 数据 ─────────────────────────
 
     ulong _selectedId;
+
+    internal void RefreshPlayer() => ReloadUsers();
 
     void ReloadUsers()
     {
@@ -769,7 +771,8 @@ public sealed class PlayerDataPage : UserControl
     static TextBox NumBox(double width) => new()
     {
         Width = width,
-        Height = 30,
+        MinHeight = 36,
+        Padding = new Thickness(8, 3, 8, 3),
         FontSize = UiMetrics.F12_5,
         VerticalContentAlignment = VerticalAlignment.Center
     };

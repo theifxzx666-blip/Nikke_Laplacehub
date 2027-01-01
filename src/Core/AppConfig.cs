@@ -258,7 +258,7 @@ public sealed class AppConfig
     public int BackgroundZoom { get; set; } = 100;
 
     /// <summary>dark / light / system，默认深色（工作台按深色设计稿走）</summary>
-    public string ThemeMode { get; set; } = "dark";
+    public string ThemeMode { get; set; } = "light";
     public string BackgroundColor { get; set; } = Laplacehub.Services.ThemeService.DefaultSolidBackground;
 
     // ── v5：从 settings.json 并入的 GM / 缓存款 ──
@@ -513,6 +513,7 @@ public static class ConfigStore
     /// <summary>配置目录（B11-P1）：默认 `%APPDATA%\Laplacehub`；便携模式为 exe 目录。</summary>
     public static string ConfigDir => ConfigPaths.ResolveDataDir(ExeDir, AppDataDir, Portable);
     public static string DataDir => ConfigDir;
+    public static string LocalDataDir => ConfigPaths.ResolveDataDir(ExeDir, LocalAppDataDir, Portable);
 
     public static string PrimaryPath => Path.Combine(ConfigDir, ConfigPaths.ConfigFileName);
 
@@ -550,7 +551,9 @@ public static class ConfigStore
         // 目标已有配置就不再动（首次迁移后旧文件会被改名，不会重复）
         if (File.Exists(PrimaryPath)) return;
 
-        var adopted = ConfigPaths.AdoptLegacy(PrimaryPath, new[]
+        var adopted = ConfigPaths.AdoptLegacy(PrimaryPath, Portable
+            ? new[] { LegacyPrimaryPath }
+            : new[]
         {
             Path.Combine(ExeDir, ConfigPaths.ConfigFileName),   // 1.x 的默认位置
             FallbackPath,                                       // 更早的 LocalAppData 位置
@@ -568,6 +571,7 @@ public static class ConfigStore
     /// </summary>
     static void RecoverNewerFallback()
     {
+        if (Portable) return;
         try
         {
             if (!File.Exists(FallbackPath) || !File.Exists(PrimaryPath)) return;
@@ -581,6 +585,7 @@ public static class ConfigStore
     }
     static void MigrateRuntimeLogs()
     {
+        if (Portable) return;
         var oldLogDir = Path.Combine(ExeDir, "logs");
         var target = Path.Combine(LogDir, "runtime.log");
 
@@ -616,7 +621,7 @@ public static class ConfigStore
     {
         MigrateIfNeeded();
 
-        foreach (var p in new[] { PrimaryPath, FallbackPath })
+        foreach (var p in ConfigPaths.ReadCandidates(PrimaryPath, FallbackPath, Portable))
         {
             try
             {

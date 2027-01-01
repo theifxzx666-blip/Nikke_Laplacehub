@@ -142,7 +142,7 @@ public sealed class ServerHost
 
     void Emit(string raw)
     {
-        var line = Ansi.Replace(raw, "").TrimEnd();
+        var line = DiagnosticsService.CleanLog(Ansi.Replace(raw, "").TrimEnd());
 
         ServerLogWriter? writer;
         lock (_gate) writer = _writer;

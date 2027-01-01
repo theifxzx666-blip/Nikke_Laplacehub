@@ -34,7 +34,7 @@
         </Grid.RowDefinitions>
 
         <StackPanel Grid.Row="0">
-            <TextBlock Text="装备词条" Style="{StaticResource LhH1}" />
+            <ContentControl Height="66" Tag="{StaticResource Lap12}" Content="装备词条" Style="{StaticResource LapHero}" />
             <TextBlock x:Name="SubText" FontSize="{StaticResource F12}" Opacity="0.66" Margin="0,4,0,0"
                        Text="双击行编辑词条；Ctrl / Shift 多选，右键有编辑菜单；仓库（未穿戴）默认隐藏" TextWrapping="Wrap" LineHeight="19" LineStackingStrategy="MaxHeight" />
 
@@ -59,7 +59,7 @@
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
 
-            <ui:TextBox x:Name="SearchBox" Grid.Column="0" Height="34" VerticalContentAlignment="Center"
+            <ui:TextBox x:Name="SearchBox" Grid.Column="0" Padding="8,3" MinHeight="36" VerticalContentAlignment="Center"
                         PlaceholderText="搜索持有人 / 部位 / 词条" TextChanged="SearchBox_TextChanged" />
 
             <!-- 职业筛选：选一个职业 → 点「全选」→ 批量编辑该职业的全部装备 -->

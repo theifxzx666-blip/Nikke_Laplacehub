@@ -8,13 +8,6 @@ using Laplacehub.Services;
 
 namespace Laplacehub.Views;
 
-/// <summary>
-/// 卡池配置：GET /adminapi/gacha / POST /adminapi/gacha/activate。
-///
-/// 服务端只给 id / 事件 id / 名字，而且名字常常是 "GachaType 1" 这种占位、UP 角色一个不给；
-/// 所以这里用客户端静态表（GachaCatalog）反查 UP 角色 Tid，再用 NameDb 翻中文。
-/// 另外补上检索、排序、仅看开启，以及 sick-pull 抽卡模式开关（写存档）。
-/// </summary>
 public sealed class GachaPage : UserControl
 {
     sealed class Row(GachaDto dto)
@@ -28,13 +21,13 @@ public sealed class GachaPage : UserControl
         public bool Open => Forced || Dto.InWindow;
         public string State => Forced ? "已强制"
             : Dto.EventId == 0 && Dto.InWindow ? "常驻开放"
-            : Dto.InWindow ? "时间窗内"
+            : Dto.InWindow ? "私服开放"
             : string.IsNullOrWhiteSpace(Dto.OpenTime) || string.IsNullOrWhiteSpace(Dto.CloseTime) ? "未配置"
             : "未开放";
 
         public string TimeText => string.IsNullOrWhiteSpace(Dto.OpenTime) || string.IsNullOrWhiteSpace(Dto.CloseTime)
             ? "未配置"
-            : $"{Dto.OpenTime} ~ {Dto.CloseTime}";
+            : $"私服 · {Dto.OpenTime} ~ {Dto.CloseTime}";
     }
 
     readonly List<Row> _all = [];
@@ -43,11 +36,12 @@ public sealed class GachaPage : UserControl
     readonly TextBox _search = new()
     {
         Width = 220,
-        Height = 30,
+        MinHeight = 36,
+        Padding = new Thickness(8, 3, 8, 3),
         FontSize = UiMetrics.F12,
         VerticalContentAlignment = VerticalAlignment.Center
     };
-    readonly CheckBox _onlyOpen = new() { Content = "仅看开启", FontSize = UiMetrics.F12, VerticalAlignment = VerticalAlignment.Center };
+    readonly CheckBox _onlyOpen = new() { Content = "私服已开", FontSize = UiMetrics.F12, VerticalAlignment = VerticalAlignment.Center };
     readonly Button _sickBtn = new()
     {
         Height = 30,
@@ -57,7 +51,7 @@ public sealed class GachaPage : UserControl
     };
     Wpf.Ui.Controls.Button _btnRefresh = null!, _btnSave = null!;
 
-    string _sortKey = "id";
+    string _sortKey = "schedule";
     bool _sortDesc;
     bool _batch;
     Row? _anchor;
@@ -76,15 +70,8 @@ public sealed class GachaPage : UserControl
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var titles = new StackPanel();
-        titles.Children.Add(new TextBlock { Text = "卡池配置", Style = (Style)Application.Current.FindResource("LhH1") });
-        titles.Children.Add(new TextBlock
-        {
-            Text = "勾选后保存，重启游戏客户端生效。",
-            FontSize = UiMetrics.F12,
-            TextWrapping = TextWrapping.Wrap,
-            Opacity = 0.82,
-            Margin = new Thickness(0, 4, 0, 0)
-        });
+        titles.Children.Add(new ContentControl { Content = "卡池配置", Tag = FindResource("Lap20"), Height = 72,
+            Style = (Style)FindResource("LapHero"), Margin = new Thickness(0, 0, 12, 0) });
         head.Children.Add(titles);
 
         var actions = new WrapPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
@@ -114,6 +101,26 @@ public sealed class GachaPage : UserControl
             e.Handled = true;
             SetVisible(true);
         };
+        var align = new Wpf.Ui.Controls.Button { Content = "按官服勾选", Margin = new Thickness(0,0,8,0),
+            ToolTip = "仅调整已收录排期的卡池，保存并重启游戏后生效" };
+        align.Click += (_, _) =>
+        {
+            var now = DateTimeOffset.UtcNow;
+            if (!_all.Any(x => OfficialSchedule.Pool(x.Id)?.Live(now) == true))
+            {
+                AppServices.Dialog.Info(Window.GetWindow(this), "卡池配置", "没有可匹配的当期卡池，已保留现有勾选。");
+                return;
+            }
+            foreach (var row in _all)
+                if (OfficialSchedule.Pool(row.Id) is { } period) row.Forced = period.Live(now);
+            _sortKey = "schedule";
+            if (!_batch) batch.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            _search.Clear();
+            _onlyOpen.IsChecked = false;
+            Render();
+            _hint.Text = "已匹配官服排期，请核对后保存。";
+        };
+        actions.Children.Add(align);
         actions.Children.Add(batch);
         actions.Children.Add(_btnRefresh);
         actions.Children.Add(_btnSave);
@@ -173,6 +180,7 @@ public sealed class GachaPage : UserControl
         root.Children.Add(border);
 
         Content = root;
+        OfficialSchedule.Watch(this, Render);
 
         // 自动登录是异步的：先打开页面、后登录成功也要能自动补一次加载
         AppServices.Session.Changed += () => Dispatcher.BeginInvoke(async () =>
@@ -192,11 +200,21 @@ public sealed class GachaPage : UserControl
 
     // ───────────────────────── 数据 ─────────────────────────
 
+    internal async Task RefreshIfCleanAsync()
+    {
+        if (_all.Any(r => r.Forced != r.Dto.Forced))
+        {
+            AppServices.Log.Warn("卡池有未保存的选择，已保留编辑内容。");
+            return;
+        }
+        if (_btnRefresh.IsEnabled) await RefreshAsync();
+    }
+
     async Task RefreshAsync()
     {
         if (!AppServices.Session.IsLoggedIn || AppServices.Session.Api is null)
         {
-            _hint.Text = "请先登录 GM，加载卡池。";
+            _hint.Text = "登录 GM 后可调整私服卡池。";
             return;
         }
 
@@ -211,7 +229,7 @@ public sealed class GachaPage : UserControl
                 _all.Add(new Row(dto)
                 {
                     Name = BuildName(dto),
-                    Ups = BuildUps(dto.Id),
+                    Ups = BuildUps(dto),
                     TypeLabel = GachaCatalog.TypeLabel(GachaCatalog.Of(dto.Id)?.Type ?? "")
                 });
 
@@ -232,17 +250,24 @@ public sealed class GachaPage : UserControl
     /// <summary>服务端常给 "GachaType 1" 这种占位名，替换成「类型 #id」；真有名字（事件名）就照用。</summary>
     static string BuildName(GachaDto dto)
     {
+        if (OfficialSchedule.Pool(dto.Id) is { } period)
+            return period.Pools.Length > 1 ? $"{period.Title} · {Array.IndexOf(period.Pools, dto.Id) + 1}" : period.Title;
         var given = (dto.Name ?? "").Trim();
         var placeholder = given.Length == 0 || Regex.IsMatch(given, @"^GachaType\s*\d+$", RegexOptions.IgnoreCase);
         var type = GachaCatalog.TypeLabel(GachaCatalog.Of(dto.Id)?.Type ?? "");
 
+        if (dto.EventId > 0 && EventResources.Label(dto.EventId) is { } label && label != "")
+            return label + " · " + type;
         if (!placeholder) return given;
         return $"{type} #{dto.Id}";
     }
 
-    static string BuildUps(int gachaId)
+    internal static string BuildUps(GachaDto dto)
     {
-        var tids = GachaCatalog.PickupTids(gachaId);
+        var tids = GachaCatalog.PickupTids(dto.Id);
+        var live = (dto.PickupNames ?? []).Where(n => !string.IsNullOrWhiteSpace(n)).Distinct().ToList();
+        if (live.Count > 0 && (GachaCatalog.Of(dto.Id)?.EventId != dto.EventId || live.Count >= tids.Length))
+            return string.Join(" / ", live);
         if (tids.Length == 0) return "—";
 
         var names = tids
@@ -263,6 +288,7 @@ public sealed class GachaPage : UserControl
             (!onlyOpen || r.Open) &&
             (q.Length == 0 ||
              r.Name.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+             r.Dto.EventId.ToString().Contains(q) ||
              r.Ups.Contains(q, StringComparison.OrdinalIgnoreCase) ||
              r.TypeLabel.Contains(q, StringComparison.OrdinalIgnoreCase) ||
              r.Id.ToString().Contains(q, StringComparison.Ordinal)));
@@ -278,9 +304,11 @@ public sealed class GachaPage : UserControl
 
     void Render()
     {
+        var now = DateTimeOffset.UtcNow;
         var rows = VisibleRows();
         rows = _sortKey switch
         {
+            "schedule" => rows.OrderBy(r => OfficialSchedule.Rank(OfficialSchedule.Pool(r.Id), now)),
             "forced" => _sortDesc ? rows.OrderByDescending(r => r.Forced).ThenBy(r => r.Id) : rows.OrderBy(r => r.Forced).ThenBy(r => r.Id),
             "type" => _sortDesc ? rows.OrderByDescending(r => r.TypeLabel) : rows.OrderBy(r => r.TypeLabel),
             "name" => _sortDesc ? rows.OrderByDescending(r => r.Name, StringComparer.CurrentCulture) : rows.OrderBy(r => r.Name, StringComparer.CurrentCulture),
@@ -315,7 +343,7 @@ public sealed class GachaPage : UserControl
             AddCell(grid, Text(row.Name, 12, 1, wrap: true), 2);
             AddCell(grid, Text(row.Ups, 11.5, 0.85, wrap: true), 3);
             AddCell(grid, Text(row.TypeLabel, 11, 0.7), 4);
-            AddCell(grid, Text(row.TimeText, 10.5, 0.65, wrap: true), 5);
+            AddCell(grid, Text(OfficialSchedule.Pool(row.Id) is { } period ? $"官服 · {period.Status(now)}\n{period.Range}" : row.TimeText, 11, 0.85, wrap: true), 5);
             AddCell(grid, Text(row.Dto.EventId == 0 ? "—" : row.Dto.EventId.ToString(), 11, 0.6), 6);
 
             var state = Text(row.State, 11.5, 1);
@@ -366,7 +394,7 @@ public sealed class GachaPage : UserControl
     StackPanel Header()
     {
         var grid = RowGrid();
-        var labels = new[] { "强制", "ID", "卡池名称", "UP 角色", "卡池类型", "开放时间", "事件", "状态" };
+        var labels = new[] { "强制", "ID", "卡池名称", "UP 角色", "类型", "开放时间", "活动", "私服状态" };
         var keys = new[] { "forced", "id", "name", "ups", "type", "time", "event", "state" };
 
         for (var i = 0; i < labels.Length; i++)

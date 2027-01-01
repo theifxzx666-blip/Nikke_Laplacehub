@@ -4,7 +4,7 @@ using System.Text.Json;
 namespace Laplacehub.Data;
 
 /// <summary>
-/// 点唱机（音乐）曲目清单：内嵌 <c>Resources\jukebox_ids.json</c>（客户端 JukeboxListTable 的全部 id，680 首）。
+/// 点唱机（音乐）曲目清单：内嵌 <c>Resources\jukebox_ids.json</c>（客户端 JukeboxListTable 的全部 id）。
 /// 「开放全部音乐」就是把这些 id 一次性写进存档的 WallpaperJukeboxList。
 /// </summary>
 public static class JukeboxCatalog

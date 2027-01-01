@@ -5,7 +5,7 @@ namespace Laplacehub.Views;
 
 public partial class StartupCard : Window
 {
-    static readonly string[] Steps = ["定位资源目录", "检查本地环境", "检查版更与补丁", "打开工作台"];
+    static readonly string[] Steps = ["读取工作空间", "检查本机环境", "检查组件版本", "打开工作台"];
     public sealed record Step(string Name, string Status);
 
     internal TaskCompletionSource EnterRequest { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);

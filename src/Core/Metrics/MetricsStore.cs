@@ -17,6 +17,8 @@ public static class MetricsStore
         Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
     };
 
+    static long _revision;
+    internal static long Revision => Interlocked.Read(ref _revision);
     static readonly object Gate = new();
     static string? _path;
 
@@ -24,9 +26,7 @@ public static class MetricsStore
     {
         get
         {
-            _path ??= System.IO.Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "Laplacehub", "metrics.jsonl");
+            _path ??= System.IO.Path.Combine(ConfigStore.LocalDataDir, "metrics.jsonl");
             return _path;
         }
     }
@@ -54,6 +54,7 @@ public static class MetricsStore
             {
                 RotateIfNeeded();
                 File.AppendAllText(Path, line + "\n", new UTF8Encoding(false));
+                Interlocked.Increment(ref _revision);
             }
         }
         catch { /* ignore: 指标写入失败不影响业务 */ }

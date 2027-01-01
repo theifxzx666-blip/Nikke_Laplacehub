@@ -259,12 +259,12 @@ public static class ClientManager
             log?.Invoke(LauncherLogLevel.Normal, "UPD-5002", "..",
                 $"解压 {Path.GetFileName(zip)}（{new FileInfo(zip).Length / 1048576.0:0.0} MB）→ {root}");
             var sw = Stopwatch.StartNew();
-            await Task.Run(() => ZipFile.ExtractToDirectory(zip, root, overwriteFiles: true), ct);
-            log?.Invoke(LauncherLogLevel.Success, "UPD-5002", "OK", $"解压完成 {sw.Elapsed.TotalSeconds:0.0}s");
+            await ClientInstall.ApplyAsync(root, zip, [], PatchTouched.Append(".laplacehub-client.json"), async () =>
+            {
+                await ApplyPatchesAsync(cfg, m, progress, log, ct);
+                WriteStamp(root, m.Version, "install");
+            }, ct);
             scope.Step("extract", new { seconds = Math.Round(sw.Elapsed.TotalSeconds, 1) });
-
-            await ApplyPatchesAsync(cfg, m, progress, log, ct);
-            WriteStamp(root, m.Version, "install");
             log?.Invoke(LauncherLogLevel.Success, "UPD-5000", "OK", $"客户端安装完成 {m.Version}");
 
             // 首装预热：后台把线路完整实测一遍并缓存（不带吞吐的轻量选优挑不出快节点，
@@ -291,33 +291,31 @@ public static class ClientManager
         var scope = LogScope.Begin("update.client", new { from = state.LocalVersion, to = m.Version, root });
         try
         {
+            string? patchZip = null;
             if (delta is not null)
             {
                 log?.Invoke(LauncherLogLevel.Normal, "UPD-5020", "..", $"增量更新 {delta.From} → {m.Version}");
-                var zip = await DownloadAsync(new ClientArtifact { Url = delta.Url, Size = delta.Size, Sha256 = delta.Sha256 },
-                    "delta-" + delta.From + "-" + m.Version, m, progress, log, ct);
-                var sw = Stopwatch.StartNew();
-                await Task.Run(() => ZipFile.ExtractToDirectory(zip, root, overwriteFiles: true), ct);
-                log?.Invoke(LauncherLogLevel.Success, "UPD-5002", "OK", $"增量解压完成 {sw.Elapsed.TotalSeconds:0.0}s");
-                scope.Step("extract", new { mode = "delta" });
-                foreach (var rel in delta.Deleted)
+                patchZip = await TryDeltaAsync(() => DownloadAsync(
+                    new ClientArtifact { Url = delta.Url, Size = delta.Size, Sha256 = delta.Sha256 },
+                    "delta-" + delta.From + "-" + m.Version, m, progress, log, ct), ct, code =>
                 {
-                    var p = Path.Combine(root, rel.Replace('/', '\\'));
-                    if (File.Exists(p)) { try { File.Delete(p); } catch (Exception ex) { LogService.Current?.Warn("删除增量残留失败：" + ex.Message); } }
-                }
+                    var reason = code == "UPD-7002" ? "校验失败" : "下载失败";
+                    var size = m.Base.Size > 0 ? $"（约 {m.Base.Size / 1048576d:0} MiB）" : "";
+                    log?.Invoke(LauncherLogLevel.Warn, "UPD-5020", "WRN", $"增量包{reason}，自动切换到完整包{size}");
+                    progress?.Report(new SelfUpdateProgress(0, m.Base.Size, 0));
+                });
             }
-            else
-            {
-                log?.Invoke(LauncherLogLevel.Normal, "UPD-5020", "..", $"整包更新 → {m.Version}（无匹配增量）");
-                var zip = await DownloadAsync(m.Base, "base-" + m.Version, m, progress, log, ct);
-                var sw = Stopwatch.StartNew();
-                await Task.Run(() => ZipFile.ExtractToDirectory(zip, root, overwriteFiles: true), ct);
-                log?.Invoke(LauncherLogLevel.Success, "UPD-5002", "OK", $"整包解压完成 {sw.Elapsed.TotalSeconds:0.0}s");
-                scope.Step("extract", new { mode = "base" });
-            }
-
-            await ApplyPatchesAsync(cfg, m, progress, log, ct);
-            WriteStamp(root, m.Version, delta is null ? "base" : "delta");
+            ct.ThrowIfCancellationRequested();
+            var mode = patchZip is null ? "base" : "delta";
+            var archive = patchZip ?? await DownloadAsync(m.Base, "base-" + m.Version, m, progress, log, ct);
+            log?.Invoke(LauncherLogLevel.Normal, "UPD-5002", "..", "正在解压客户端并保留原文件，请勿启动游戏。");
+            await ClientInstall.ApplyAsync(root, archive, patchZip is null ? [] : delta!.Deleted,
+                PatchTouched.Append(".laplacehub-client.json"), async () =>
+                {
+                    await ApplyPatchesAsync(cfg, m, progress, log, ct);
+                    WriteStamp(root, m.Version, mode);
+                }, ct);
+            scope.Step("extract", new { mode });
             scope.End(true);
             log?.Invoke(LauncherLogLevel.Success, "UPD-5000", "OK", $"客户端更新完成 {m.Version}");
         }
@@ -381,9 +379,45 @@ public static class ClientManager
             if (File.Exists(path) && await Task.Run(() =>
                 string.Equals(SelfUpdateDownloader.Sha256File(path), hash, StringComparison.OrdinalIgnoreCase), ct).ConfigureAwait(false))
                 return path;
+            if (await TryBundledPatchAsync(manifest.Patches, path, ct).ConfigureAwait(false))
+            {
+                log?.Invoke(LauncherLogLevel.Success, "UPD-5002", "OK", "已校验工作台内置补丁，无需下载。");
+                return path;
+            }
+            if (string.IsNullOrWhiteSpace(manifest.Patches.Url) && manifest.Patches.Parts.Count == 0)
+                throw new InvalidDataException("未找到匹配的内置补丁，请导入对应版本的补丁包。");
             return await DownloadAsync(manifest.Patches, "patches-" + hash, manifest, progress, log, ct).ConfigureAwait(false);
         }
         finally { PatchDownload.Release(); }
+    }
+
+    internal static ClientManifest OfflinePatchManifest(string? version)
+    {
+        if (version != "155.6.11")
+            throw new InvalidDataException("内置补丁仅适用 155.6.11，请联网检查当前客户端版本。");
+        return new ClientManifest
+        {
+            Version = version,
+            Patches = new ClientArtifact
+            {
+                Size = 718730,
+                Sha256 = "eac186e57edec2a89813814429a7e92676ad7bb6ccd29339c1383246c68c7b90"
+            }
+        };
+    }
+
+    internal static async Task<bool> TryBundledPatchAsync(ClientArtifact expected, string path, CancellationToken ct)
+    {
+        using var resource = typeof(ClientManager).Assembly.GetManifestResourceStream("ClientPatchArchive");
+        if (resource is null || resource.Length != expected.Size) return false;
+        var digest = await System.Security.Cryptography.SHA256.HashDataAsync(resource, ct).ConfigureAwait(false);
+        if (!Convert.ToHexString(digest).Equals(expected.Sha256, StringComparison.OrdinalIgnoreCase)) return false;
+        resource.Position = 0;
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        await using (var output = File.Create(path))
+            await resource.CopyToAsync(output, ct).ConfigureAwait(false);
+        VerifyPatchArchive(path, expected);
+        return true;
     }
 
     internal static void VerifyPatchArchive(string path, ClientArtifact expected)
@@ -596,7 +630,20 @@ public static class ClientManager
             }, new JsonSerializerOptions { WriteIndented = true });
             File.WriteAllText(Path.Combine(root, ".laplacehub-client.json"), json);
         }
-        catch (Exception ex) { LogService.Current?.Warn("写入客户端版本戳失败：" + ex.Message); }
+        catch (IOException ex) { throw new IOException("无法写入客户端版本记录。", ex); }
+    }
+
+    internal static async Task<string?> TryDeltaAsync(Func<Task<string>> download, CancellationToken ct,
+        Action<string> onFallback)
+    {
+        ct.ThrowIfCancellationRequested();
+        try { return await download(); }
+        catch (SelfUpdateException ex) when (ex.Code is "UPD-7001" or "UPD-7002" or "UPD-7003")
+        {
+            ct.ThrowIfCancellationRequested();
+            onFallback(ex.Code);
+            return null;
+        }
     }
 
     static async Task<string> DownloadAsync(ClientArtifact artifact, string tag, ClientManifest m,
@@ -605,7 +652,7 @@ public static class ClientManager
     {
         // 分卷：逐卷下载 → 顺序拼接 → 整包 sha256 校验
         if (artifact.Parts.Count > 0)
-            return await DownloadPartsAsync(artifact, tag, log, progress, ct, m.MirrorRules);
+            return await DownloadPartsAsync(artifact, tag, log, progress, ct, m.MirrorRules, m.Mirrors);
 
         var asset = new SelfUpdateAsset
         {
@@ -624,50 +671,103 @@ public static class ClientManager
     }
 
 
+    internal static async Task<bool> VerifyNextPartAsync(Stream input, ClientPart part, CancellationToken ct)
+    {
+        long start = input.Position;
+        if (part.Size <= 0 || part.Sha256.Length != 64 || input.Length - start < part.Size) return false;
+        using var hash = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
+        var buffer = new byte[81920];
+        long left = part.Size;
+        while (left > 0)
+        {
+            int n = await input.ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, left)), ct).ConfigureAwait(false);
+            if (n == 0) throw new EndOfStreamException("读取下载缓存时文件意外结束");
+            hash.AppendData(buffer, 0, n);
+            left -= n;
+        }
+        if (Convert.ToHexString(hash.GetHashAndReset()).Equals(part.Sha256, StringComparison.OrdinalIgnoreCase)) return true;
+        input.Position = start;
+        return false;
+    }
+
+    internal static void RequireSpace(string folder, long bytes, string stage)
+    {
+        if (bytes <= 0) return;
+        var root = Path.GetPathRoot(Path.GetFullPath(folder))!;
+        if (root.StartsWith(@"\\", StringComparison.Ordinal)) return;
+        var available = new DriveInfo(root).AvailableFreeSpace;
+        if (available < bytes)
+            throw new IOException($"{stage}空间不足。{root} 需要 {Math.Ceiling(bytes / 1048576d)} MiB，可用 {available / 1048576} MiB。请释放空间后重试。");
+    }
+
     public static async Task<string> DownloadPartsAsync(ClientArtifact artifact, string tag,
         Action<LauncherLogLevel, string, string, string>? log,
         IProgress<SelfUpdateProgress>? progress, CancellationToken ct,
-        IReadOnlyList<MirrorRule>? rules = null)
+        IReadOnlyList<MirrorRule>? rules = null, IReadOnlyList<string>? prefixes = null)
     {
         var dir = Path.Combine(Path.GetTempPath(), "Laplacehub-update", "client-" + tag);
         Directory.CreateDirectory(dir);
         var joined = Path.Combine(dir, "joined.zip");
-        if (File.Exists(joined)) File.Delete(joined);
+
 
         long done = 0;
         var total = artifact.Size > 0 ? artifact.Size : artifact.Parts.Sum(p => p.Size);
 
-        using (var output = File.Create(joined))
+        using (var output = new FileStream(joined, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 81920, true))
         {
-            for (var i = 0; i < artifact.Parts.Count; i++)
+            int first = 0;
+            while (first < artifact.Parts.Count && await VerifyNextPartAsync(output, artifact.Parts[first], ct).ConfigureAwait(false))
             {
-                var part = artifact.Parts[i];
-                var index = i;
-                var tmp = Path.Combine(dir, $"part{index:D3}");
-                if (File.Exists(tmp)) File.Delete(tmp);
-
-                log?.Invoke(LauncherLogLevel.Normal, "UPD-7002", "..", $"第 {i + 1}/{artifact.Parts.Count} 卷 · {part.Size / 1048576.0:0.0} MB");
-                var asset = new SelfUpdateAsset { Os = "win-x64", Url = part.Url, Size = part.Size, Sha256 = part.Sha256 };
-                // 分卷同样要能吃备用源：Gitee 单仓附件 1 GB + 单文件 100 MB，主力必然在 Gitee，
-                // 而 Gitee 挂掉/限流时只能靠规则展开的 GitHub 卷兜底（此前这里只传 Url，等于单点）
-                foreach (var url in MirrorRules.Candidates(part.Url, rules))
-                {
-                    if (string.Equals(url, part.Url, StringComparison.OrdinalIgnoreCase)) continue;
-                    asset.Mirrors.Add(url);
-                }
-                var completed = done;
-                var cached = await SelfUpdateDownloader.DownloadAsync(asset, $"client-{tag}-p{index:D3}",
-                    new PartProgress(progress, completed, total, part.Size), log, ct);
-
-                using (var input = File.OpenRead(cached))
-                    await input.CopyToAsync(output, ct);
-                done += new FileInfo(cached).Length;
+                done += artifact.Parts[first++].Size;
                 progress?.Report(new SelfUpdateProgress(done, total, Fraction(done, total)));
-                File.Delete(cached);
             }
+            if (first > 0)
+                log?.Invoke(LauncherLogLevel.Success, "UPD-7002", "OK", $"已复用 {first}/{artifact.Parts.Count} 卷");
+            output.SetLength(done);
+            output.Position = done;
+            var session = new SelfUpdateDownloader.PartSession();
+            while (first < artifact.Parts.Count)
+            {
+                ct.ThrowIfCancellationRequested();
+                var pending = artifact.Parts.Skip(first).Take(2).ToArray();
+                var reserve = artifact.Parts.Skip(first).Max(p => p.Size);
+                RequireSpace(dir, checked(total - done + reserve), "下载并拼接分卷");
+                var volume = Path.GetPathRoot(dir)!;
+                var available = volume.StartsWith(@"\\", StringComparison.Ordinal)
+                    ? 0 : new DriveInfo(volume).AvailableFreeSpace;
+                int count = pending.Length == 2 && available >= checked(total - done + pending.Sum(p => p.Size)) ? 2 : 1;
+                string range = count == 1 ? $"{first + 1}" : $"{first + 1}–{first + 2}";
+                log?.Invoke(LauncherLogLevel.Normal, "UPD-7002", "..",
+                    $"第 {range} / {artifact.Parts.Count} 卷 · {(count == 2 ? "双路并行" : "单路下载")}");
+                var group = new BatchProgress(progress, done, total);
+                async Task<string> Fetch(int slot)
+                {
+                    var part = pending[slot];
+                    var asset = new SelfUpdateAsset { Os = "win-x64", Url = part.Url, Size = part.Size, Sha256 = part.Sha256 };
+                    foreach (var url in MirrorRules.Candidates(part.Url, rules, prefixes).Skip(1))
+                        asset.Mirrors.Add(url);
+                    return await SelfUpdateDownloader.DownloadAsync(asset, $"client-{tag}-p{first + slot:D3}",
+                        new PartProgress(group, slot, part.Size), log, ct, session).ConfigureAwait(false);
+                }
+                // WhenAll 保留输入顺序，后到的前卷不会被写到后面。
+                var paths = await Task.WhenAll(Enumerable.Range(0, count).Select(Fetch)).ConfigureAwait(false);
+                foreach (var path in paths)
+                {
+                    using (var input = File.OpenRead(path))
+                    {
+                        await input.CopyToAsync(output, ct).ConfigureAwait(false);
+                        done += input.Length;
+                    }
+                    await output.FlushAsync(ct).ConfigureAwait(false);
+                    File.Delete(path);
+                }
+                first += count;
+                progress?.Report(new SelfUpdateProgress(done, total, Fraction(done, total)));
+            }
+            output.SetLength(done);
         }
 
-        var actual = SelfUpdateDownloader.Sha256File(joined);
+        var actual = await Task.Run(() => SelfUpdateDownloader.Sha256File(joined), ct).ConfigureAwait(false);
         if (!string.IsNullOrWhiteSpace(artifact.Sha256) &&
             !string.Equals(actual, artifact.Sha256, StringComparison.OrdinalIgnoreCase))
             throw new SelfUpdateException("UPD-7002", $"分卷拼接后校验失败：{actual[..12]}… ≠ {artifact.Sha256[..12]}…");
@@ -678,15 +778,28 @@ public static class ClientManager
     internal static double Fraction(long received, long total) =>
         total > 0 ? Math.Clamp((double)received / total, 0, 1) : 0;
 
-    sealed class PartProgress(IProgress<SelfUpdateProgress>? target, long done, long total, long size) : IProgress<SelfUpdateProgress>
+    sealed class BatchProgress(IProgress<SelfUpdateProgress>? target, long done, long total)
     {
-        long reported;
-        public void Report(SelfUpdateProgress value)
+        readonly long[] _received = new long[2];
+        long _last;
+        public void Report(int slot, long bytes)
         {
-            reported = Math.Max(reported, Math.Clamp(value.Received, 0, size > 0 ? size : long.MaxValue));
-            var received = done + reported;
-            target?.Report(new SelfUpdateProgress(received, total, Fraction(received, total)));
+            lock (_received)
+            {
+                _received[slot] = Math.Max(_received[slot], bytes);
+                long now = Environment.TickCount64;
+                if (now - _last < 120) return;
+                _last = now;
+                long received = done + _received[0] + _received[1];
+                target?.Report(new SelfUpdateProgress(received, total, Fraction(received, total)));
+            }
         }
+    }
+
+    sealed class PartProgress(BatchProgress group, int slot, long size) : IProgress<SelfUpdateProgress>
+    {
+        public void Report(SelfUpdateProgress value) =>
+            group.Report(slot, Math.Clamp(value.Received, 0, size > 0 ? size : long.MaxValue));
     }
 
     static int Compare(string a, string b)

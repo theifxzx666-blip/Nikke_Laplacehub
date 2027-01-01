@@ -153,8 +153,7 @@ public partial class ShellWindow : FluentWindow
         // 把结果落到文件，方便无人值守验证（界面上抓不到就走这里）
         try
         {
-            string dir = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Laplacehub");
+            string dir = ConfigStore.DataDir;
             Directory.CreateDirectory(dir);
             File.WriteAllText(Path.Combine(dir, "refresh-once.txt"),
                 $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {summary}");
@@ -205,6 +204,8 @@ public partial class ShellWindow : FluentWindow
     private void RefreshSessionUi()
     {
         var s = AppServices.Session;
+        SessionMascot.SetResourceReference(System.Windows.Controls.Image.SourceProperty,
+            s.IsLoggedIn ? "Lap02" : LauncherState.ServerReady ? "Lap01" : "Lap09");
 
         if (s.IsLoggedIn)
         {
@@ -230,7 +231,7 @@ public partial class ShellWindow : FluentWindow
         else
         {
             ConnState.Text = "未连接";
-            ConnHint.Text = LauncherState.ServerReady ? "服务端已就绪 · 点击此行登录 GM" : "先启动服务端；点击此行也可先填登录信息";
+            ConnHint.Text = LauncherState.ServerReady ? "服务端已就绪 · 点击此行登录 GM" : "启动私服后，点击这里登录管理账号";
             ConnHint.Visibility = Visibility.Visible;
             ConnDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "StatusBadBrush");
         }
@@ -286,7 +287,7 @@ public partial class ShellWindow : FluentWindow
             AccountPopup.IsOpen = false;
             ShowLogin();
         }));
-        AccountMenu.Children.Add(MenuRow("刷新客户端数据", SymbolRegular.DesktopSync24, async () =>
+        AccountMenu.Children.Add(MenuRow("让游戏重新登录", SymbolRegular.DesktopSync24, async () =>
         {
             AccountPopup.IsOpen = false;
             await ForceReconnectAsync();
@@ -437,12 +438,17 @@ public partial class ShellWindow : FluentWindow
             return;
         }
 
+        if (!BtnReconnect.IsEnabled) return;
+        var user = AppServices.Session.CurrentUser;
+        if (!AppServices.Dialog.Confirm(this, "让游戏重新登录",
+            $"目标玩家：{user.Display}\n游戏将返回标题界面，未保存的战斗进度可能丢失。仅刷新工作台请取消并按 F5。继续？", danger:true)
+            || AppServices.Session.CurrentUser?.Id != user.Id) return;
         BtnReconnect.IsEnabled = false;
         try
         {
             bool ok = await AppServices.Session.ForceReconnectAsync(10, "alert");
             if (ok)
-                AppServices.Toast.Show("刷新客户端数据已发送", "游戏将退回标题界面，重新登录后读取最新 Bot 数据");
+                AppServices.Toast.Show("刷新客户端数据已发送", "请求已送达服务端，重新登录游戏后检查数据");
             else
                 AppServices.Toast.Error("刷新客户端数据失败", "请查看底部日志中的服务端返回原因");
         }
@@ -455,22 +461,33 @@ public partial class ShellWindow : FluentWindow
     {
         if (e.Key != Key.F5) return;
         e.Handled = true;
+        if (e.KeyboardDevice.Modifiers.HasFlag(ModifierKeys.Control))
+        {
+            if (AppServices.Session.IsLoggedIn) await PreloadAsync(forceRefresh: true);
+            else AppServices.Log.Warn("刷新资源目录需要先登录 GM。");
+        }
         await RefreshAllAsync();
     }
 
-    /// <summary>
-    /// 一键刷新：重拉用户列表 → 校正存档路径 → 丢弃所有页面缓存并重建当前页。
-    ///
-    /// <para>
-    /// 之所以要重建页面而不是只发事件：各页数据都在 <c>Loaded</c> 里读，页面实例被
-    /// <see cref="_pageCache"/> 缓存着，切回去不会再走 <c>Loaded</c>。想让它重新读盘，
-    /// 只能把实例丢掉重建。代价是丢失页面临时状态（筛选、选中行），换取「看到的都是最新的」。
-    /// </para>
-    /// </summary>
+    private Task<string>? _refreshTask;
     private async Task<string> RefreshAllAsync()
+    {
+        if (_refreshTask != null) return await _refreshTask;
+        BtnRefreshAll.IsEnabled = false;
+        try { return await (_refreshTask = RefreshCoreAsync()); }
+        catch (Exception ex)
+        {
+            AppServices.Log.Error("工作台刷新失败：" + ex.Message);
+            return "刷新失败";
+        }
+        finally { _refreshTask = null; BtnRefreshAll.IsEnabled = true; }
+    }
+
+    private async Task<string> RefreshCoreAsync()
     {
         var log = AppServices.Log;
         var session = AppServices.Session;
+        var previous = session.CurrentUser?.Id;
 
         string userPart;
         if (session.IsLoggedIn)
@@ -509,19 +526,26 @@ public partial class ShellWindow : FluentWindow
             dbPart = "存档未找到";
         }
 
-        RebuildAllPages();
+        if (previous != session.CurrentUser?.Id && _selectedNav is { } current)
+        {
+            _pageCache.Clear();
+            ShowPage(current);
+        }
+        else if (PageHost.Content is PlayerDataPage player) player.RefreshPlayer();
+        else if (PageHost.Content is CatalogPickerView picker) await picker.RefreshCatalogAsync();
+        else if (PageHost.Content is EventsView events) await events.RefreshIfCleanAsync();
+        else if (PageHost.Content is GachaPage pools) await pools.RefreshIfCleanAsync();
+        else if (PageHost.Content is Features.Museum.MuseumPage museum) await museum.RefreshIfCleanAsync();
+        else if (_selectedNav is { } selected && selected.Id is "archive" or "soloraid")
+        {
+            _pageCache.Remove(selected.Id);
+            ShowPage(selected);
+        }
         UpdateCacheStatus();
 
-        string summary = $"已刷新 · {userPart} · {dbPart}";
-        log.Success(summary);
+        string summary = $"工作台已刷新 · {userPart} · {dbPart}";
+        if (userPart == "用户列表刷新失败") log.Warn(summary); else log.Success(summary);
         return summary;
-    }
-
-    /// <summary>丢弃全部页面实例，当前页立刻重建，其余页下次切入时重建。</summary>
-    private void RebuildAllPages()
-    {
-        _pageCache.Clear();
-        if (_selectedNav is not null) ShowPage(_selectedNav);
     }
 
     /// <summary>
@@ -681,9 +705,10 @@ public partial class ShellWindow : FluentWindow
 
         var defs = new (string Key, string Title, string[] Ids)[]
         {
-            ("launcher", "启动器", new[] { "launch", "update" }),
-            ("players", "玩家数据", new[] { "playerdata", "items", "characters" }),
-            ("config", "游戏配置", new[] { "events", "gears", "arena", "soloraid", "union", "gacha" }),
+            ("launcher", "启动器", new[] { "launch", "calendar", "update", "downloads" }),
+            ("players", "玩家与发放", new[] { "playerdata", "characters", "items", "gears" }),
+            ("config", "活动与招募", new[] { "events", "gacha" }),
+            ("competition", "竞技与突袭", new[] { "arena", "soloraid", "museum", "union" }),
             ("tools", "工具", new[] { "commands", "archive", "ace" })
         };
 
@@ -706,7 +731,7 @@ public partial class ShellWindow : FluentWindow
         var server = LauncherState.ServerReady;
         var logged = AppServices.Session.IsLoggedIn;
         var enabled = server && logged;
-        foreach (var id in new[] { "items", "characters", "gears", "arena", "events", "soloraid", "union", "gacha", "commands", "archive" })
+        foreach (var id in new[] { "items", "characters", "gears", "arena", "events", "soloraid", "museum", "union", "gacha", "commands", "archive" })
         {
             if (_navButtons.TryGetValue(id, out var button))
             {
@@ -804,12 +829,25 @@ public partial class ShellWindow : FluentWindow
                 ToolTip = item.Title
             };
             var content = new StackPanel { Orientation = Orientation.Horizontal };
-            content.Children.Add(new SymbolIcon
+            var iconSlot = new Grid { Width = 20, Height = 20, VerticalAlignment = VerticalAlignment.Center };
+            if (item.Id == "calendar")
             {
-                Symbol = item.Icon,
-                FontSize = UiMetrics.F16,
-                VerticalAlignment = VerticalAlignment.Center
+                var calendar = new System.Windows.Shapes.Path
+                {
+                    Data = Geometry.Parse("M3 5 H21 V21 H3 Z M3 10 H21 M8 3 V7 M16 3 V7 M8 14 H10 M14 14 H16 M8 17 H10"),
+                    Width = 16, Height = 16, Stretch = Stretch.Uniform, StrokeThickness = 1.6,
+                    StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round
+                };
+                calendar.SetBinding(System.Windows.Shapes.Shape.StrokeProperty,
+                    new System.Windows.Data.Binding("Foreground") { Source = iconSlot, Path = new PropertyPath(System.Windows.Documents.TextElement.ForegroundProperty) });
+                iconSlot.Children.Add(calendar);
+            }
+            else iconSlot.Children.Add(new SymbolIcon
+            {
+                Symbol = item.Icon, FontSize = UiMetrics.F16,
+                VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center
             });
+            content.Children.Add(iconSlot);
             var itemText = new System.Windows.Controls.TextBlock
             {
                 Text = item.Title,
@@ -883,7 +921,7 @@ public partial class ShellWindow : FluentWindow
         foreach (var (id, button) in _navButtons)
         {
             var selected = id.Equals(item.Id, StringComparison.OrdinalIgnoreCase);
-            if (selected) button.SetResourceReference(BackgroundProperty, "AccentSoft");
+            if (selected) button.SetResourceReference(BackgroundProperty, "LapInk");
             else button.Background = Brushes.Transparent;
             // 内容是自己拼的 StackPanel，Button.Foreground 不会传下去；
             // 选中态要改到 TextBlock 自己的资源引用上，否则「选中了但字没变」。
@@ -891,8 +929,10 @@ public partial class ShellWindow : FluentWindow
                 contentRow.Children.OfType<System.Windows.Controls.TextBlock>().FirstOrDefault() is { } label)
             {
                 label.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty,
-                    selected ? "AccentBrush" : "TextPrimaryBrush");
+                    selected ? "LapGold" : "TextPrimaryBrush");
                 label.FontWeight = selected ? FontWeights.SemiBold : FontWeights.Normal;
+                contentRow.Children.OfType<Grid>().FirstOrDefault()?.SetResourceReference(
+                    System.Windows.Documents.TextElement.ForegroundProperty, selected ? "LapGold" : "TextPrimaryBrush");
             }
             button.ClearValue(ForegroundProperty);
         }
@@ -952,7 +992,7 @@ public partial class ShellWindow : FluentWindow
             return;
         }
         LastLog.Text = $"{entry.TimeText}  {entry.Text}";
-        // 2026-12-14 反馈：抽屉展开时也要实时跟随最新（用户停在底部才滚，翻历史不抢滚动条）
+        LastLog.ToolTip = LastLog.Text;
         if (LogToggle.IsChecked == true) LogPanel.StickyScroll(LogList);
     }
 

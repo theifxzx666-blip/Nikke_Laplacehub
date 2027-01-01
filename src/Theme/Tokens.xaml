@@ -63,7 +63,113 @@
     <Thickness x:Key="CardPadding">14,12,14,12</Thickness>
 
     <!-- 标题层级 -->
+    <SolidColorBrush x:Key="LapGold" Color="#FFDC47"/>
+    <SolidColorBrush x:Key="LapInk" Color="#113D87"/>
+    <BitmapImage x:Key="Lap01" UriSource="pack://application:,,,/Laplacehub;component/Resources/LaplaceStickers/01.png" DecodePixelWidth="224" />
+    <BitmapImage x:Key="Lap02" UriSource="pack://application:,,,/Laplacehub;component/Resources/LaplaceStickers/02.png" DecodePixelWidth="224" />
+    <BitmapImage x:Key="Lap03" UriSource="pack://application:,,,/Laplacehub;component/Resources/LaplaceStickers/03.png" DecodePixelWidth="224" />
+    <BitmapImage x:Key="Lap05" UriSource="pack://application:,,,/Laplacehub;component/Resources/LaplaceStickers/05.png" DecodePixelWidth="224" />
+    <BitmapImage x:Key="Lap09" UriSource="pack://application:,,,/Laplacehub;component/Resources/LaplaceStickers/09.png" DecodePixelWidth="224" />
+    <BitmapImage x:Key="Lap10" UriSource="pack://application:,,,/Laplacehub;component/Resources/LaplaceStickers/10.png" DecodePixelWidth="224" />
+    <BitmapImage x:Key="Lap12" UriSource="pack://application:,,,/Laplacehub;component/Resources/LaplaceStickers/12.png" DecodePixelWidth="224" />
+    <BitmapImage x:Key="Lap15" UriSource="pack://application:,,,/Laplacehub;component/Resources/LaplaceStickers/15.png" DecodePixelWidth="224" />
+    <BitmapImage x:Key="Lap16" UriSource="pack://application:,,,/Laplacehub;component/Resources/LaplaceStickers/16.png" DecodePixelWidth="224" />
+    <BitmapImage x:Key="Lap18" UriSource="pack://application:,,,/Laplacehub;component/Resources/LaplaceStickers/18.png" DecodePixelWidth="224" />
+    <BitmapImage x:Key="Lap19" UriSource="pack://application:,,,/Laplacehub;component/Resources/LaplaceStickers/19.png" DecodePixelWidth="224" />
+    <BitmapImage x:Key="Lap20" UriSource="pack://application:,,,/Laplacehub;component/Resources/LaplaceStickers/20.png" DecodePixelWidth="224" />
+    <BitmapImage x:Key="Lap21" UriSource="pack://application:,,,/Laplacehub;component/Resources/LaplaceStickers/21.png" DecodePixelWidth="224" />
+    <BitmapImage x:Key="Lap22" UriSource="pack://application:,,,/Laplacehub;component/Resources/LaplaceStickers/22.png" DecodePixelWidth="224" />
+    <BitmapImage x:Key="Lap26" UriSource="pack://application:,,,/Laplacehub;component/Resources/LaplaceStickers/26.png" DecodePixelWidth="224" />
+    <DrawingBrush x:Key="LapDots" TileMode="Tile" Viewport="0,0,8,8" ViewportUnits="Absolute"
+                  Viewbox="0,0,8,8" ViewboxUnits="Absolute">
+        <DrawingBrush.Drawing>
+            <GeometryDrawing Brush="#42FFFFFF">
+                <GeometryDrawing.Geometry><EllipseGeometry Center="4,4" RadiusX="1.15" RadiusY="1.15"/></GeometryDrawing.Geometry>
+            </GeometryDrawing>
+        </DrawingBrush.Drawing>
+    </DrawingBrush>
+    <sys:Double x:Key="LapCoverSize">32</sys:Double>
+    <DrawingBrush x:Key="LapStripes" TileMode="Tile" Viewport="0,0,12,10" ViewportUnits="Absolute" Stretch="None">
+        <DrawingBrush.Drawing>
+            <GeometryDrawing Brush="White" Geometry="M0,10 L7,0 H12 L5,10 Z"/>
+        </DrawingBrush.Drawing>
+    </DrawingBrush>
+    <Style x:Key="LapHero" TargetType="ContentControl">
+        <Setter Property="Height" Value="94"/>
+        <Setter Property="Margin" Value="0,0,0,12"/>
+        <Setter Property="Tag" Value="{StaticResource Lap03}"/>
+        <Setter Property="Template">
+          <Setter.Value>
+            <ControlTemplate TargetType="ContentControl">
+              <Grid ClipToBounds="True" Background="{StaticResource LapInk}">
+                <Border Background="{StaticResource LapDots}"/>
+                <Path Fill="{StaticResource LapGold}" Stretch="Fill" Data="M0 0 H100 L97 3 H0 Z M0 100 L3 96 H100 V100 Z"/>
+                <Path Fill="{StaticResource LapGold}" HorizontalAlignment="Right" Width="288" Stretch="Fill" Data="M75 0 H300 V100 H0 Z"/>
+                <Path Fill="White" HorizontalAlignment="Right" Width="262" Stretch="Fill" Data="M75 0 H300 V100 H0 Z"/>
+                <Path Fill="{StaticResource LapInk}" Opacity=".16" HorizontalAlignment="Right" Width="240" Stretch="Fill"
+                      Data="M0 0 L155 55 L50 0 Z M100 0 L160 55 L117 0 Z M300 0 L165 55 L300 21 Z M300 80 L165 55 L300 100 Z M30 100 L165 55 L70 100 Z"/>
+                <Border Background="{StaticResource LapStripes}" Width="94" Height="10" Margin="0,0,280,13" HorizontalAlignment="Right" VerticalAlignment="Bottom"/>
+                <Image HorizontalAlignment="Right" Margin="0,-3,30,-6" Source="{TemplateBinding Tag}" RenderOptions.BitmapScalingMode="HighQuality"/>
+                <TextBlock Text="!!" Foreground="{StaticResource LapInk}" FontWeight="Black" FontSize="{StaticResource F24}" FontStyle="Italic" HorizontalAlignment="Right" Margin="0,7,14,0"/>
+                <StackPanel VerticalAlignment="Center" Margin="24,0,185,0">
+                    <TextBlock Foreground="{StaticResource LapGold}" FontSize="{StaticResource F11}" FontWeight="Black" Text="MISSILIS   /   LAPLACE     ★     HERO FILE"/>
+                    <TextBlock Text="{TemplateBinding Content}" FontWeight="Black" FontStyle="Italic" FontSize="{StaticResource F24}" Foreground="White" TextTrimming="CharacterEllipsis"/>
+                </StackPanel>
+              </Grid>
+            </ControlTemplate>
+          </Setter.Value>
+        </Setter>
+    </Style>
+    <Style x:Key="LapCover" TargetType="Button">
+      <Setter Property="Height" Value="148"/>
+      <Setter Property="Margin" Value="0,0,0,10"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Grid ClipToBounds="True" Background="{StaticResource LapInk}">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="51*"/><ColumnDefinition Width="49*"/>
+              </Grid.ColumnDefinitions>
+              <Border Background="{StaticResource LapDots}"/>
+              <Border Grid.Column="1">
+                <Border.Background>
+                  <ImageBrush ImageSource="/Laplacehub;component/Resources/LaplaceHero.jpg" Viewbox="0.413,0.058,0.587,0.66" Stretch="UniformToFill" AlignmentX="Right"/>
+                </Border.Background>
+              </Border>
+              <Path Grid.Column="1" HorizontalAlignment="Left" Width="88" Fill="{StaticResource LapGold}" Stretch="Fill" Data="M0 0 H88 L14 148 H0 Z"/>
+              <Path Grid.Column="1" HorizontalAlignment="Left" Width="78" Fill="{StaticResource LapInk}" Stretch="Fill" Data="M0 0 H78 L4 148 H0 Z"/>
+              <Path Grid.Column="1" HorizontalAlignment="Left" Width="70" Fill="{StaticResource LapDots}" Stretch="Fill" Data="M0 0 H70 L0 148 Z"/>
+              <Border Background="{StaticResource LapStripes}" Margin="16,10,0,0" Width="108" Height="10" HorizontalAlignment="Left" VerticalAlignment="Top"/>
+              <TextBlock Text="LAPLACE   /   HERO NEWS" Foreground="White" FontSize="{StaticResource F10_5}" FontWeight="Bold" Margin="134,8,0,0"/>
+              <StackPanel VerticalAlignment="Center" Margin="20,17,4,0">
+                <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" Height="52">
+                  <TextBlock FontSize="{StaticResource LapCoverSize}" FontWeight="Black" Foreground="White" Text="{TemplateBinding Content}" Padding="0,0,14,0">
+                    <TextBlock.RenderTransform><SkewTransform AngleX="-10" CenterY="32"/></TextBlock.RenderTransform>
+                    <TextBlock.Effect><DropShadowEffect ShadowDepth="3" BlurRadius="0" Color="Black"/></TextBlock.Effect>
+                  </TextBlock>
+                </Viewbox>
+                <Border x:Name="Caption" Background="{StaticResource LapGold}" HorizontalAlignment="Left" Padding="12,4,14,4">
+                  <Border.RenderTransform><SkewTransform AngleX="-10"/></Border.RenderTransform>
+                  <TextBlock Foreground="{StaticResource LapInk}" Text="{TemplateBinding Tag}" FontSize="{StaticResource F12}" FontWeight="Bold" TextWrapping="Wrap"/>
+                </Border>
+              </StackPanel>
+              <Border Grid.ColumnSpan="2" BorderBrush="{StaticResource LapGold}" BorderThickness="0,3,0,3"/>
+            </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Caption" Property="Background" Value="White"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
     <Style x:Key="LhH1" TargetType="TextBlock">
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+        <Setter Property="Padding" Value="10,2,0,4"/>
+        <Setter Property="Background">
+            <Setter.Value><LinearGradientBrush MappingMode="Absolute" StartPoint="0,0" EndPoint="5,0"><GradientStop Color="#FFDC47" Offset="0.98"/><GradientStop Color="Transparent" Offset="1"/></LinearGradientBrush></Setter.Value>
+        </Setter>
         <Setter Property="FontSize" Value="{StaticResource FontDisplay}" />
         <Setter Property="FontWeight" Value="SemiBold" />
     </Style>

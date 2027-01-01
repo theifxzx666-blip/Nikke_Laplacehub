@@ -40,7 +40,7 @@ function chromeBar(){
  roleHeader();if(home){if(m===2)champion();else{renderLobby();quickBar();enableDrag($('lobby'),def,false);homeRoles()}homeShortcuts();return}
  $('crumb').innerHTML=btn('‹　对战预览','toLobby(m)')+'<b>编队</b>　'+(s?'编辑对象':'对战对象')+'<select aria-label="对战对象" onchange="pick(+this.value)">'+botNames.slice(0,m===2?3:4).map((t,i)=>'<option value="'+i+'" '+(active===i?'selected':'')+'>'+(i<3?'BOT 0'+(i+1)+' · ':'')+esc(t)+'</option>').join('')+'</select>队伍名称 '+titleBox(s?active:-1,r)+btn('存为队伍预设','saveSquad()')+btn('完整练度','openLab(s?active:-1,r,p)')
 }
-function tiny(t){return t.map(u=>u?'<img src="img/'+u.k+'.webp" alt="'+esc(D[u.k].name)+'">':'<span>＋</span>').join('')}
+function tiny(t){return t.map(u=>u?'<img src="'+unitImage(u.k)+'" alt="'+esc(D[u.k].name)+'">':'<span>＋</span>').join('')}
 function renderLobby(){
  let b=def?3:-1,j=m?round:def?0:rookie,own=def?pool[3][m]:state[m][0],opp=pool[selected][m],z=m?enemyRounds[selected]:0
  let ownType=def?(m===1?12:3):(m===0?4:m===1?13:19)

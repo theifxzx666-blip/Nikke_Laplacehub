@@ -91,7 +91,7 @@ public sealed partial class UpdatePage
         var installed = PathService.ClientConfigured(_cfg);
         if (offline)
         {
-            AddDetailLine(det, "客户端补丁", "离线未检查");
+            AddDetailLine(det, "客户端补丁", "离线模式仅支持 155.6.11，应用前将核对本地版本与补丁摘要。");
         }
         else if (!installed)
         {
@@ -113,7 +113,7 @@ public sealed partial class UpdatePage
         }
 
         var patchRow = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 2, 0, 0) };
-        patchRow.Children.Add(MakeGhostButton("云端补丁", () => RunPatchAsync(false)));
+        patchRow.Children.Add(MakeGhostButton("自动应用补丁", () => RunPatchAsync(false)));
         patchRow.Children.Add(MakeGhostButton("导入补丁包", () => RunPatchAsync(true)));
         patchRow.Children.Add(MakeGhostButton("还原原文件", RestorePatchAsync, danger: true));
         det.Body.Children.Add(patchRow);
@@ -184,6 +184,15 @@ public sealed partial class UpdatePage
                 "rollback" => $"把客户端回滚到 {st.TargetVersion}？本地被官服更新过的文件会被覆盖。",
                 _ => $"修复 {st.IssueCount} 个文件？"
             };
+            if (st.Manifest is { } manifest && action is "install" or "update" or "rollback")
+            {
+                var delta = action == "update" ? manifest.Deltas.FirstOrDefault(d =>
+                    string.Equals(d.From, st.LocalVersion, StringComparison.OrdinalIgnoreCase)) : null;
+                var size = $"{manifest.Base.Size / 1048576d:0} MiB";
+                msg += delta is null ? $"\n完整包约 {size}，已校验的分卷可复用。"
+                    : $"\n增量包约 {delta.Size / 1048576d:0} MiB。下载或校验失败将自动改用完整包（约 {size}）。";
+                msg += "\n请先退出游戏和启动器。下载中断后可重新发起任务。";
+            }
             if (!AppServices.Dialog.Confirm(Window.GetWindow(this), "私服客户端", msg)) return;
             await RunClientCoreAsync(action);
         }
@@ -207,11 +216,14 @@ public sealed partial class UpdatePage
             return;
         }
 
+        using var transferScope = job.RouteDownload();
         // 进度统一由底部下载管理器从 JobHandle 派生（百分比 / 速率 / 剩余），这里只回报。
         var progress = new Progress<SelfUpdateProgress>(p => job.Report(p));
         Action<LauncherLogLevel, string, string, string> log = (level, code, prefix, message) =>
         {
-            AppServices.Log.Info($"{code} {message}");
+            AppServices.Log.Update(level, code, message);
+            if (code is "UPD-5020" or "UPD-5002" || message.StartsWith("第 ", StringComparison.Ordinal))
+                job.SetStep(message);
             Post(() =>
             {
                 if (_bottomLog is not null) _bottomLog.Text = $"[{code}] {message}";
@@ -227,14 +239,16 @@ public sealed partial class UpdatePage
         }
         catch (OperationCanceledException)
         {
+            job.Cancel();
             AppServices.Log.Warn("客户端操作已取消", "JOB-0100", "client job canceled");
         }
         catch (Exception ex)
         {
+            job.Failed = true;
             AppServices.Log.Error("客户端操作失败：" + ex.Message);
             Post(() =>
             {
-                if (_bottomLog is not null) _bottomLog.Text = "[UPD-5000] " + ex.Message;
+                if (_bottomLog is not null) _bottomLog.Text = "[UPD-5001] " + DiagnosticsService.CleanLog(ex.Message);
             });
         }
         finally
@@ -268,20 +282,24 @@ public sealed partial class UpdatePage
             if (picker.ShowDialog(owner) != true) return;
             archive = picker.FileName;
         }
-        if (!AppServices.Dialog.Confirm(owner, "补丁", $"对以下客户端应用并复核三项补丁？\n{cfg.ClientRoot}")) return;
-        if (!JobManager.TryStart(JobKind.Check, "应用客户端补丁", out var job))
+        var source = manual ? "验证所选补丁包" : LauncherState.OfflineMode ? "使用本地补丁，不联网" : "优先使用本地补丁，缺失时联网下载";
+        if (!AppServices.Dialog.Confirm(owner, "补丁", $"{source}，完成后复核三项客户端文件。\n继续应用到以下目录？\n{cfg.ClientRoot}")) return;
+        if (!JobManager.TryStart(JobKind.Check, "应用客户端补丁", out var job, download: true))
         {
             AppServices.Dialog.Info(owner, "补丁", "请等待当前任务完成。");
             return;
         }
+        using var transferScope = job.RouteDownload();
         try
         {
-            _bottomLog.Text = "正在读取版本清单并校验补丁…";
-            var manifest = await ClientManager.LoadManifestAsync(cfg, job.Token);
+            _bottomLog.Text = "正在核对版本清单和补丁完整性…";
+            var manifest = LauncherState.OfflineMode
+                ? ClientManager.OfflinePatchManifest(ClientManager.ReadLocalVersion(ClientManager.Root(cfg)))
+                : await ClientManager.LoadManifestAsync(cfg, job.Token);
             archive ??= await ClientManager.DownloadPatchArchiveAsync(manifest, job.Token);
             var before = await Task.Run(() => ClientManager.GetPatchStatusAsync(cfg, manifest, null, job.Token, archive), job.Token);
             await Task.Run(() => ClientManager.ApplyPatchesOnlyAsync(cfg, manifest,
-                (level, code, prefix, message) => AppServices.Log.Info($"{code} {message}"), job.Token, archive), job.Token);
+                (level, code, prefix, message) => AppServices.Log.Update(level, code, message), job.Token, archive), job.Token);
             _bottomLog.Text = "正在复核客户端文件…";
             var result = await Task.Run(() => ClientManager.GetPatchStatusAsync(cfg, manifest, null, job.Token, archive), job.Token);
             if (cfg.ClientRoot == _cfg.ClientRoot) _patch = result;
@@ -291,8 +309,14 @@ public sealed partial class UpdatePage
             _bottomLog.Text = "补丁复核通过";
             AppServices.Dialog.Info(owner, "补丁", $"3/3 项已就绪，本次新增就绪 {ClientPatcher.Missing(before).Count} 项。\n目标：{cfg.ClientRoot}\n请退出游戏后从工作台重新启动再验证。");
         }
+        catch (OperationCanceledException)
+        {
+            job.Cancel();
+            _bottomLog.Text = "已取消客户端补丁任务";
+        }
         catch (Exception ex)
         {
+            job.Failed = true;
             _bottomLog.Text = "补丁未完成：" + ex.Message;
             AppServices.Log.Warn(_bottomLog.Text);
             AppServices.Dialog.Error(owner, "补丁", _bottomLog.Text);

@@ -16,8 +16,10 @@ namespace Laplacehub.Views;
 /// </summary>
 public sealed class LogTable : ListBox
 {
+    internal bool ScrollPending { get; set; }
     public LogTable()
     {
+        IsVisibleChanged += (_, _) => { if (IsVisible) LogPanel.StickyScroll(this); };
         Background = Brushes.Transparent;
         BorderThickness = new Thickness(0);
         FontSize = UiMetrics.F11_5;
@@ -92,12 +94,12 @@ public sealed class LogTable : ListBox
         AddColumn(grid, 42);
         AddColumn(grid, 78);
         AddColumn(grid, -1);   // 星号列
-        AddColumn(grid, 250);
+        AddColumn(grid, 160);
 
         grid.AppendChild(Cell(0, nameof(LogEntry.TimeText), "TextSecondaryBrush", mono: true));
         grid.AppendChild(Cell(1, nameof(LogEntry.LevelText), "LogInfoBrush", levelColor: true));
         grid.AppendChild(Cell(2, nameof(LogEntry.CodeText), "TextSecondaryBrush", mono: true));
-        grid.AppendChild(Cell(3, nameof(LogEntry.Text), "TextPrimaryBrush", levelColor: true));
+        grid.AppendChild(Cell(3, nameof(LogEntry.DisplayText), "TextPrimaryBrush", levelColor: true));
         grid.AppendChild(Cell(4, nameof(LogEntry.TextEnText), "TextTertiaryBrush"));
         return new DataTemplate { VisualTree = grid };
     }
@@ -127,6 +129,7 @@ public sealed class LogTable : ListBox
         }
 
         tb.SetBinding(TextBlock.TextProperty, new Binding(path));
+        tb.SetBinding(TextBlock.ToolTipProperty, new Binding(path));
 
         // 默认前景色放进 Style.Setter（不能写成本地值）——本地值优先级高于 DataTrigger，
         // 写本地值的话级别色永远不会生效。
@@ -213,5 +216,6 @@ public sealed record OpRow(DateTime Time, string Action, LogLevel Level, string 
     public string LevelText => Level == LogLevel.Success ? "成功" : "失败";
     public string CodeText => "—";
     public string Text => string.IsNullOrWhiteSpace(Detail) ? Action : $"{Action}：{Detail}";
+    public string DisplayText => Text;
     public string TextEnText => "";
 }

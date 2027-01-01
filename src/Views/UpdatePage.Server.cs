@@ -29,6 +29,7 @@ public sealed partial class UpdatePage
             return;
         }
 
+        using var transferScope = job.RouteDownload();
         var lastProgress = DateTime.Now;
         var lastWarn = DateTime.MinValue;
         var watchdog = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(10) };
@@ -37,7 +38,7 @@ public sealed partial class UpdatePage
             if ((DateTime.Now - lastProgress).TotalSeconds <= 60) return;
             if ((DateTime.Now - lastWarn).TotalSeconds < 60) return;
             lastWarn = DateTime.Now;
-            AppServices.Log.Info("UPD-0000 安装无进展（下载线程还在等网络）", "server install no progress");
+            job.Download!.Note("安装暂无新进度，请检查网络连接。", LogLevel.Warning);
         };
         watchdog.Start();
         // 百分比/速率/剩余统一交给底部下载管理器，这里只把进度回报给 JobHandle。
@@ -51,7 +52,7 @@ public sealed partial class UpdatePage
             job.SetStep("下载服务端包");
             await ServerPackageManager.InstallAsync(_cfg, m, progress, (level, code, prefix, message) =>
             {
-                AppServices.Log.Info($"{code} {message}");
+                AppServices.Log.Update(level, code, message);
                 Post(() =>
                 {
                     if (_bottomLog is not null) _bottomLog.Text = $"[{code}] {message}";
@@ -64,10 +65,12 @@ public sealed partial class UpdatePage
         }
         catch (OperationCanceledException)
         {
+            job.Cancel();
             AppServices.Log.Warn("服务端安装已取消", "JOB-0100", "server install canceled");
         }
         catch (Exception ex)
         {
+            job.Failed = true;
             AppServices.Log.Error("服务端程序安装失败：" + ex.Message, "LOG-0200", "server install failed");
             if (ex.Message.Contains("UPD-2100"))
             {
@@ -417,6 +420,7 @@ public sealed partial class UpdatePage
             return;
         }
 
+        using var transferScope = job.RouteDownload();
         var pipeline = new UpdatePipeline(_cfg, _server, dry,
             entry => AppServices.Log.Info($"{entry.Code} {entry.Message}"),
             p => Dispatcher.BeginInvoke(() => job.Report(p.OverallPercent, p.Detail)));
@@ -426,7 +430,15 @@ public sealed partial class UpdatePage
             var result = await pipeline.RunAsync(job.Token);
             if (result.Outcome == UpdateOutcome.Aborted)
             {
+                job.Cancel();
                 AppServices.Log.Warn("服务端更新已中止：" + (result.ErrorMessage ?? "已取消"), "JOB-0100");
+                return;
+            }
+            if (result.Outcome == UpdateOutcome.Failed)
+            {
+                job.Failed = true;
+                AppServices.Log.Error(result.ErrorMessage ?? "服务端更新失败");
+                AppServices.Dialog.Error(Window.GetWindow(this), "更新失败", result.ErrorMessage ?? "请查看下载管理中的任务日志。");
                 return;
             }
             AppServices.Log.Success($"服务端更新：{result.Outcome}");
@@ -436,10 +448,12 @@ public sealed partial class UpdatePage
         }
         catch (OperationCanceledException)
         {
+            job.Cancel();
             AppServices.Log.Warn("服务端更新已取消", "JOB-0100", "server update canceled");
         }
         catch (Exception ex)
         {
+            job.Failed = true;
             AppServices.Log.Error("服务端更新失败：" + ex.Message);
             AppServices.Dialog.Error(Window.GetWindow(this), "更新失败", "UPD-3001\r\n" + ex.Message);
         }

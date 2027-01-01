@@ -2,6 +2,7 @@ using Laplacehub.Core;
 
 namespace Laplacehub.Tests;
 
+[Collection("JobManager")]
 public class JobManagerTests
 {
     [Theory]

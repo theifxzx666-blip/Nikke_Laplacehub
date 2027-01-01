@@ -203,11 +203,14 @@ public static class DiagnosticsService
                 catch (Exception ex) { LogService.Current?.Warn($"收 {name} 失败：" + ex.Message); }
             }
 
+            ResourceRepair.Diagnosis? arena = null;
+            try { arena = ResourceRepair.Read(state?.StorePath); } catch (IOException) { }
             AddJson(zip, "client-resource.json", new
             {
                 playerLogDir = Directory.Exists(low) ? low : null,
                 playerLogFound = Directory.Exists(low) && Directory.GetFiles(low, "Player*.log").Length > 0,
                 patchStore = state?.StorePath,
+                arena,
                 found = state?.Found ?? false,
                 bytes = state?.Bytes ?? 0,
                 files = state?.Files ?? 0,
@@ -265,30 +268,30 @@ public static class DiagnosticsService
     /// 以前用 <see cref="ZipFileExtensions.CreateEntryFromFile"/>，文件被占用就整条丢掉 ——
     /// 「日志里什么都没有」有一半是这么来的。
     /// </summary>
-    static void AddLogEntry(ZipArchive zip, string file, string entryName, long fullLimit, long tailBytes)
+    internal static void AddLogEntry(ZipArchive zip, string file, string entryName, long fullLimit, long tailBytes)
     {
         var info = new FileInfo(file);
         using var src = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         var entry = zip.CreateEntry(entryName, CompressionLevel.Optimal);
         using var dst = entry.Open();
 
-        if (info.Length <= fullLimit)
+        // 只读取打开时的快照，避免追写高频日志。截尾时剔除首个残行。
+        long count = Math.Min(src.Length, info.Length);
+        bool tail = count > fullLimit;
+        if (tail) src.Seek(Math.Max(0, count - tailBytes), SeekOrigin.Begin);
+        var bytes = new byte[checked((int)(count - src.Position))];
+        int n = src.ReadAtLeast(bytes, bytes.Length, throwOnEndOfStream: false);
+        int start = 0;
+        using var writer = new StreamWriter(dst, new System.Text.UTF8Encoding(false), leaveOpen: true);
+        if (tail)
         {
-            src.CopyTo(dst);
-            return;
+            writer.WriteLine($"[日志超过上限，仅收集末尾 {tailBytes / 1048576} MiB 的完整行]");
+            int nl = Array.IndexOf(bytes, (byte)'\n', 0, n);
+            if (nl < 0) return;
+            start = nl + 1;
         }
-
-        src.Seek(Math.Max(0, info.Length - tailBytes), SeekOrigin.Begin);
-        var note = System.Text.Encoding.UTF8.GetBytes(
-            $"[... 原文件 {info.Length:N0} B 超过上限，此处只保留尾部 {tailBytes / 1024 / 1024} MB ...]\r\n");
-        dst.Write(note, 0, note.Length);
-
-        using var rest = new MemoryStream();
-        src.CopyTo(rest);
-        var bytes = rest.ToArray();
-        int nl = Array.IndexOf(bytes, (byte)'\n');
-        if (nl >= 0 && nl < 4096) bytes = bytes[(nl + 1)..];
-        dst.Write(bytes, 0, bytes.Length);
+        var text = System.Text.Encoding.UTF8.GetString(bytes, start, n - start);
+        writer.Write(Redact(CleanLog(text)));
     }
     static void AddJson(ZipArchive zip, string name, object value)
     {
@@ -309,6 +312,21 @@ public static class DiagnosticsService
     }
 
     /// <summary>把用户名/家目录从文本里抹掉（贴日志、发诊断包都不该带个人信息）。</summary>
+    // 对工作台管理的日志，在落盘、展示和导出前统一遮盖常见凭据。
+    static readonly System.Text.RegularExpressions.Regex Secrets = new(
+        """(?i)\b(["']?(?:authorization|cookie|set-cookie|password|passwd|access_token|refresh_token|token|api[_-]?key|secret)["']?\s*[:=]\s*)(?:(?:bearer|basic)\s+)?(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s&,;]+)""",
+        System.Text.RegularExpressions.RegexOptions.NonBacktracking);
+
+    static readonly System.Text.RegularExpressions.Regex CookieHeader = new(
+        @"(?i)\b((?:set-)?cookie\s*:\s*)[^\r\n]*", System.Text.RegularExpressions.RegexOptions.NonBacktracking);
+
+    public static string CleanLog(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return text;
+        return Secrets.Replace(CookieHeader.Replace(text, "$1***"), match =>
+            match.Groups[1].Value + (match.Groups[1].Value.Contains('"') ? "\"***\"" : "***"));
+    }
+
     public static string Redact(string text)
     {
         if (string.IsNullOrWhiteSpace(text)) return text;

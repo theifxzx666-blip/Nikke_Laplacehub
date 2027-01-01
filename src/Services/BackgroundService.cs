@@ -18,11 +18,9 @@ public sealed class BackgroundService
     /// <summary>预模糊解码宽度：先缩到 640，再高斯模糊，最后铺满窗口。</summary>
     private const int BlurDecodeWidth = 640;
 
-    public static string Dir => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Laplacehub", "backgrounds");
+    public static string Dir => Path.Combine(Core.ConfigStore.DataDir, "backgrounds");
 
-    public static string CacheDir => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Laplacehub", "cache");
+    public static string CacheDir => Path.Combine(Core.ConfigStore.LocalDataDir, "cache");
 
     /// <summary>导入一张背景图，返回复制后的本地路径。</summary>
     public string Import(string sourcePath)

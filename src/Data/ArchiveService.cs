@@ -49,14 +49,18 @@ public sealed class ArchiveService
         {
             // 启动时先做一次「不扫盘」的快速探测，命中不了紧接着就后台深扫。
             // 那里报「存档功能不可用」是假警报：12-13 新机日志里它出现在真正扫到
-            // E:\NIKKE\EpinesIPS\db.json 之前，看着像存档坏了。只有扫过盘还没找到才算失败。
+            // D:\Codex\Nikke\EpinesIPS\db.json 之前，看着像存档坏了。只有扫过盘还没找到才算失败。
             if (scanDrives) _log.Warn("未找到 db.json，存档功能不可用");
             else _log.Info("快速探测未命中存档，转入后台扫描");
             return false;
         }
 
-        DbPath = found;
-        _serverDir = Path.GetDirectoryName(found);
+        lock (_gate)
+        {
+            if (hint is null && DbPath is not null) return true;
+            DbPath = found;
+            _serverDir = Path.GetDirectoryName(found);
+        }
         _log.Info("存档位置：" + found);
         Located?.Invoke();
         return true;
@@ -86,7 +90,34 @@ public sealed class ArchiveService
     }
 
     /// <summary>创建一次备份，返回生成的 zip 路径。</summary>
+    private readonly object _gate = new();
     public string Create(string note = "")
+    {
+        lock (_gate) return CreateCore(note, true);
+    }
+
+    private static void Validate(ZipArchive zip)
+    {
+        if (zip.Entries.Count is < 1 or > 2 ||
+            zip.Entries.Any(e => e.FullName is not ("db.json" or "epinelps.db") || e.Length <= 0) ||
+            zip.Entries.Select(e => e.FullName).Distinct().Count() != zip.Entries.Count ||
+            zip.GetEntry("db.json") is not { } entry)
+            throw new InvalidDataException("备份应包含 db.json 和可选的 epinelps.db，不允许其他文件或重复项。");
+        using var stream = entry.Open();
+        using var db = System.Text.Json.JsonDocument.Parse(stream);
+        if (!db.RootElement.TryGetProperty("Users", out var users) || users.ValueKind != System.Text.Json.JsonValueKind.Array)
+            throw new InvalidDataException("存档缺少 Users 列表。");
+        if (zip.GetEntry("epinelps.db") is { } sql)
+        {
+            using var sqlite = sql.Open();
+            Span<byte> header = stackalloc byte[16];
+            sqlite.ReadExactly(header);
+            if (!header.SequenceEqual("SQLite format 3\0"u8))
+                throw new InvalidDataException("备份中的数据库文件格式错误。");
+        }
+    }
+
+    private string CreateCore(string note, bool trim)
     {
         if (_serverDir is null || DbPath is null)
             throw new InvalidOperationException("尚未定位到服务端目录");
@@ -95,7 +126,7 @@ public sealed class ArchiveService
         Directory.CreateDirectory(dir);
 
         string safeNote = Sanitize(note);
-        string name = $"backup-{DateTime.Now:yyyyMMdd-HHmmss}{(safeNote.Length > 0 ? "_" + safeNote : "")}.zip";
+        string name = $"backup-{DateTime.Now:yyyyMMdd-HHmmss-fff}-{Guid.NewGuid().ToString("N")[..6]}{(safeNote.Length > 0 ? "_" + safeNote : "")}.zip";
         string target = Path.Combine(dir, name);
 
         var files = new List<string>();
@@ -104,20 +135,23 @@ public sealed class ArchiveService
         string sqlite = Path.Combine(_serverDir, "epinelps.db");
         if (File.Exists(sqlite)) files.Add(sqlite);
 
-        if (files.Count == 0)
+        if (!files.Contains(DbPath))
             throw new InvalidOperationException("没有可备份的存档文件");
 
         // db.json 可能正被服务端写入，重试几次
         Retry(() =>
         {
-            if (File.Exists(target)) File.Delete(target);
-            using var zip = ZipFile.Open(target, ZipArchiveMode.Create);
-            foreach (var f in files)
-                zip.CreateEntryFromFile(f, Path.GetFileName(f), CompressionLevel.Optimal);
+            var temp = Path.Combine(Directory.CreateDirectory(Path.Combine(dir, TrashDirName)).FullName,
+                Guid.NewGuid().ToString("N") + ".partial");
+            using (var zip = ZipFile.Open(temp, ZipArchiveMode.Create))
+                foreach (var f in files)
+                    zip.CreateEntryFromFile(f, Path.GetFileName(f), CompressionLevel.Fastest);
+            using (var zip = ZipFile.OpenRead(temp)) Validate(zip);
+            File.Move(temp, target);
         });
 
         _log.Success($"已备份：{name}（{files.Count} 个文件）");
-        Trim();
+        if (trim) Trim();
 
         return target;
     }
@@ -125,25 +159,58 @@ public sealed class ArchiveService
     /// <summary>还原指定备份。会先自动备份当前状态。</summary>
     public void Restore(BackupInfo backup)
     {
+        lock (_gate) RestoreCore(backup);
+    }
+
+    private void RestoreCore(BackupInfo backup)
+    {
         if (_serverDir is null || DbPath is null)
             throw new InvalidOperationException("尚未定位到服务端目录");
 
         if (!File.Exists(backup.Path))
             throw new FileNotFoundException("备份文件不存在", backup.Path);
 
-        Create("还原前自动备份");
-
-        Retry(() =>
+        var dir = _serverDir;
+        if (!string.Equals(Path.GetDirectoryName(Path.GetFullPath(backup.Path)), Path.GetFullPath(ArchiveDir!), StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("存档目录已变化，请重新选择备份。");
+        var stage = Directory.CreateDirectory(Path.Combine(ArchiveDir!, TrashDirName, Guid.NewGuid().ToString("N"))).FullName;
+        using (var zip = ZipFile.OpenRead(backup.Path))
         {
-            using var zip = ZipFile.OpenRead(backup.Path);
+            Validate(zip);
             foreach (var entry in zip.Entries)
-            {
-                string dest = Path.Combine(_serverDir, entry.FullName);
-                entry.ExtractToFile(dest, overwrite: true);
-            }
-        });
+                entry.ExtractToFile(Path.Combine(stage, entry.Name));
+        }
 
-        _log.Success($"已还原：{backup.FileName}（建议随后执行一次「重载数据库」）");
+        CreateCore("还原前自动备份", false);
+        var replaced = new Stack<(string File, string? Old)>();
+        try
+        {
+            foreach (var name in new[] { "epinelps.db", "db.json" })
+            {
+                var input = Path.Combine(stage, name);
+                if (!File.Exists(input)) continue;
+                var dest = Path.Combine(dir, name);
+                string? old = null;
+                if (File.Exists(dest))
+                {
+                    old = input + ".original";
+                    File.Replace(input, dest, old);
+                }
+                else File.Move(input, dest);
+                replaced.Push((dest, old));
+            }
+        }
+        catch
+        {
+            while (replaced.TryPop(out var file))
+            {
+                if (file.Old is null) File.Move(file.File, Path.Combine(stage, Path.GetFileName(file.File)));
+                else File.Replace(file.Old, file.File, file.Old + ".failed");
+            }
+            throw;
+        }
+        Trim();
+        _log.Success($"已还原：{backup.FileName}，下次启动服务端生效。");
     }
 
     /// <summary>删除备份 —— 移到 _trash，不物理删除。</summary>

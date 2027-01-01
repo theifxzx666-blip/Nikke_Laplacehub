@@ -184,10 +184,21 @@ internal sealed class ArenaStore(string path, ulong uid)
         if(!File.Exists(result))return new {message="决赛已发布，尚未收到该场次的模拟结果。完成模拟并刷新游戏内决赛列表后再读取。"};
         return new {lockId=id.ToString(),players=new[]{uid.ToString(),(8000000000000000L+Int(cfg["sides"]![1]!,"id")).ToString()},results=JsonNode.Parse(File.ReadAllBytes(result))};
     }
+    internal bool HasFinal => File.Exists(FinalPath);
+
+    internal bool IsPublished(Guid lockId)
+    {
+        if (!HasFinal) return false;
+        var cfg = JsonNode.Parse(File.ReadAllBytes(FinalPath));
+        return cfg?["owner"]?.GetValue<ulong>() == uid &&
+            Guid.TryParse(cfg["lockId"]?.GetValue<string>(), out var id) && id == lockId;
+    }
     internal string DisableFinal()
     {
+        if (!HasFinal) return "当前没有已发布的决赛配置";
         string dst=FinalPath+"."+Guid.NewGuid().ToString("N")+".bak";
-        File.Move(FinalPath,dst);
+        try { File.Move(FinalPath,dst); }
+        catch (FileNotFoundException) { return "决赛已停用"; }
         return dst;
     }
 }

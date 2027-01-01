@@ -16,7 +16,8 @@ namespace Laplacehub.Views;
 /// </summary>
 public sealed class LaunchPage : UserControl
 {
-    AppConfig CurrentConfig => ConfigStore.Load() ?? new AppConfig();
+    AppConfig? _buildingConfig;
+    AppConfig CurrentConfig => _buildingConfig ?? ConfigStore.Load() ?? new AppConfig();
     readonly DispatcherTimer _timer;
 
     TextBlock _serverValue = null!, _serverHint = null!;
@@ -41,9 +42,11 @@ public sealed class LaunchPage : UserControl
 
     public LaunchPage()
     {
+        _buildingConfig = CurrentConfig;
         BuildUi();
+        _buildingConfig = null;
         _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
-        _timer.Tick += (_, _) => RefreshStatus();
+        _timer.Tick += (_, _) => { if (IsVisible && !JobManager.IsRunning(JobKind.Launch)) RefreshStatus(); };
         Loaded += (_, _) => { RefreshStatus(); _timer.Start(); };
         Unloaded += (_, _) => _timer.Stop();
     }
@@ -52,12 +55,22 @@ public sealed class LaunchPage : UserControl
     {
         var root = new Grid { Margin = (Thickness)Application.Current.FindResource("PagePadding") };
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(104) });
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(94) });
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
-        var title = new TextBlock { Text = "启动" };
-        title.Style = (Style)Application.Current.FindResource("LhH1");
+        var title = new Button { Style = (Style)Application.Current.FindResource("LapCover"), ToolTip = "查看国际服排期（北京时间）" };
+        title.Click += (_, _) => LauncherState.RequestPage("calendar");
+        void RefreshCover()
+        {
+            var now = DateTimeOffset.UtcNow;
+            var period = OfficialSchedule.Cover(now);
+            title.Content = period?.Title ?? "英雄，准备出击！";
+            title.Tag = period == null ? "暂无新排期    /    查看日历  →" :
+                $"{period.Kind}  ·  {period.Status(now)}    /    {(period.Live(now) ? period.End : period.Start).ToOffset(TimeSpan.FromHours(8)):MM.dd HH:mm} {(period.Live(now) ? "结束" : "开启")}    ›  官服日历";
+        }
+        RefreshCover();
+        OfficialSchedule.Watch(this, RefreshCover);
         var head = new StackPanel();
         head.Children.Add(title);
         root.Children.Add(head);
@@ -91,7 +104,7 @@ public sealed class LaunchPage : UserControl
         barGrid.Children.Add(barIcon);
 
         var barText = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        var barTitle = new TextBlock { Text = "环境检查未通过", FontSize = UiMetrics.F12_5, FontWeight = FontWeights.SemiBold };
+        var barTitle = new TextBlock { Text = "启动前请检查以下项目", FontSize = UiMetrics.F12_5, FontWeight = FontWeights.SemiBold };
         barTitle.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
         _envMsg = new TextBlock { FontSize = UiMetrics.F11_5, Margin = new Thickness(0, 2, 0, 0), TextWrapping = TextWrapping.Wrap };
         _envMsg.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
@@ -134,7 +147,7 @@ public sealed class LaunchPage : UserControl
         var client = Card("客户端版本", out _clientValue, out _clientHint, out _clientDot);
         _patchHint = new TextBlock { Text = "", FontSize = UiMetrics.F11, Margin = new Thickness(0, 1, 0, 0), TextWrapping = TextWrapping.Wrap, Cursor = System.Windows.Input.Cursors.Hand };
         _patchHint.MouseLeftButtonUp += (_, _) => LauncherState.RequestPage("update");
-        ((StackPanel)client.Child).Children.Add(_patchHint);
+        ((StackPanel)((Grid)client.Child).Children[1]).Children.Add(_patchHint);
         var launcher = Card("启动器版本", out _launcherValue, out _launcherHint, out _launcherDot);
         Grid.SetColumn(server, 0); Grid.SetColumn(port, 1);
         Grid.SetColumn(client, 2); Grid.SetColumn(launcher, 3);
@@ -143,9 +156,9 @@ public sealed class LaunchPage : UserControl
         Grid.SetRow(cards, 1);
         root.Children.Add(cards);
 
-        _playPrivate = ActionButton("玩私服", true);
+        _playPrivate = ActionButton("私服出击   ▶", true);
         _playPrivate.Click += async (_, _) => await RunEnv("玩私服", true);
-        _playOfficial = ActionButton("玩官服", false);
+        _playOfficial = ActionButton("启动官服", false);
         _playOfficial.Click += async (_, _) => await RunEnv("玩官服", false);
         _check = UiKit.IconButton("一键体检", "M2,12 L7,12 10,6 14,18 17,12 22,12");
         _check.Click += (_, _) =>
@@ -175,7 +188,7 @@ public sealed class LaunchPage : UserControl
             FontSize = UiMetrics.F12,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(0, 2, 12, 2),
-            ToolTip = "启动前把线路完整实测一遍（延迟+证书+吞吐，可能多等几十秒）。\n平时不勾：走 12 小时缓存，启动零等待。\n首次安装客户端后会自动在后台预热一次。"
+            ToolTip = "启动前把线路完整实测一遍（延迟+证书+吞吐，可能多等几十秒）。\n不勾选时优先使用缓存结果。\n首次安装客户端后会自动在后台预热一次。"
         };
         _speedPick.Checked += (_, _) => SaveSpeedPick(true);
         _speedPick.Unchecked += (_, _) => SaveSpeedPick(false);
@@ -200,8 +213,50 @@ public sealed class LaunchPage : UserControl
         var openHosts = GhostButton("Hosts 管理", () => new HostsWindow { Owner = Window.GetWindow(this) }.ShowDialog());
         var openClient = GhostButton("打开客户端目录", () => OpenFolder(CurrentConfig.ClientRoot));
         var openData = GhostButton("打开数据目录", () => OpenFolder(ConfigStore.DataDir));
+        var resources = GhostButton("检查竞技场资源", () => { });
+        resources.Click += async (_, _) =>
+        {
+            if (_repair != null) { _repair.Cancel(); return; }
+            var target = ClientResourceState.StorePath(CurrentConfig);
+            var owner = Window.GetWindow(this);
+            try
+            {
+                resources.IsEnabled = false;
+                var check = await Task.Run(() => ResourceRepair.Read(target));
+                if (target == null || check.GameStore == null || !check.Different || !check.LeagueMissing)
+                {
+                    AppServices.Dialog.Info(owner,"竞技场资源",check.LeagueMissing
+                        ? "联赛界面资源缺失，未找到可同步的另一套资源。请先用游戏启动器校验资源。"
+                        : "最近的游戏日志未发现冠军联赛资源缺失。未改动资源。");
+                    return;
+                }
+                var source = check.GameStore;
+                var bytes = await Task.Run(() => ResourceRepair.Check(source,target));
+                if (!AppServices.Dialog.Confirm(owner,"同步冠军联赛资源",
+                    $"检测到联赛资源缺失，两个目录的核心索引不一致。请核对两个游戏版本相同。\n\n来源：{source}\n目标：{target}\n\n复制并校验整库（{bytes / 1073741824d:0.00} GB），原库保留为同级备份。完成前请勿启动游戏。取消后暂存文件会保留。继续？",danger:true)) return;
+                if (!JobManager.TryStart(JobKind.Client,"同步竞技场资源",out var job)) return;
+                using var owned = job;
+                using var scope = job.RouteDownload();
+                using var cancel = new CancellationTokenSource();
+                using var linked = CancellationTokenSource.CreateLinkedTokenSource(job.Token,cancel.Token);
+                _repair = cancel;
+                resources.IsEnabled = true;
+                resources.Content = "取消同步";
+                job.SetStep("复制并校验资源");
+                try
+                {
+                    var progress = new Progress<int>(pct => { if (_repair == cancel) { job.Report(pct); resources.Content = $"取消同步 · {pct}%"; } });
+                    var backup = await Task.Run(() => ResourceRepair.CopyAndSwap(source,target,progress,linked.Token));
+                    AppServices.Dialog.Info(owner,"资源同步完成","请重新进入冠军联赛验证。旧库备份位于：\n" + backup);
+                }
+                catch (OperationCanceledException) { job.Cancel(); }
+                catch (Exception ex) { job.Failed = true; AppServices.Log.Error(ex.Message); throw; }
+            }
+            catch (Exception ex) { AppServices.Dialog.Error(owner,"竞技场资源",ex.Message); }
+            finally { _repair = null; resources.Content = "检查竞技场资源"; resources.IsEnabled = true; }
+        };
         var maintenance = new WrapPanel();
-        foreach (var control in new[] { openHosts, openClient, openData })
+        foreach (var control in new[] { resources, openHosts, openClient, openData })
         {
             control.Margin = new Thickness(0, 0, 8, 4);
             maintenance.Children.Add(control);
@@ -214,36 +269,57 @@ public sealed class LaunchPage : UserControl
 
         var console = UiKit.IconButton("显示服务端窗口",
             "M4,5 L20,5 20,19 4,19 Z M7,9 L10,12 7,15 M13,15 L17,15");
-        void UpdateConsole() => UiKit.SetIconExpanded(console, CurrentConfig.ServerShowConsole);
+        void UpdateConsole()
+        {
+            UiKit.SetIconExpanded(console, CurrentConfig.ServerShowConsole);
+            console.ToolTip = CurrentConfig.ServerShowConsole
+                ? "显示服务端窗口已开启。接口日志请看「服务端文件」，关闭后下次启动还可采集控制台。"
+                : "工作台将实时采集 EpinelPS 日志。开启独立窗口后，控制台输出仅显示在该窗口。";
+        }
         console.Click += (_, _) => { SaveShowConsole(!CurrentConfig.ServerShowConsole); UpdateConsole(); };
         UpdateConsole();
         var stop = UiKit.IconButton("一键结束",
             "M12,3 L12,12 M6.35,5.35 A8,8 0 1 0 17.65,5.35", danger: true);
         stop.Click += (_, _) => (Window.GetWindow(this) as ShellWindow)?.KillAllProcesses();
 
-        var optionsPopup = CreatePanelPopup(optionsButton, toggles);
-        var maintenancePopup = CreatePanelPopup(maintenanceButton, maintenance);
-        optionsButton.Click += (_, _) => TogglePopup(optionsPopup, maintenancePopup);
-        maintenanceButton.Click += (_, _) => TogglePopup(maintenancePopup, optionsPopup);
-        Unloaded += (_, _) => { optionsPopup.IsOpen = false; maintenancePopup.IsOpen = false; };
+        var optionsPanel = CreateInlinePanel(optionsButton, toggles);
+        var maintenancePanel = CreateInlinePanel(maintenanceButton, maintenance);
+        optionsButton.Click += (_, _) => TogglePanel(optionsPanel, maintenancePanel);
+        maintenanceButton.Click += (_, _) => TogglePanel(maintenancePanel, optionsPanel);
+        Unloaded += (_, _) => { optionsPanel.Visibility = maintenancePanel.Visibility = Visibility.Collapsed; };
 
         var primary = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
         primary.Children.Add(_playPrivate);
         primary.Children.Add(_playOfficial);
+        var install = GhostButton("安装与更新", () => LauncherState.RequestPage("update"));
+        install.ToolTip = "检查客户端、服务端和工作台版本，安装缺少的组件";
+        install.Height = _playOfficial.Height;
+        install.Margin = new Thickness(8, 0, 10, 0);
+        install.BorderThickness = new Thickness(0);
 
         var toolbar = new DockPanel();
         var shortcuts = UiKit.IconGroup(optionsButton, maintenanceButton, _check, console, stop);
         DockPanel.SetDock(shortcuts, Dock.Right);
         toolbar.Children.Add(shortcuts);
+        DockPanel.SetDock(install, Dock.Right);
+        toolbar.Children.Add(install);
         toolbar.Children.Add(primary);
 
         var groups = new StackPanel();
-        var heading = new TextBlock { Text = "启动游戏", Margin = new Thickness(0, 0, 0, 8) };
+        var heading = new TextBlock { Text = "出击准备   /   LAUNCH", Margin = new Thickness(0, 0, 0, 8) };
         heading.Style = (Style)FindResource("LhSubtitle");
-        groups.Children.Add(heading);
+        var ribbon = new DockPanel { Margin = new Thickness(0,0,0,6) };
+        heading.Margin = new Thickness(0);
+        heading.Foreground = (Brush)FindResource("LapGold");
+        heading.FontStyle = FontStyles.Italic;
+        var badge = new Border { Background = (Brush)FindResource("LapInk"), Padding = new Thickness(10,2,16,2), Child = heading };
+        ribbon.Children.Add(badge);
+        ribbon.Children.Add(new Border { Background = (Brush)FindResource("LapStripes"), Height = 9,
+            Opacity = 0.32, Margin = new Thickness(8,0,0,0) });
+        groups.Children.Add(ribbon);
         groups.Children.Add(toolbar);
-        groups.Children.Add(optionsPopup);
-        groups.Children.Add(maintenancePopup);
+        groups.Children.Add(optionsPanel);
+        groups.Children.Add(maintenancePanel);
         var actions = ActionPanel(groups);
         actions.Visibility = Visibility.Visible;
         actions.Margin = new Thickness(0, 10, 0, 10);
@@ -290,6 +366,12 @@ public sealed class LaunchPage : UserControl
             Padding = new Thickness(14, 10, 14, 10),
             Child = (_logPanel = new LogPanel(compact: true))
         };
+        var logSurface = new Grid();
+        logCard.Child = null;
+        logSurface.Children.Add(new Image { Source = (ImageSource)FindResource("Lap15"), MaxHeight = 165, Opacity = 0.09,
+            VerticalAlignment = VerticalAlignment.Bottom, HorizontalAlignment = HorizontalAlignment.Right, IsHitTestVisible = false });
+        logSurface.Children.Add(_logPanel);
+        logCard.Child = logSurface;
         logCard.SetResourceReference(Border.BackgroundProperty, "CardBg");
         logCard.SetResourceReference(Border.BorderBrushProperty, "CardBorder");
         Grid.SetRow(logCard, 3);
@@ -298,6 +380,8 @@ public sealed class LaunchPage : UserControl
         Content = root;
     }
 
+    CancellationTokenSource? _repair;
+
     Border Card(string title, out TextBlock value, out TextBlock hint, out Ellipse dot)
     {
         var border = new Border
@@ -305,7 +389,8 @@ public sealed class LaunchPage : UserControl
             Padding = new Thickness(14, 10, 14, 10),
             Margin = new Thickness(0, 0, 10, 0)
         };
-        // I5：卡片走 Token 样式（12 圆角 + 1px 细边 + CardBg，无阴影）
+        border.CornerRadius = new CornerRadius(3);
+        border.BorderThickness = new Thickness(3, 1, 1, 1);
         border.Style = (Style)Application.Current.FindResource("LhCard");
 
         var stack = new StackPanel();
@@ -319,29 +404,26 @@ public sealed class LaunchPage : UserControl
         hint = new TextBlock { Text = "", FontSize = UiMetrics.F10_5, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 2, 0, 0) };
         hint.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
         stack.Children.Add(top); stack.Children.Add(value); stack.Children.Add(hint);
-        border.Child = stack;
+        var face = new Grid { ClipToBounds = true };
+        var streak = new Border { Width = 42, Height = 9, Opacity = 0.38, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top };
+        streak.SetResourceReference(Border.BackgroundProperty, "LapStripes");
+        face.Children.Add(streak);
+        face.Children.Add(stack);
+        border.Child = face;
         return border;
     }
 
-    static void TogglePopup(System.Windows.Controls.Primitives.Popup popup, System.Windows.Controls.Primitives.Popup other)
+    static void TogglePanel(Border panel, Border other)
     {
-        var next = !popup.IsOpen;
-        other.IsOpen = false;
-        popup.IsOpen = next;
+        other.Visibility = Visibility.Collapsed;
+        panel.Visibility = panel.IsVisible ? Visibility.Collapsed : Visibility.Visible;
     }
 
-    static System.Windows.Controls.Primitives.Popup CreatePanelPopup(Button target, UIElement content)
+    static Border CreateInlinePanel(Button target, UIElement content)
     {
         var panel = ActionPanel(content);
-        panel.Visibility = Visibility.Visible;
-        var popup = new System.Windows.Controls.Primitives.Popup
-        {
-            PlacementTarget = target, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom,
-            StaysOpen = false, AllowsTransparency = true, Child = panel
-        };
-        popup.Opened += (_, _) => UiKit.SetIconExpanded(target, true);
-        popup.Closed += (_, _) => UiKit.SetIconExpanded(target, false);
-        return popup;
+        panel.IsVisibleChanged += (_, _) => UiKit.SetIconExpanded(target, panel.IsVisible);
+        return panel;
     }
 
     static Border ActionPanel(UIElement content)
@@ -362,8 +444,8 @@ public sealed class LaunchPage : UserControl
         var b = new Button
         {
             Content = text,
-            Height = 38,
-            MinWidth = 104,
+            Height = 42,
+            MinWidth = 125,
             Padding = new Thickness(18, 0, 18, 0),
             FontSize = UiMetrics.F13,
             FontWeight = primary ? FontWeights.SemiBold : FontWeights.Normal,
@@ -372,7 +454,11 @@ public sealed class LaunchPage : UserControl
 
         if (primary)
         {
-            UiKit.ApplyAccent(b);
+            b.FontStyle = FontStyles.Italic;
+            b.FontWeight = FontWeights.Black;
+            b.SetResourceReference(Control.BackgroundProperty, "LapGold");
+            b.SetResourceReference(Control.BorderBrushProperty, "LapGold");
+            b.SetResourceReference(Control.ForegroundProperty, "LapInk");
         }
         else
         {
@@ -479,22 +565,24 @@ public sealed class LaunchPage : UserControl
             var serverReady = ownerIsServer;
             LauncherState.SetServerReady(serverReady);
 
-            _serverValue.Text = !ownerIsServer ? "未运行" : $"运行中（外部启动，PID {owner!.Value.Pid}）";
-            _serverHint.Text = !ownerIsServer ? "点「玩私服」会拉起" : "外部启动，仅状态可见";
-            Paint(_serverDot, !ownerIsServer ? "StatusBadBrush" : "StatusOkBrush");
+            _serverValue.Text = ownerIsServer ? "运行中" : owner is null ? "未启动" : "端口被占用";
+            _serverHint.Text = ownerIsServer ? $"{(ServerHost.Shared.OwnedRunning ? "工作台启动" : "独立进程")} · PID {owner!.Value.Pid}"
+                : owner is not null ? "请在一键体检中查看占用程序"
+                : File.Exists(cfg.ServerExePath) ? "玩私服时自动启动" : "请先在安装与更新中安装服务端";
+            Paint(_serverDot, ownerIsServer ? "StatusOkBrush" : owner is null ? "StatusIdleBrush" : "StatusWarnBrush");
 
             _portValue.Text = owner is null ? "空闲" : owner.Value.Name;
-            _portHint.Text = owner is null ? $"{cfg.ServerPort} 没有监听" : $"PID {owner.Value.Pid}";
+            _portHint.Text = owner is null ? $"{cfg.ServerPort} 暂未监听" : $"PID {owner.Value.Pid}";
             Paint(_portDot, owner is null ? "StatusIdleBrush" : "StatusOkBrush");
 
-            _clientValue.Text = client.Version ?? "读不到";
-            _clientHint.Text = client.Version is null ? (client.Error ?? "未读到") : "客户端文件已读取";
+            _clientValue.Text = client.Version ?? "未识别";
+            _clientHint.Text = client.Version is null ? "检查安装位置或安装客户端" : "客户端文件已读取";
             _clientValue.ToolTip = client.File ?? client.Error;
             Paint(_clientDot, client.Version is null ? "StatusIdleBrush" : "StatusOkBrush");
 
-            _launcherValue.Text = launcher.LauncherVersion ?? "读不到";
+            _launcherValue.Text = launcher.LauncherVersion ?? "未识别";
             _launcherHint.Text = launcher.Mismatched
-                ? $"会对不上 · 服务端 {launcher.ServerVersionName ?? launcher.ServerVersionId ?? "?"}"
+                ? $"版本不一致 · 服务端 {launcher.ServerVersionName ?? launcher.ServerVersionId ?? "?"}"
                 : launcher.Matched ? "与服务端一致" : (launcher.Error ?? "未比对");
             Paint(_launcherDot, launcher.Mismatched ? "StatusWarnBrush"
                 : launcher.LauncherVersion is null ? "StatusIdleBrush" : "StatusOkBrush");

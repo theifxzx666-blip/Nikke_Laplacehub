@@ -5,6 +5,18 @@ namespace Laplacehub.Tests;
 public class ConfigPathsTests
 {
     [Fact]
+    public void PortableReadCandidates_ExcludeSystemUserConfig()
+    {
+        Assert.Equal(new[] { "portable.json" }, ConfigPaths.ReadCandidates("portable.json", "system.json", true));
+    }
+
+    [Fact]
+    public void InstalledReadCandidates_KeepLegacyFallback()
+    {
+        Assert.Equal(new[] { "primary.json", "fallback.json" }, ConfigPaths.ReadCandidates("primary.json", "fallback.json", false));
+    }
+
+    [Fact]
     public void ResolveDataDir_PortableFollowsExe()
     {
         Assert.Equal(@"C:\app", ConfigPaths.ResolveDataDir(@"C:\app", @"C:\Users\me\AppData\Roaming", portable: true));

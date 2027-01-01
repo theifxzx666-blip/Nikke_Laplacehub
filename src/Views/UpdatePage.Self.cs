@@ -261,20 +261,24 @@ public sealed partial class UpdatePage
             return;
         }
 
+        using var transferScope = job.RouteDownload();
         try
         {
             job.SetStep("下载更新包");
             await VelopackUpdateService.DownloadAsync(p => Post(() => job.Report(p)), job.Token);
 
             AppServices.Log.Success("Velopack 更新已下载，准备重启", "velopack update downloaded");
+            job.Download!.Note("准备交给更新程序重启");
             VelopackUpdateService.ApplyAndRestart();
         }
         catch (OperationCanceledException)
         {
+            job.Cancel();
             AppServices.Log.Warn("Velopack 更新已取消", "JOB-0100", "velopack canceled");
         }
         catch (Exception ex)
         {
+            job.Failed = true;
             AppServices.Log.Error("Velopack 更新失败：" + ex.Message);
             AppServices.Dialog.Error(Window.GetWindow(this), "更新失败", ex.Message);
         }
@@ -295,22 +299,26 @@ public sealed partial class UpdatePage
             return;
         }
 
+        using var transferScope = job.RouteDownload();
         var progress = new Progress<SelfUpdateProgress>(p => job.Report(p));
         try
         {
             job.SetStep("下载更新包");
             var zip = await SelfUpdateDownloader.DownloadAsync(_self.Asset, _self.LatestVersion, progress,
-                (level, code, prefix, message) => AppServices.Log.Info($"{code} {message}"), job.Token);
+                (level, code, prefix, message) => AppServices.Log.Update(level, code, message), job.Token);
             var updater = SelfUpdateLauncher.PrepareUpdater();
             SelfUpdateLauncher.StartApplyUpdate(updater, zip, AppContext.BaseDirectory, Environment.ProcessId, _self.CurrentVersion);
+            job.Download!.Finish("已交接更新程序");
             Application.Current.Shutdown();
         }
         catch (OperationCanceledException)
         {
+            job.Cancel();
             AppServices.Log.Warn("工作台更新已取消", "JOB-0100", "self update canceled");
         }
         catch (Exception ex)
         {
+            job.Failed = true;
             AppServices.Log.Error("自更新失败：" + ex.Message);
             AppServices.Dialog.Error(Window.GetWindow(this), "更新失败", "UPD-7000\r\n" + ex.Message);
         }

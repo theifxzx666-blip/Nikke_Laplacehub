@@ -32,7 +32,7 @@
 
         <!-- 标题 -->
         <StackPanel Grid.Row="0">
-            <TextBlock x:Name="TitleText" Style="{StaticResource LhH1}" />
+            <ContentControl Height="66" Tag="{StaticResource Lap03}" x:Name="TitleText" Style="{StaticResource LapHero}" />
             <ProgressBar x:Name="CatalogLoading" Height="3" Margin="0,8,0,0" IsIndeterminate="True" Visibility="Collapsed"/>
             <TextBlock x:Name="SubText" FontSize="{StaticResource F12}" Opacity="0.66" Margin="0,4,0,0" LineHeight="19" LineStackingStrategy="MaxHeight" />
         </StackPanel>
@@ -50,7 +50,7 @@
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
 
-            <ui:TextBox x:Name="SearchBox" Grid.Column="0" Height="34"
+            <ui:TextBox x:Name="SearchBox" Grid.Column="0" Padding="8,3" MinHeight="36"
                         VerticalContentAlignment="Center"
                         PlaceholderText="搜索中文名 / 英文名 / ID"
                         TextChanged="SearchBox_TextChanged" />
@@ -106,7 +106,7 @@
 
                     <TextBlock Grid.Row="0" Grid.Column="0" Text="标题" FontSize="{StaticResource F12_5}"
                                VerticalAlignment="Center" Opacity="0.7" LineHeight="19" LineStackingStrategy="MaxHeight" />
-                    <ui:TextBox Grid.Row="0" Grid.Column="1" x:Name="TxtMailTitle" Height="34"
+                    <ui:TextBox Grid.Row="0" Grid.Column="1" x:Name="TxtMailTitle" Padding="8,3" MinHeight="36"
                                 Margin="8,0,18,0" VerticalContentAlignment="Center"
                                 PlaceholderText="邮件标题" />
 
@@ -127,7 +127,7 @@
                     <TextBlock Grid.Row="1" Grid.Column="0" Text="正文" FontSize="{StaticResource F12_5}"
                                VerticalAlignment="Center" Opacity="0.7" Margin="0,10,0,0" LineHeight="19" LineStackingStrategy="MaxHeight" />
                     <ui:TextBox Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="5" x:Name="TxtMailBody"
-                                Height="34" Margin="8,10,0,0" VerticalContentAlignment="Center"
+                                Padding="8,3" MinHeight="36" Margin="8,10,0,0" VerticalContentAlignment="Center"
                                 PlaceholderText="邮件正文" />
                 </Grid>
 

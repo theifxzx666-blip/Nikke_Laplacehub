@@ -28,7 +28,34 @@ public sealed class LogPanel : UserControl
     readonly ObservableCollection<LogEntry> _metricRows = [];
     readonly ObservableCollection<OpRow> _opRows = [];
     readonly DispatcherTimer _timer;
-    int _ticks;
+    bool _readingMetrics;
+    long _metricsRevision = -1;
+    bool _reading;
+    int _pending;
+    readonly ComboBox _source = new()
+    {
+        ItemsSource = new[] { "自动选择", "服务端文件", "控制台输出" },
+        SelectedIndex = 0, MinWidth = 125, MinHeight = 36,
+        Margin = new Thickness(0, 0, 8, 6), VerticalContentAlignment = VerticalAlignment.Center
+    };
+    string? _currentLog;
+    string? _nativeLog;
+    string? _logDirectory;
+    bool _reloadDirectory = true;
+    DateTime _nextLookup;
+    readonly TextBlock _feed = new() { VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
+
+    void OnServerLine(string _)
+    {
+        if (System.Threading.Interlocked.Exchange(ref _pending, 1) != 0) return;
+        Dispatcher.InvokeAsync(() =>
+        {
+            System.Threading.Interlocked.Exchange(ref _pending, 0);
+            if (IsVisible && _tabs.SelectedIndex == 1) RefreshServer();
+        }, DispatcherPriority.Background);
+    }
+
+    void RunChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e) => StickyScroll(_run);
 
     public LogPanel(bool compact = false)
     {
@@ -38,26 +65,36 @@ public sealed class LogPanel : UserControl
         _ops.ItemsSource = _opRows;
         _metrics.ItemsSource = _metricRows;
 
-        // 2026-12-14 反馈：日志要「实时跟随最新」。运行日志在集合变化时粘底 —— 只有
-        // 用户本来就停在最底部（或刚打开）才自动滚，往上翻阅历史时不抢滚动条。
-        // Entries 的增删都在 UI 线程上（LogService.Write 已调度），这里不用再 Dispatcher。
-        AppServices.Log.Entries.CollectionChanged += (_, _) => StickyScroll(_run);
-
         var serverPane = new DockPanel();
         var open = new Button { Content = "打开原生服务端窗口", Padding = new Thickness(10,4,10,4),
             HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0,0,0,6) };
         open.Click += (_, _) => OpenConsole();
-        DockPanel.SetDock(open, Dock.Top);
-        serverPane.Children.Add(open);
+        var feedTools = new DockPanel { LastChildFill = true };
+        var latest = new Button { Content = "回到最新", Margin = new Thickness(8, 0, 12, 6) };
+        latest.Click += (_, _) => ScrollToEnd(_server);
+        _source.SelectionChanged += (_, _) => { _reloadDirectory = true; _nextLookup = default; RefreshServer(); };
+        feedTools.Children.Add(_source);
+        feedTools.Children.Add(open);
+        feedTools.Children.Add(latest);
+        feedTools.Children.Add(_feed);
+        DockPanel.SetDock(feedTools, Dock.Top);
+        serverPane.Children.Add(feedTools);
         serverPane.Children.Add(_server);
         _server.ItemsSource = _serverRows;
 
         _tabs.Items.Add(Tab("运行日志", _run));
-        _tabs.Items.Add(Tab("服务端日志", serverPane));
+        _tabs.Items.Add(Tab("EpinelPS 日志", serverPane));
         _tabs.Items.Add(Tab("操作记录", _ops));
         _tabs.Items.Add(Tab("运行指标", _metrics));
         _tabs.SelectedIndex = 0;
-        _tabs.SelectionChanged += (_, _) => { if (_tabs.SelectedIndex == 3) RefreshMetrics(); if (_tabs.SelectedIndex == 2) RefreshOps(); if (_tabs.SelectedIndex == 1) RefreshServer(); };
+        _tabs.SelectionChanged += (_, e) =>
+        {
+            if (e.Source != _tabs) return;
+            if (_tabs.SelectedIndex == 3) RefreshMetrics();
+            if (_tabs.SelectedIndex == 2) RefreshOps();
+            if (_tabs.SelectedIndex == 1) RefreshServer();
+            FollowCurrent();
+        };
         _tabs.Padding = new Thickness(0);
         _tabs.BorderThickness = new Thickness(0);
         _tabs.Background = Brushes.Transparent;
@@ -72,7 +109,7 @@ public sealed class LogPanel : UserControl
 
         var title = new System.Windows.Controls.TextBlock
         {
-            Text = _compact ? "日志" : "日志（运行 / 服务端 / 操作记录 / 指标）",
+            Text = _compact ? "运行记录" : "日志中心",
             FontSize = _compact ? 12 : 15,
             FontWeight = FontWeights.SemiBold,
             Opacity = 0.9,
@@ -88,13 +125,14 @@ public sealed class LogPanel : UserControl
         var folder = UiKit.IconButton("打开日志目录",
             "M3,18 L3,6 9,6 11,8 20,8 20,11 M3,18 L6,11 22,11 19,18 Z");
         folder.Click += (_, _) => OpenFolder(ConfigStore.LogDir);
-        var clear = UiKit.IconButton("清空", "M4,7 L20,7 M9,7 L9,4 15,4 15,7 M6,7 L7,20 17,20 18,7 M10,10 L10,16 M14,10 L14,16", danger: true);
+        var clear = UiKit.IconButton("清空当前视图（保留日志文件）", "M4,7 L20,7 M9,7 L9,4 15,4 15,7 M6,7 L7,20 17,20 18,7 M10,10 L10,16 M14,10 L14,16", danger: true);
         clear.Click += (_, _) =>
         {
             if (_tabs.SelectedIndex == 0) AppServices.Log.Clear();
+            else if (_tabs.SelectedIndex == 1) _serverRows.Clear();
             else if (_tabs.SelectedIndex == 2) _opRows.Clear();
         };
-        void SyncClear() => clear.IsEnabled = _tabs.SelectedIndex is 0 or 2;
+        void SyncClear() => clear.IsEnabled = _tabs.SelectedIndex is 0 or 1 or 2;
         _tabs.SelectionChanged += (_, _) => SyncClear();
         SyncClear();
         var tools = UiKit.IconGroup(copy, diagnostics, folder, clear);
@@ -113,12 +151,28 @@ public sealed class LogPanel : UserControl
         _timer.Tick += (_, _) =>
         {
             if (_tabs.SelectedIndex == 1) RefreshServer();
-            if (++_ticks % 8 != 0) return;
-            if (_tabs.SelectedIndex == 2) RefreshOps();
+            if (!IsVisible) return;
             if (_tabs.SelectedIndex == 3) RefreshMetrics();
         };
-        Loaded += (_, _) => { RefreshServer(); RefreshOps(); _timer.Start(); };
-        Unloaded += (_, _) => _timer.Stop();
+        Loaded += (_, _) =>
+        {
+            AppServices.Log.Entries.CollectionChanged += RunChanged;
+            OpLog.Added += RefreshOps;
+            FollowCurrent();
+            ServerHost.Shared.LineReceived += OnServerLine;
+            _nextLookup = default;
+            _reloadDirectory = true;
+            RefreshServer();
+            RefreshOps();
+            _timer.Start();
+        };
+        Unloaded += (_, _) =>
+        {
+            _timer.Stop();
+            ServerHost.Shared.LineReceived -= OnServerLine;
+            AppServices.Log.Entries.CollectionChanged -= RunChanged;
+            OpLog.Added -= RefreshOps;
+        };
     }
 
     /// <summary>切到指定 Tab：0 运行 / 1 服务端 / 2 操作记录。启动私服后自动跳到服务端日志。</summary>
@@ -138,7 +192,7 @@ public sealed class LogPanel : UserControl
 
 
 
-    static void OpenFolder(string path)
+    internal static void OpenFolder(string path)
     {
         try
         {
@@ -152,65 +206,114 @@ public sealed class LogPanel : UserControl
     }
 
     /// <summary>B15：最近指标 + 最近任务，按时间倒序。</summary>
-    void RefreshMetrics()
+    void FollowCurrent()
     {
-        _metricRows.Clear();
-
-        foreach (var m in MetricsStore.Recent(200).OrderByDescending(x => x.Time))
-        {
-            var text = $"{m.Name} · {m.Ms:0.#}ms" + (string.IsNullOrWhiteSpace(m.Meta) ? "" : " · " + m.Meta);
-            _metricRows.Add(new LogEntry(m.Time, m.Ok ? LogLevel.Info : LogLevel.Warning, text));
-        }
-
-        foreach (var j in JobManager.History)
-        {
-            var text = $"任务 {j.Title} · {j.Seconds:0.0}s · {j.Percent}%" + (j.Canceled ? " · 已取消" : "");
-            _metricRows.Add(new LogEntry(j.StartedAt, j.Canceled ? LogLevel.Warning : LogLevel.Info, text));
-        }
+        if (_tabs.SelectedIndex is >= 0 and <= 3)
+            StickyScroll(new[] { _run, _server, _ops, _metrics }[_tabs.SelectedIndex]);
     }
+
+    async void RefreshMetrics()
+    {
+        long revision = MetricsStore.Revision;
+        if (_readingMetrics || _metricsRevision == revision) return;
+        _readingMetrics = true;
+        try
+        {
+            var metrics = await Task.Run(() => MetricsStore.Recent(200));
+            var rows = metrics.Select(m => new LogEntry(m.Time, m.Ok ? LogLevel.Info : LogLevel.Warning,
+                $"{m.Name} · {m.Ms:0.#} ms" + (string.IsNullOrWhiteSpace(m.Meta) ? "" : " · " + m.Meta)));
+            var jobs = JobManager.History.Where(j => !j.IsDownload).Select(j =>
+                new LogEntry(j.StartedAt.AddSeconds(j.Seconds), j.Canceled ? LogLevel.Warning : LogLevel.Info,
+                    $"{j.Title} · {j.Seconds:0.0}s · {j.Percent}%" + (j.Canceled ? " · 已取消" : "")));
+            _metricRows.Clear();
+            foreach (var item in rows.Concat(jobs).OrderBy(x => x.Time)) _metricRows.Add(item);
+            _metricsRevision = revision;
+            StickyScroll(_metrics);
+        }
+        finally { _readingMetrics = false; }
+    }
+
     void RefreshOps()
     {
-        if (_opRows.Count == OpLog.Items.Count) return;
         _opRows.Clear();
         foreach (var r in OpLog.Items)
             _opRows.Add(new OpRow(r.Time, r.Action, r.Ok ? LogLevel.Success : LogLevel.Error, r.Detail));
         StickyScroll(_ops);
     }
 
-    /// <summary>
-    /// 服务端日志（console.log）按行增量读。
-    /// 2026-12-14 反馈「不会动态显示 / 颜色没做」：EpinelPS 的 EF 把每条 SQL 都打到 stdout，
-    /// 保留原始 SQL，限制界面缓冲区大小。
-    /// </summary>
-    void RefreshServer()
+    internal static string? LatestServerLog(string? directory)
     {
-        var file = Path.Combine(ConfigStore.LogDir, "console.log");
-        if (!File.Exists(file)) return;
+        if (string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory)) return null;
+        return new DirectoryInfo(directory).EnumerateFiles("app-????????.log")
+            .Where(f => f.Name.Length == 16 && f.Name[4..12].All(char.IsAsciiDigit))
+            .OrderByDescending(f => f.LastWriteTimeUtc)
+            .ThenByDescending(f => f.Name)
+            .Select(f => f.FullName).FirstOrDefault();
+    }
 
-        var lines = _serverTail.ReadNew(file);
-        if (_serverTail.ResetHappened) _serverRows.Clear();
-        if (lines.Count == 0) return;
-
-        foreach (var line in lines.TakeLast(500))
-            _serverRows.Add(ParseServerLine(line));
-
-        while (_serverRows.Count > 500) _serverRows.RemoveAt(0);
-        StickyScroll(_server);
+    // 原生日志覆盖独立控制台。按秒发现新文件，逐批增量读取当前文件。
+    async void RefreshServer()
+    {
+        if (_reading || !IsLoaded || !IsVisible || _tabs.SelectedIndex != 1) return;
+        _reading = true;
+        try
+        {
+            int mode = _source.SelectedIndex;
+            var console = ServerHost.Shared.LogFile ?? Path.Combine(ConfigStore.LogDir, "console.log");
+            if (mode != 2 && DateTime.UtcNow >= _nextLookup)
+            {
+                _nextLookup = DateTime.UtcNow.AddSeconds(2);
+                if (_reloadDirectory)
+                {
+                    _logDirectory = await Task.Run(() => ConfigStore.Load()?.ServerLogDir);
+                    _reloadDirectory = false;
+                }
+                _nativeLog = await Task.Run(() => LatestServerLog(_logDirectory));
+            }
+            var file = mode == 2 ? console : _nativeLog ?? (mode == 0 ? console : null);
+            if (!string.Equals(_currentLog, file, StringComparison.OrdinalIgnoreCase))
+            {
+                _serverTail.Reset();
+                _currentLog = file;
+                _serverRows.Clear();
+            }
+            if (file is null)
+            {
+                _feed.Text = "未发现 app 日志，请核对服务端路径或切换至控制台输出。";
+                return;
+            }
+            var batch = await Task.Run(() => _serverTail.ReadNew(file).TakeLast(500).Select(ParseServerLine).ToArray());
+            if (!IsLoaded || mode != _source.SelectedIndex) { _serverTail.Reset(); _serverRows.Clear(); return; }
+            _feed.Text = file == console && !ServerHost.Shared.OwnedRunning
+                ? "控制台历史 · 实时请求请选择服务端文件"
+                : $"跟随 {Path.GetFileName(file)} · 最近 500 行";
+            if (_serverTail.ResetHappened) _serverRows.Clear();
+            if (batch.Length == 0) return;
+            var removed = Math.Max(0, _serverRows.Count + batch.Length - 500);
+            for (int i = 0; i < removed; i++) _serverRows.RemoveAt(0);
+            foreach (var row in batch) _serverRows.Add(row);
+            StickyScroll(_server);
+        }
+        catch (Exception ex) { _feed.Text = "读取日志失败，正在重试 · " + ex.Message; }
+        finally { _reading = false; }
     }
 
     internal static LogEntry ParseServerLine(string line)
     {
+        line = DiagnosticsService.CleanLog(line);
         var level = GuessLevel(line);
         var match = System.Text.RegularExpressions.Regex.Match(line, @"\b(?:[A-Z]{2,8}-\d{4}|0x[0-9a-fA-F]{8})\b");
-        var http = System.Text.RegularExpressions.Regex.Match(line, @":\s*([45]\d{2})\s*$");
-        string? code = match.Success ? match.Value : http.Success ? "HTTP " + http.Groups[1].Value : null;
+        var http = HttpStatus(line);
+        string? code = match.Success ? match.Value : http.Success && http.Groups[1].Value[0] >= '4' ? "HTTP " + http.Groups[1].Value : null;
         string? note = line.Contains("Executed DbCommand", StringComparison.OrdinalIgnoreCase) ? "已执行数据库命令"
             : line.Contains("Now listening on", StringComparison.OrdinalIgnoreCase) ? "服务已开始监听"
             : line.Contains("Application started", StringComparison.OrdinalIgnoreCase) ? "服务已启动"
+            : http.Success && http.Groups[1].Value[0] == '5' ? "服务端处理失败"
+            : http.Success && http.Groups[1].Value[0] == '4' ? "请求被拒绝或资源不存在"
             : line.Contains("Request finished", StringComparison.OrdinalIgnoreCase) ? "请求处理完成"
             : line.Contains("Request starting", StringComparison.OrdinalIgnoreCase) ? "收到请求"
             : line.Contains("Unhandled exception", StringComparison.OrdinalIgnoreCase) ? "发生未处理异常"
-            : http.Success ? (http.Groups[1].Value[0] == '5' ? "服务端处理失败" : "请求被拒绝或资源不存在") : null;
+            : null;
         return new LogEntry(ExtractTime(line), level, line, code, note);
     }
 
@@ -240,10 +343,24 @@ public sealed class LogPanel : UserControl
         catch (Exception ex) { MessageBox.Show(ex.Message, "EpinelPS"); }
     }
 
+    static System.Text.RegularExpressions.Match HttpStatus(string line) =>
+        System.Text.RegularExpressions.Regex.Match(line,
+            @"(?i)(?:Request finished .*? - |:\s*(?=[1-5]\d\d\s*$))([1-5]\d\d)\b");
+
     static LogLevel GuessLevel(string line)
     {
         var t = line.Trim();
-        if (t.Contains("[ERR]") || t.Contains("[FTL]") || t.StartsWith("[错误]") || t.StartsWith("fail", StringComparison.OrdinalIgnoreCase)
+        var native = System.Text.RegularExpressions.Regex.Match(t, @"^\d{4}-\d\d-\d\d .*?\[\d+\]\s+(\w+)\s");
+        if (native.Success)
+        {
+            switch (native.Groups[1].Value)
+            {
+                case "ERROR": case "FATAL": return LogLevel.Error;
+                case "WARN": return LogLevel.Warning;
+                case "DEBUG": case "TRACE": return LogLevel.Debug;
+            }
+        }
+        if (System.Text.RegularExpressions.Regex.IsMatch(t, @"(?i)\b(?:fail|crit|fatal|critical)\s*:|\[(?:fatal|error|fail|crit)\]") || t.Contains("[ERR]") || t.Contains("[FTL]") || t.StartsWith("[错误]") || t.StartsWith("fail", StringComparison.OrdinalIgnoreCase)
             || line.Contains("error", StringComparison.OrdinalIgnoreCase)
             || line.Contains("exception", StringComparison.OrdinalIgnoreCase)
             || line.Contains("crash", StringComparison.OrdinalIgnoreCase))
@@ -254,14 +371,17 @@ public sealed class LogPanel : UserControl
             return LogLevel.Warning;
 
         // HTTP 访问行「POST /v1/xxx: 200」：4xx 警告、5xx 错误，2xx/3xx 信息
-        var m = System.Text.RegularExpressions.Regex.Match(line, @":\s*(\d{3})\s*$");
+        var m = HttpStatus(line);
         if (m.Success && int.TryParse(m.Groups[1].Value, out var code))
         {
             if (code >= 500) return LogLevel.Error;
             if (code >= 400) return LogLevel.Warning;
             if (code is >= 200 and < 300) return LogLevel.Success;
         }
-        if (IsSql(line) || line.Contains("[DBG]")) return LogLevel.Debug;
+        if (line.Contains("Now listening on", StringComparison.OrdinalIgnoreCase) ||
+            line.Contains("Application started", StringComparison.OrdinalIgnoreCase)) return LogLevel.Success;
+        if (IsSql(line) || line.Contains("[DBG]") || t.StartsWith("dbug:", StringComparison.OrdinalIgnoreCase) ||
+            t.StartsWith("trce:", StringComparison.OrdinalIgnoreCase)) return LogLevel.Debug;
         return LogLevel.Info;
     }
 
@@ -275,6 +395,9 @@ public sealed class LogPanel : UserControl
         // 只在行首 24 个字符里找：console.log 是原样接 stdout，JSON 响应体也单独占一行，
         // 体里到处是时间（"2026-12-03T00:00:00Z"）。以前的整行匹配会把 00:00:00 当成行时间，
         // 找不到时又退回 DateTime.Now —— 导出的日志每行都显示「导出那一刻」，时间线全错。
+        if (line.Length >= 23 && DateTime.TryParseExact(line[..23], "yyyy-MM-dd HH:mm:ss,fff",
+            System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var nativeTime))
+            return nativeTime;
         var head = line.Length <= 24 ? line : line[..24];
         var m = System.Text.RegularExpressions.Regex.Match(head, @"(\d{1,2}):(\d{2}):(\d{2})");
         if (m.Success
@@ -286,23 +409,19 @@ public sealed class LogPanel : UserControl
         return default;   // 没有时间戳就是没有，不编一个
     }
 
-    static void ScrollToEnd(LogTable table)
-    {
-        if (table.Items.Count > 0) table.ScrollIntoView(table.Items[^1]);
-    }
+    static void ScrollToEnd(LogTable table) => StickyScroll(table);
 
-    /// <summary>
-    /// 粘底自动滚动：滚动条本来就停在最底部（±40px 容差）时才跟着新行往下走。
-    /// 用户往上翻了就保持原位，不打断翻阅；滚回底部即恢复跟随。
-    /// LogPanel 三页与 ShellWindow 日志抽屉共用。
-    /// </summary>
     internal static void StickyScroll(LogTable table)
     {
-        if (table.Items.Count == 0) return;
-        var sv = FindScrollViewer(table);
-        if (sv is null || sv.ExtentHeight <= sv.ViewportHeight) { ScrollToEnd(table); return; }
-        var atBottom = sv.VerticalOffset + sv.ViewportHeight >= sv.ExtentHeight - 40;
-        if (atBottom) ScrollToEnd(table);
+        if (table.ScrollPending) return;
+        table.ScrollPending = true;
+        table.Dispatcher.InvokeAsync(() =>
+        {
+            table.ScrollPending = false;
+            if (!table.IsVisible || table.Items.Count == 0) return;
+            if (FindScrollViewer(table) is { } scroll) scroll.ScrollToEnd();
+            else table.ScrollIntoView(table.Items[^1]);
+        }, DispatcherPriority.Loaded);
     }
 
     static ScrollViewer? FindScrollViewer(DependencyObject root)

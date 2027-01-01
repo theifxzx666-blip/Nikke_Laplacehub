@@ -6,7 +6,7 @@ namespace Laplacehub.Core;
 public enum JobKind { Client, Server, Self, EnvCheck, Check, Launch }
 
 /// <summary>一次任务的收尾记录（B15：诊断页展示最近 Job）。</summary>
-public sealed record JobRecord(DateTime StartedAt, string Title, JobKind Kind, double Seconds, int Percent, bool Canceled);
+public sealed record JobRecord(DateTime StartedAt, string Title, JobKind Kind, double Seconds, int Percent, bool Canceled) { public bool IsDownload { get; init; } }
 
 /// <summary>
 /// 一次长任务的句柄：进度、当前步骤、取消令牌、耗时。
@@ -24,6 +24,9 @@ public sealed class JobHandle : IDisposable, IProgress<SelfUpdateProgress>
 
     internal JobHandle(JobKind kind, string title) => (Kind, Title) = (kind, title);
 
+    internal DownloadJournal? Download { get; set; }
+    internal bool Failed { get; set; }
+    internal IDisposable RouteDownload() => Download!.Bind();
     public JobKind Kind { get; }
     public string Title { get; }
     public Guid Id { get; } = Guid.NewGuid();
@@ -78,15 +81,18 @@ public sealed class JobHandle : IDisposable, IProgress<SelfUpdateProgress>
 
     public void SetStep(string step)
     {
+        if (Step != step && Download is { } journal) journal.NoteStep(step);
         Step = step;
         JobManager.Notify();
     }
 
     public void Cancel()
     {
+        if (_ended || Canceled || Download?.Ended == true) return;
         Canceled = true;
         try { _cts.Cancel(); } catch { /* ignore: 已释放 */ }
-        LogService.Current?.Warn($"JOB-0100 已请求取消：{Title}", "JOB-0100", "job canceled");
+        if (Download != null) Download.Note("已请求取消，等待当前步骤结束", LogLevel.Warning);
+        else LogService.Current?.Warn($"JOB-0100 已请求取消：{Title}", "JOB-0100", "job canceled");
     }
 
     public void Dispose()
@@ -116,7 +122,7 @@ public static class JobManager
 
     public static event Action? Changed;
 
-    public static bool TryStart(JobKind kind, string title, out JobHandle handle)
+    public static bool TryStart(JobKind kind, string title, out JobHandle handle, bool download = false)
     {
         lock (Gate)
         {
@@ -140,7 +146,9 @@ public static class JobManager
             Running[kind] = handle;
         }
 
-        LogService.Current?.Info($"JOB-0001 开始：{title}", "job started");
+        if (download || kind is JobKind.Client or JobKind.Server or JobKind.Self)
+            handle.Download = new DownloadJournal(handle, System.Windows.Application.Current is App ? DownloadJournal.Folder : null);
+        else LogService.Current?.Info($"JOB-0001 开始：{title}", "job started");
         Notify();
         return true;
     }
@@ -164,7 +172,7 @@ public static class JobManager
             JobHandle? first = null;
             foreach (var h in Running.Values)
             {
-                if (downloadsOnly && h.Kind is not (JobKind.Self or JobKind.Client or JobKind.Server)) continue;
+                if (downloadsOnly && h.Download is null) continue;
                 if (first is null || h.StartedAt < first.StartedAt) first = h;
             }
             return first;
@@ -192,14 +200,18 @@ public static class JobManager
         }
 
         var seconds = handle.Elapsed.TotalSeconds;
+        if (handle.Download is { } transfer)
+        {
+            transfer.Finish(handle.Failed ? "失败" : handle.Canceled ? "已取消" : "已完成");
+        }
         lock (Gate)
         {
-            HistoryList.Insert(0, new JobRecord(handle.StartedAt, handle.Title, handle.Kind, seconds, handle.Percent, handle.Canceled));
+            HistoryList.Insert(0, new JobRecord(handle.StartedAt, handle.Title, handle.Kind, seconds, handle.Percent, handle.Canceled) { IsDownload = handle.Download != null });
             if (HistoryList.Count > 50) HistoryList.RemoveAt(HistoryList.Count - 1);
         }
-        MetricsStore.Record("job." + handle.Kind, seconds * 1000, !handle.Canceled, handle.Title);
+        if (handle.Download is null) MetricsStore.Record("job." + handle.Kind, seconds * 1000, !handle.Canceled && handle.Download?.Result != "失败", handle.Title);
 
-        LogService.Current?.Info(
+        if (handle.Download is null) LogService.Current?.Info(
             $"JOB-0002 结束：{handle.Title}（{handle.Percent}% · {seconds:0.0}s{(handle.Canceled ? " · 已取消" : "")}）",
             "job finished");
         Notify();

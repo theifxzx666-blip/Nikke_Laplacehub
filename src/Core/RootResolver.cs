@@ -12,8 +12,7 @@ public static class RootResolver
     public const string DefaultClientRel = @"client\NIKKEG";
     public const string DefaultServerRel = @"server\EpinelPS";
 
-    public static string RememberFile => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Laplacehub", RootFileName);
+    public static string RememberFile => Path.Combine(ConfigStore.LocalDataDir, RootFileName);
 
     public static (bool Ok, string Error) Validate(string? root)
     {

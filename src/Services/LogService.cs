@@ -67,6 +67,15 @@ public sealed class LogService
 
     public LogService() => Current ??= this;
 
+    public void Update(LauncherLogLevel level, string code, string message) =>
+        Write(level switch
+        {
+            LauncherLogLevel.Warn => LogLevel.Warning,
+            LauncherLogLevel.Error => LogLevel.Error,
+            LauncherLogLevel.Success => LogLevel.Success,
+            _ => LogLevel.Info
+        }, message, code);
+
     public void Info(string text, string? en = null) => Write(LogLevel.Info, text, null, en);
 
     public void Success(string text, string? en = null) => Write(LogLevel.Success, text, null, en);
@@ -79,7 +88,12 @@ public sealed class LogService
 
     public void Write(LogLevel level, string text, string? code = null, string? en = null)
     {
-        var entry = new LogEntry(DateTime.Now, level, text, code, en);
+        var entry = new LogEntry(DateTime.Now, level, DiagnosticsService.Redact(DiagnosticsService.CleanLog(text)), code, en is null ? null : DiagnosticsService.Redact(DiagnosticsService.CleanLog(en)));
+        if (DownloadJournal.Current is { } transfer)
+        {
+            transfer.Add(entry);
+            return;
+        }
         ToSerilog(entry);
 
         void Add()

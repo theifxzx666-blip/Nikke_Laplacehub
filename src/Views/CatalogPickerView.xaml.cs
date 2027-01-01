@@ -148,7 +148,7 @@ public partial class CatalogPickerView : UserControl
         InitializeComponent();
         _spec = spec;
 
-        TitleText.Text = spec.Title;
+        TitleText.Content = spec.Title;
         SubText.Text = spec.Subtitle;
         BtnSend.Content = spec.ActionText;
         QtyPanel.Visibility = spec.HasQuantity ? Visibility.Visible : Visibility.Collapsed;
@@ -262,13 +262,22 @@ public partial class CatalogPickerView : UserControl
             await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
 
             int defaultQty = (int)(QtyBox.Value ?? 1);
-            _rows.Clear();
-            foreach (var it in items)
-                _rows.Add(new PickRow(it, defaultQty, IsCharSpec));
+            var selected = Grid.SelectedItems.Cast<PickRow>().Select(r => r.Id).ToHashSet();
+            var counts = new Dictionary<int,int>();
+            foreach (var row in _rows) counts[row.Id] = row.Qty;
+            using (_view.DeferRefresh())
+            {
+                _rows.Clear();
+                foreach (var it in items)
+                    _rows.Add(new PickRow(it, counts.GetValueOrDefault(it.Id,defaultQty), IsCharSpec));
+            }
 
             RefreshOwned();
             UpdateCount();
             ApplyDefaultSort();
+            if (selected.Count > 0)
+                foreach (PickRow row in _view)
+                    if (selected.Contains(row.Id)) Grid.SelectedItems.Add(row);
             HintText.Text = "";
         }
         catch (Exception ex)
@@ -369,6 +378,20 @@ public partial class CatalogPickerView : UserControl
         e.Column.SortDirection = dir;
 
         _view.CustomSort = new PickRowComparer(member, dir);
+    }
+
+    internal async Task RefreshCatalogAsync()
+    {
+        if (AppServices.Session.IsLoggedIn)
+        {
+            var items = await AppServices.Catalog.GetAsync(AppServices.Session.Api, _spec.DataType);
+            if (!_rows.Select(r => r.Item).SequenceEqual(items))
+            {
+                await LoadAsync();
+                return;
+            }
+        }
+        RefreshOwned();
     }
 
     private async void BtnRefresh_Click(object sender, RoutedEventArgs e)

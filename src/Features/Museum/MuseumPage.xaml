@@ -1,0 +1,39 @@
+<UserControl x:Class="Laplacehub.Features.Museum.MuseumPage"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml">
+ <Grid Margin="{StaticResource PagePadding}" TextElement.Foreground="{DynamicResource TextPrimaryBrush}">
+  <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+  <ContentControl Content="突袭博物馆" Tag="{StaticResource Lap19}" Style="{StaticResource LapHero}"/>
+  <WrapPanel Grid.Row="1" x:Name="Selectors" Margin="0,0,0,12">
+   <ComboBox x:Name="Stages" Width="300" DisplayMemberPath="Title" Margin="0,0,10,4"/>
+   <ComboBox x:Name="Mode" SelectedIndex="0" Width="130" Margin="0,0,10,4"><ComboBoxItem Content="挑战模式"/><ComboBoxItem Content="无限制模式"/></ComboBox>
+   <ui:Button Content="重新读取" Click="Reload"/>
+  </WrapPanel>
+  <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+   <StackPanel x:Name="Editor" IsEnabled="False">
+    <Border Style="{StaticResource LhCard}" Padding="16">
+     <StackPanel>
+      <TextBlock x:Name="Player" FontSize="{StaticResource F17}" FontWeight="Bold" Text="请选择目标玩家"/>
+      <TextBlock x:Name="Summary" Margin="0,8" TextWrapping="Wrap"/>
+      <WrapPanel>
+       <StackPanel Margin="0,6,16,8"><TextBlock Text="参战次数  0–5"/><ui:TextBox x:Name="Joins" Width="125" Margin="0,5,0,0"/></StackPanel>
+       <StackPanel Margin="0,6,16,8"><TextBlock Text="累计伤害"/><ui:TextBox x:Name="Damage" Width="176" Margin="0,5,0,0"/></StackPanel>
+       <StackPanel Margin="0,6,16,8"><TextBlock Text="累计阶段"/><ui:TextBox x:Name="Steps" Width="116" Margin="0,5,0,0"/></StackPanel>
+       <StackPanel Margin="0,6,16,8"><TextBlock Text="最佳伤害"/><ui:TextBox x:Name="Best" Width="176" Margin="0,5,0,0"/></StackPanel>
+       <StackPanel Margin="0,6,16,8"><TextBlock Text="最佳阶段"/><ui:TextBox x:Name="BestStep" Width="116" Margin="0,5,0,0"/></StackPanel>
+      </WrapPanel>
+      <WrapPanel Margin="0,10,0,0">
+       <ui:Button Content="保存当前模式" Click="Save" Appearance="Primary" Margin="0,0,10,0"/>
+       <ui:Button Content="重置本关两个模式…" Click="Reset" />
+      </WrapPanel>
+     </StackPanel>
+    </Border>
+    <TextBlock Text="队伍记录" Style="{StaticResource LhSubtitle}" Margin="0,16,0,10"/>
+    <ItemsControl x:Name="Records"><ItemsControl.ItemTemplate><DataTemplate>
+     <TextBlock Text="{Binding}" Margin="4,5" TextWrapping="Wrap"/>
+    </DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
+   </StackPanel>
+  </ScrollViewer>
+  <TextBlock x:Name="Hint" Grid.Row="3" TextWrapping="Wrap" Margin="0,10,0,0"/>
+ </Grid>
+</UserControl>

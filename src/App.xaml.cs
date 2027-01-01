@@ -120,6 +120,93 @@ public partial class App : Application
                 return;
             }
 
+            if (e.Args[1] is "downloads" or "downloads-empty" && ConfigStore.Portable &&
+                ConfigStore.Load()?.OfflineMode == true && Environment.GetEnvironmentVariable("LH_WINDOW_SHOT") != null)
+            {
+                if (e.Args[1] == "downloads")
+                {
+                    foreach (var (kind, title, percent) in new[] { (JobKind.Self, "工作台更新", 100), (JobKind.Server, "服务端安装", 36), (JobKind.Client, "客户端更新", 72) })
+                    {
+                        if (!JobManager.TryStart(kind, title, out var task)) continue;
+                        task.SetStep("版本清单核对完成");
+                        task.SetStep(percent == 100 ? "已校验安装包" : "正在下载资源包");
+                        task.Report(percent);
+                        if (percent == 100) task.Dispose();
+                    }
+                }
+                var preview = new Window { Width = 1070, Height = 750, Content = new Features.Downloads.DownloadsPage() };
+                preview.SetResourceReference(Window.BackgroundProperty, "WindowBg");
+                preview.Show();
+                Views.UiShot.Arm(preview, 900);
+                return;
+            }
+
+            if (e.Args[1] == "shell" && ConfigStore.Portable &&
+                ConfigStore.Load()?.OfflineMode == true)
+            {
+                var demo = new ShellWindow();
+                demo.Show();
+                Views.UiShot.Arm(demo, 1500);
+                return;
+            }
+
+            if (e.Args[1] == "arena-assets" && ConfigStore.Portable &&
+                ConfigStore.Load()?.OfflineMode == true && Environment.GetEnvironmentVariable("LH_WINDOW_SHOT") is string report)
+            {
+                var browser = new Microsoft.Web.WebView2.Wpf.WebView2();
+                var preview = new Window { Width = 960, Height = 680, Content = browser };
+                preview.Loaded += async (_, _) =>
+                {
+                    try
+                    {
+                        var env = await Microsoft.Web.WebView2.Core.CoreWebView2Environment.CreateAsync(null,
+                            Path.Combine(AppContext.BaseDirectory, "ArenaPreview"));
+                        await browser.EnsureCoreWebView2Async(env);
+                        var core = browser.CoreWebView2;
+                        Features.Arena.ArenaAssets.Attach(core, env, "assets.example");
+                        var done = new TaskCompletionSource<bool>();
+                        core.NavigationCompleted += (_, result) => done.TrySetResult(result.IsSuccess);
+                        core.Navigate("https://assets.example/index.html");
+                        await done.Task.WaitAsync(TimeSpan.FromSeconds(12));
+                        var result = await core.ExecuteScriptAsync("JSON.stringify([Object.keys(D).length, D['dorothy-goddess'].name, D.eyeri.name,document.styleSheets.length,typeof showArt])");
+                        File.WriteAllText(report + ".txt", result);
+                    }
+                    catch (Exception ex) { File.WriteAllText(report + ".txt", ex.ToString()); }
+                    finally { browser.Dispose(); Shutdown(); }
+                };
+                preview.Show();
+                return;
+            }
+
+            if (e.Args[1] is "launch" or "archive" or "gm" or "events" or "resources" or "calendar" or "pools" or "museum")
+            {
+                var demo = new Window
+                {
+                    Title = "Laplacehub", Width = 1100, Height = 780,
+                    Content = e.Args[1] == "museum" ? new Features.Museum.MuseumPage() : e.Args[1] == "calendar" ? new Features.Calendar.CalendarPage() : e.Args[1] == "pools" ? new Views.GachaPage() : e.Args[1] == "events" ? new Views.EventsView() : e.Args[1] is "gm" or "resources" ? new Views.CommandsView() : e.Args[1] == "launch" ? new Views.LaunchPage() : new Views.ArchiveView()
+                };
+                demo.SetResourceReference(Window.BackgroundProperty, "WindowBg");
+                demo.Show();
+                if (e.Args[1] == "resources" && demo.Content is Views.CommandsView gm)
+                {
+                    gm.Pages.SelectedIndex = 1;
+                    gm.ResourceQuery.Text = "桃乐丝：女神";
+                }
+                Views.UiShot.Arm(demo, 1200);
+                return;
+            }
+
+            if (e.Args[1].Equals("logs", StringComparison.OrdinalIgnoreCase))
+            {
+                var panel = new Views.LogPanel();
+                panel.SelectTab(1);
+                var preview = new Window { Title = "EpinelPS 日志", Width = 1040, Height = 540, Content = panel };
+                preview.SetResourceReference(Window.BackgroundProperty, "GlassPanel");
+                preview.Show();
+                Views.UiShot.Arm(preview, 1800);
+                return;
+            }
+
             if (e.Args[1].Equals("player", StringComparison.OrdinalIgnoreCase))
             {
                 // 玩家数据页（含单角色养成卡片）验收：Loaded 后会自动读取存档并选中首个账号，只读不写。
@@ -139,7 +226,7 @@ public partial class App : Application
             {
                 "hosts" => new Laplacehub.Views.HostsWindow(),
                 "startup" => new StartupCard(),
-                "login" => new Laplacehub.Views.LoginWindow("验收模式：这是状态栏示例文案"),
+                "login" => new Laplacehub.Views.LoginWindow(),
                 _ => new Laplacehub.Views.HostsWindow()
             };
             window.Show();
@@ -347,14 +434,9 @@ public partial class App : Application
                 // 2026-12-14 反馈「大量报错日志」：一天 132 条全是同一句话 ——
                 // 测速/探测的 TCP 连接被取消时，Socket 抛「由于线程退出或应用程序请求，
                 // 已中止 I/O 操作」，没人 await 就落进这里。这类是良性噪音，静默计数即可；
-                // 每 50 条报一次汇总，其余不进日志。
                 if (IsBenignTaskNoise(args.Exception))
                 {
-                    var n = ++_benignTaskNoise;
-                    if (n % 50 == 1)
-                        LogService.Current?.Info(
-                            $"已静默 {n} 条探测取消噪音（TCP 探测被取消时的良性异常，非故障）", "benign unobserved noise");
-                    return;
+                        return;
                 }
 
                 // AggregateException.Message 永远是那句「A Task's exception(s) were not observed…」，
@@ -576,14 +658,15 @@ public partial class App : Application
             splash.Enter.IsEnabled = true;
             async Task PrepareAsync()
             {
-                await LauncherState.StartupEnvironment;
+                try { await LauncherState.StartupEnvironment; }
+                catch (Exception ex) { AppServices.Log.Warn("环境检测未完成：" + ex.Message); }
                 if (splash.IsVisible) splash.ShowProgress(2);
                 try { await shell.StartChecksAsync(); }
                 catch (Exception ex) { AppServices.Log.Warn("启动版更检测失败：" + ex.Message); }
                 if (splash.IsVisible) splash.ShowProgress(3);
             }
             var preparation = PrepareAsync();
-            await Task.WhenAny(preparation, splash.EnterRequest.Task);
+            await Task.WhenAny(preparation, splash.EnterRequest.Task, Task.Delay(650));
             if (preparation.IsCompleted) await preparation;
             else AppServices.Log.Info("已提前进入，环境和版更检测将在后台继续");
             shell.Show();
@@ -596,7 +679,6 @@ public partial class App : Application
             try { ShutdownMode = ShutdownMode.OnMainWindowClose; } catch { /* ignore: 清理/探测失败不影响主流程（I2 统一标注） */ }
 
             AppServices.Log.Info($"就绪 · {AppServices.Names.Count} 条名称字典");
-            AppServices.Log.Info("背景：" + BackdropService.Describe());
             var pkg = SelfUpdateChecker.LoadLocalManifest();
             if (pkg is not null)
                 AppServices.Log.Info($"包内清单：v{pkg.Version} · {pkg.Channel}" +
@@ -753,8 +835,6 @@ public partial class App : Application
         AppServices.Dialog.Error(null, "Laplacehub", "启动失败：\r\n" + ex.Message + "\r\n\r\n日志：" + log);
     }
 
-    /// <summary>已静默的良性「探测取消」异常计数（每次会话独立）。</summary>
-    private static int _benignTaskNoise;
 
     /// <summary>
     /// TCP 探测被取消 / 套接字在挂起时被释放，都会抛「由于线程退出或应用程序请求，

@@ -5,14 +5,13 @@ namespace Laplacehub.Data;
 
 /// <summary>
 /// 卡池目录：内嵌 <c>Resources\gacha_catalog.json</c>（客户端 GachaTypeTable + GachaListProbTable 抽出来的一张瘦表）。
-/// 服务端 /adminapi/gacha 只给 id / 事件 id / 名字（常常是 "GachaType 1" 这种占位），
-/// UP 角色得靠这张表反查 Tid，再用 NameDb 翻中文。
 /// </summary>
 public static class GachaCatalog
 {
     public sealed record Kind(string Type, int EventId, int PickupGroup);
 
     static Dictionary<int, Kind>? _types;
+    static readonly Dictionary<int, int[]> Choices = [];
     static Dictionary<int, int[]>? _pickups;
 
     static void Ensure()
@@ -41,6 +40,9 @@ public static class GachaCatalog
                     v.TryGetProperty("p", out var g) ? g.GetInt32() : 0);
             }
 
+        foreach (var p in root.GetProperty("choices").EnumerateObject())
+            Choices[int.Parse(p.Name)] = p.Value.EnumerateArray().Select(x => x.GetInt32()).ToArray();
+
         if (root.TryGetProperty("pickups", out var picks))
             foreach (var p in picks.EnumerateObject())
             {
@@ -66,13 +68,15 @@ public static class GachaCatalog
     {
         Ensure();
         var k = Of(gachaId);
-        if (k is null || k.PickupGroup == 0) return [];
+        if (k is null || k.PickupGroup == 0) return Choices.GetValueOrDefault(gachaId, []);
         return _pickups!.TryGetValue(k.PickupGroup, out var tids) ? tids : [];
     }
 
     /// <summary>把 GachaType 的内部枚举翻成人话。</summary>
     public static string TypeLabel(string type) => type switch
     {
+        "GachaStepup" => "阶段招募",
+        "GachaGuaranteed" => "保底招募",
         "GachaPremium" => "高级招募",
         "GachaPickup" => "限定招募",
         "GachaEvent" => "活动招募",

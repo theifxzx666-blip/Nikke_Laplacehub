@@ -84,28 +84,28 @@ public static class ThemeService
         if (Application.Current is null) return;
 
         var res = Application.Current.Resources;
-        res["GlassPanel"] = Brush(dark ? "#E61A1D24" : "#FAFFFFFF");
-        res["GlassStrong"] = Brush(dark ? "#DA242831" : "#DDF5F6F8");
-        res["GlassBorder"] = Brush(dark ? "#33FFFFFF" : "#E2E5EA");
-        res["GlassHover"] = Brush(dark ? "#3DFFFFFF" : "#F0F2F5");
+        res["GlassPanel"] = Brush(dark ? "#FF000000" : "#FCFFFFFF");
+        res["GlassStrong"] = Brush(dark ? "#FF171717" : "#F1E5F1FF");
+        res["GlassBorder"] = Brush(dark ? "#FF343434" : "#A9C4E8");
+        res["GlassHover"] = Brush(dark ? "#3DFFFFFF" : "#D9EBFF");
 
         // 页面内空隙的底色（Mica 透出壁纸时压一层，保证正文对比度）
-        res["WindowScrim"] = Brush(dark ? "#D915171B" : "#EEF0F3");
+        res["WindowScrim"] = Brush(dark ? "#FF000000" : "#EDF5FF");
 
         // 标题栏：深色保持透明（Mica/背景图透出更有质感）；浅色必须实色，
         // 否则暗色背景图会透到标题栏，把灰字全吞掉
-        res["TitleBarBg"] = Brush(dark ? "#66131720" : "#82F7F8FA");
+        res["TitleBarBg"] = Brush(dark ? "#FF000000" : "#FFDAEBFF");
 
         // 卡片：浅色下用微灰底 + 实色描边，与白色面板拉开一层
-        res["CardBg"] = Brush(dark ? "#DB242831" : "#E4F4F6F9");
-        res["CardBorder"] = Brush(dark ? "#33FFFFFF" : "#E1E5EA");
+        res["CardBg"] = Brush(dark ? "#FF151515" : "#F4F3F9FF");
+        res["CardBorder"] = Brush(dark ? "#FF343434" : "#A9C4E8");
 
         // 应用内弹窗（AppDialog / 标题卡）：深色是深玻璃，浅色是实白卡
-        res["DialogBg"] = Brush(dark ? "#F21A1D23" : "#FFFFFF");
+        res["DialogBg"] = Brush(dark ? "#FF121212" : "#FFFFFF");
 
         // 独立窗口的整窗底色（一键体检 / 首次运行）：必须实色——这些窗口没有 Mica，
         // 半透明会直接透出桌面或黑底，看起来像另一个软件。
-        res["WindowBg"] = Brush(dark ? "#1B1D24" : "#F2F4F7");
+        res["WindowBg"] = Brush(dark ? "#000000" : "#EDF5FF");
 
         // 警示横幅（环境检查未通过）：深色下用低饱和暖色叠层，浅色下必须给实色浅黄，
         // 半透明黄压在白底上会糊成脏灰
@@ -113,37 +113,37 @@ public static class ThemeService
         res["WarnBannerBorder"] = Brush(dark ? "#66E2B856" : "#F0DCA8");
 
         // 文字三级。浅色下不再靠 Opacity 压次要文字——白底上二次衰减会直接糊掉
-        res["TextPrimaryBrush"] = Brush(dark ? "#D6D9DE" : "#1B1E23");
-        res["TextSecondaryBrush"] = Brush(dark ? "#B0B8C3" : "#434B56");
-        res["TextTertiaryBrush"] = Brush(dark ? "#9DA6B3" : "#596473");
+        res["TextPrimaryBrush"] = Brush(dark ? "#EDF5FF" : "#112F5D");
+        res["TextSecondaryBrush"] = Brush(dark ? "#B0B8C3" : "#324F77");
+        res["TextTertiaryBrush"] = Brush(dark ? "#9DA6B3" : "#506787");
 
         // 状态色：浅色下统一压暗，白底上才够对比
         res["StatusOkBrush"] = Brush(dark ? "#4CC878" : "#1A7F45");
-        res["StatusWarnBrush"] = Brush(dark ? "#E2B856" : "#8A5B00");
+        res["StatusWarnBrush"] = Brush(dark ? "#FFDC47" : "#8A5B00");
         res["StatusBadBrush"] = Brush(dark ? "#D65454" : "#B3261E");
         res["StatusIdleBrush"] = Brush(dark ? "#8A8F98" : "#6B7280");
-        res["AccentBrush"] = Brush(dark ? "#0078D4" : "#0F6CBD");
+        res["AccentBrush"] = Brush(dark ? "#479DFF" : "#1559C6");
         // 强调色淡底：标题栏「离线模式」这类开关态图标按钮的选中底。
         // 深色下白字压在透明蓝上会发灰，所以深浅用不同 alpha
-        res["AccentSoft"] = Brush(dark ? "#3D2E7DD1" : "#240F6CBD");
+        res["AccentSoft"] = Brush(dark ? "#554388E3" : "#251559C6");
 
         // 日志级别专用（比状态色更亮/更深一档，小字号也要能扫）
         res["LogInfoBrush"] = Brush(dark ? "#DDE1E6" : "#3A4048");
         res["LogSuccessBrush"] = Brush(dark ? "#62C98C" : "#18794E");
-        res["LogWarningBrush"] = Brush(dark ? "#E2B856" : "#8A5B00");
+        res["LogWarningBrush"] = Brush(dark ? "#FFDC47" : "#8A5B00");
         res["LogErrorBrush"] = Brush(dark ? "#E88A86" : "#B3261E");
 
         // 系统强调色可能是黑/灰，WPF-UI 的 Primary 按钮会跟着变成一块黑砖。
         // 统一钉成品牌蓝，和启动页「玩私服」同色。
-        res["AccentFillColorDefaultBrush"] = Brush(dark ? "#2E7DD1" : "#0F6CBD");
-        res["AccentFillColorSecondaryBrush"] = Brush(dark ? "#3A8BDF" : "#115EA3");
+        res["AccentFillColorDefaultBrush"] = Brush(dark ? "#2466CF" : "#1559C6");
+        res["AccentFillColorSecondaryBrush"] = Brush(dark ? "#3A8BDF" : "#113D87");
         res["AccentFillColorTertiaryBrush"] = Brush(dark ? "#266DB8" : "#0C5394");
         res["AccentTextFillColorPrimaryBrush"] = Brush("#FFFFFF");
 
         // Appearance="Primary" 的 ui:Button 走的是 AccentButton* 系列（4.3 源码 Button.xaml
         // PRIMARY trigger），同样跟随系统强调色——只覆盖上面的 FillColor 系列按钮仍是灰砖。
-        res["AccentButtonBackground"] = Brush(dark ? "#2E7DD1" : "#0F6CBD");
-        res["AccentButtonBackgroundPointerOver"] = Brush(dark ? "#3A8BDF" : "#115EA3");
+        res["AccentButtonBackground"] = Brush(dark ? "#2466CF" : "#1559C6");
+        res["AccentButtonBackgroundPointerOver"] = Brush(dark ? "#3A8BDF" : "#113D87");
         res["AccentButtonBackgroundPressed"] = Brush(dark ? "#266DB8" : "#0C5394");
         res["AccentButtonForeground"] = Brush("#FFFFFF");
         res["AccentButtonForegroundPointerOver"] = Brush("#FFFFFF");

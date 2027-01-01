@@ -30,7 +30,7 @@ public sealed class GmSettings
 
     // ───────────── 外观 ─────────────
     /// <summary>主题：Dark / Light。</summary>
-    public string Theme { get; set; } = "Dark";
+    public string Theme { get; set; } = "Light";
     public List<string> CollapsedGroups { get; set; } = new();
 
     /// <summary>背景模式：system（系统 Mica）/ image（自定义图片）/ solid（纯色）。</summary>
@@ -62,8 +62,7 @@ public sealed class GmSettings
 /// </summary>
 public static class SettingsStore
 {
-    public static string Dir => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Laplacehub");
+    public static string Dir => ConfigStore.DataDir;
 
     /// <summary>一次性导入的结果（供 LogService 初始化后补记一条日志）。</summary>
     public static string? LastImportNote { get; private set; }

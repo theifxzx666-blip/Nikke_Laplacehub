@@ -409,15 +409,17 @@ public sealed class CheckReportWindow : Window
         var riskCount = snap.Audit.Count(a => a.State == "风险");
         _sub.Text = $"环境：{_cfg.PrivateRoot ?? "未配置"} · 只读检查，不改 hosts/证书/配置 · 安全项 {snap.Audit.Count} 条，风险 {riskCount} 条";
 
-        _repairState.Text = probe.LauncherOk && probe.StaticOk
-            ? "启动器版本和静态表正常"
-            : "修复前会自动备份";
+        _repairState.Text = !snap.PrivateClientOk || !snap.Env.ServerOk
+            ? "先扫描安装路径。尚未安装的组件可到「安装与更新」下载。"
+            : !probe.LauncherOk || !probe.StaticOk ? "请先修复启动器或补齐静态表，再重新体检。"
+            : !snap.Env.HostsBlock || !snap.Env.CaInstalled ? "官服模式可保留当前状态。需要使用私服时再修复环境。"
+            : riskCount > 0 ? $"请查看表格中的 {riskCount} 项风险。" : "启动器、静态表与私服环境已就绪。";
         _fixLauncher.Content = probe.LauncherOk ? "启动器版本正常" : "修复启动器";
         _fixLauncher.IsEnabled = !probe.LauncherOk;
         _fixPack.Content = probe.StaticOk ? "静态表完好" : "补齐静态表";
         _fixPack.IsEnabled = !probe.StaticOk;
 
-        _fixAll.IsEnabled = true;
+        _fixAll.IsEnabled = !snap.Env.HostsBlock || !snap.Env.CaInstalled;
         _rerun.IsEnabled = true;
 
         job.Report(100);

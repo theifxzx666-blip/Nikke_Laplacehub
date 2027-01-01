@@ -61,7 +61,11 @@ public partial class SoloRaidView : UserControl
         BtnAutoSeason.IsEnabled = hasUser;
     });
 
-    private void Log(string text) => TxtLog.AppendText($"{DateTime.Now:HH:mm:ss}  {text}\r\n");
+    private void Log(string text)
+    {
+        TxtLog.AppendText($"{DateTime.Now:HH:mm:ss}  {text}\r\n");
+        TxtLog.ScrollToEnd();
+    }
 
     /// <summary>读取数据。<paramref name="raidId"/> = 0 表示读当前生效期次。</summary>
     private async Task ReloadAsync(int raidId = 0)

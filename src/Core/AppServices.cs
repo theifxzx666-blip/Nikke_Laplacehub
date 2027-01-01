@@ -64,12 +64,16 @@ public static class AppServices
         if (SettingsStore.LastImportNote is { } note) Log.Info(note, "settings merged");
 
         // 存档路径：先用配置里的，再走快路径探测（进程目录 / 常见位置），扫盘放后台
-        Archive.Locate(string.IsNullOrWhiteSpace(Settings.DbPath) ? null : Settings.DbPath, scanDrives: false);
-        if (Archive.DbPath is not null) Settings.DbPath = Archive.DbPath;
-        else LocateDbInBackground();
+        var configured = ConfigStore.Load()?.DbPath;
+        var selected = !string.IsNullOrWhiteSpace(Settings.DbPath) ? Settings.DbPath : configured;
+        if (string.IsNullOrWhiteSpace(selected) || File.Exists(selected))
+        {
+            Archive.Locate(selected, scanDrives: false);
+            if (Archive.DbPath is not null) Settings.DbPath = Archive.DbPath;
+            else LocateDbInBackground();
+        }
+        else Log.Info("所选目录尚未发现存档，请在安装后打开存档管理或重新定位。");
 
-        Log.Info($"名称字典已载入：{Names.Count} 条，角色 Tid {Names.TidCount} 条");
-        Log.Info($"组合根：{(_provider is null ? "静态构造（无 DI）" : "Microsoft.Extensions.DependencyInjection + Options")}", "composition root");
     }
 
     /// <summary>

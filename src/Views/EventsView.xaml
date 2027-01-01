@@ -29,13 +29,7 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <!-- 标题 -->
-        <StackPanel Grid.Row="0">
-            <TextBlock Text="活动配置" Style="{StaticResource LhH1}" />
-            <TextBlock FontSize="{StaticResource F12}" Opacity="0.66" Margin="0,4,0,12" TextWrapping="Wrap"
-                       Text="保存后对所有账号生效。时间偏移越小，分日关卡越早开放。"
-                       LineHeight="19" LineStackingStrategy="MaxHeight" />
-        </StackPanel>
+        <ContentControl Grid.Row="0" Content="活动配置" Height="70" Tag="{StaticResource Lap19}" Style="{StaticResource LapHero}"/>
 
         <!-- 时间偏移 -->
         <Border Grid.Row="1" CornerRadius="{StaticResource R8}" BorderThickness="1" Padding="16,12" Margin="0,0,0,12"
@@ -45,20 +39,20 @@
                            LineHeight="20" LineStackingStrategy="MaxHeight" />
                 <StackPanel Orientation="Horizontal">
                     <TextBlock Text="开始" VerticalAlignment="Center" FontSize="{StaticResource F12_5}" Opacity="0.75" Margin="0,0,8,0" />
-                    <TextBox x:Name="TxtStart" Width="72" Height="34" VerticalContentAlignment="Center"
+                    <TextBox x:Name="TxtStart" Width="72" Padding="8,3" MinHeight="36" VerticalContentAlignment="Center"
                              FontSize="{StaticResource F12_5}" ToolTip="负数 = 更早开始。例如 -60 表示客户端认为活动已开始 60 天，按日期解锁的关卡全部开放。" />
                     <TextBlock Text="天     结束" VerticalAlignment="Center" FontSize="{StaticResource F12_5}" Opacity="0.75" Margin="10,0,8,0" />
-                    <TextBox x:Name="TxtEnd" Width="72" Height="34" VerticalContentAlignment="Center"
+                    <TextBox x:Name="TxtEnd" Width="72" Padding="8,3" MinHeight="36" VerticalContentAlignment="Center"
                              FontSize="{StaticResource F12_5}" ToolTip="正数 = 更晚结束。例如 60 表示活动还会持续 60 天。" />
 
-                    <ui:Button Content="一键全解锁" Height="34" Padding="14,0" Margin="16,0,8,0"
-                               Click="UnlockAll_Click" ToolTip="开始 -60 天 / 结束 +60 天：所有按日期解锁的活动关卡立刻可打" />
+                    <ui:Button Content="前后各 60 天" Height="34" Padding="14,0" Margin="16,0,8,0"
+                               Click="UnlockAll_Click" ToolTip="调整活动时间范围" />
                     <ui:Button Content="恢复默认" Height="34" Padding="14,0"
                                Click="ResetDefault_Click" ToolTip="原始服务端行为：开始 -21 天 / 结束 +30 天" />
                 </StackPanel>
                 <TextBlock x:Name="TxtOffsetHint" Margin="0,8,0,0" FontSize="{StaticResource F11_5}" Opacity="0.62" TextWrapping="Wrap"
                            LineHeight="18" LineStackingStrategy="MaxHeight"
-                           Text="说明：客户端拿「活动开始时间」算到今天是第几天，再对照活动表里的开放日程决定哪些关卡能打。把开始时间往前推，等于把日程整段跳过。" />
+                           Text="官服排期仅用于选取活动。私服时间偏移对所有玩家生效，请核对后保存。" />
             </StackPanel>
         </Border>
 
@@ -76,19 +70,20 @@
                                VerticalAlignment="Center" />
                     <TextBlock x:Name="TxtCount" DockPanel.Dock="Right" FontSize="{StaticResource F11_5}" Opacity="0.6"
                                VerticalAlignment="Center" HorizontalAlignment="Right" />
-                    <StackPanel Orientation="Horizontal" DockPanel.Dock="Left" Margin="16,0,0,0">
+                    <WrapPanel Margin="12,0,0,0">
                         <ComboBox x:Name="ModeBox" Width="152" MinHeight="38" Padding="8,3" VerticalContentAlignment="Center"
                                   SelectedIndex="0" SelectionChanged="ModeBox_SelectionChanged"
                                   ToolTip="按 Banner：勾选活动横幅，连带开放该活动下的子活动｜全部活动：直接勾选任意活动强制开放">
-                            <ComboBoxItem Content="按 Banner" Tag="banner" />
+                            <ComboBoxItem Content="活动横幅" Tag="banner" />
                             <ComboBoxItem Content="全部活动" Tag="event" />
                         </ComboBox>
-                        <ui:TextBox x:Name="TxtSearch" Width="250" MinHeight="38" Padding="8,3" Margin="8,0,0,0"
+                        <ui:TextBox x:Name="TxtSearch" Width="190" MinHeight="38" Padding="8,3" Margin="8,0,0,0"
                                     VerticalContentAlignment="Center" FontSize="{StaticResource F12}"
-                                    PlaceholderText="搜索代号 / Banner Id"
+                                    PlaceholderText="搜索活动名、资源或 ID"
                                     TextChanged="Search_TextChanged" />
-                    </StackPanel>
-                    <TextBlock />
+                        <ui:Button x:Name="LiveRaid" Content="RAID RUSH" Click="FindEvent" Margin="8,0,0,0" ToolTip="查看活动及登录奖励，仅配置开放状态"/>
+                        <ui:Button x:Name="LiveStory" Content="Fairy Tales" Click="FindEvent" Margin="8,0,0,0"/>
+                    </WrapPanel>
                 </DockPanel>
 
                 <!-- 表格：和「发放道具」页同一套 DataGrid 方案，表头跟深色主题一致。
@@ -129,7 +124,7 @@
                                 <DataGridTextColumn Header="活动名称" Binding="{Binding Title}" Width="2*" MinWidth="140" ElementStyle="{StaticResource EventCellText}" />
                                 <DataGridTextColumn Header="活动类型" Binding="{Binding TypeText}" Width="120" ElementStyle="{StaticResource EventCellTextMuted}" />
                                 <DataGridTextColumn Header="活动 ID" Binding="{Binding IdText}" Width="96" ElementStyle="{StaticResource EventCellTextRight}" />
-                                <DataGridTextColumn Header="活动简介" Binding="{Binding Summary}" Width="*" MinWidth="135" ElementStyle="{StaticResource EventCellTextMuted}" />
+                                <DataGridTextColumn Header="官服排期 / 关联" Binding="{Binding ScheduleText}" Width="*" MinWidth="135" ElementStyle="{StaticResource EventCellTextMuted}" />
                                 <DataGridTextColumn Header="开启状态" Binding="{Binding StateText}" Width="122">
                                     <DataGridTextColumn.ElementStyle>
                                         <Style TargetType="TextBlock" BasedOn="{StaticResource EventCellText}">
@@ -167,9 +162,9 @@
                            Click="Save_Click" />
                 <ui:Button x:Name="BtnReload" Content="重新读取" Height="34" Padding="16,0" Margin="0,0,8,0"
                            Click="Reload_Click" />
-                <ui:Button Content="只开最新" Height="34" Padding="16,0" Margin="0,0,8,0"
+                <ui:Button Content="按官服勾选" Height="34" Padding="16,0" Margin="0,0,8,0"
                            Click="LatestOnly_Click"
-                           ToolTip="把勾选重置成只剩 ID 最大的那一个横幅（和官方后台的 Activate Latest 一致）" />
+                           ToolTip="按当前官服排期勾选活动，保留未收录的手动配置。保存后对所有账号生效。" />
                 <ui:Button Content="全选" Height="34" Padding="14,0" Margin="0,0,8,0" Click="SelectAll_Click" />
                 <ui:Button Content="全不选" Height="34" Padding="14,0" Click="SelectNone_Click" />
             </StackPanel>

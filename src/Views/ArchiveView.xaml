@@ -12,7 +12,12 @@
         </Grid.RowDefinitions>
 
         <StackPanel Grid.Row="0">
-            <TextBlock Text="存档备份" Style="{StaticResource LhH1}" />
+            <ContentControl x:Name="ArchiveHero" Style="{StaticResource LapHero}" Content="存档管理"/>
+            <DockPanel Margin="0,0,0,6">
+                <ui:Button DockPanel.Dock="Right" Content="打开登录页" Click="OpenLogin_Click" Padding="14,4"/>
+                <TextBlock VerticalAlignment="Center" x:Name="SeedInfo" TextWrapping="Wrap" Margin="0,0,0,4"/>
+            </DockPanel>
+            <TextBlock Text="还原前会备份当前进度。请先退出游戏并停止服务端，避免运行中的数据覆盖存档。" TextWrapping="Wrap"/>
             <TextBlock x:Name="PathText" FontSize="{StaticResource F12}" Opacity="0.66" Margin="0,4,0,0"
                        TextWrapping="Wrap" Text="正在定位存档…" LineHeight="19" LineStackingStrategy="MaxHeight" />
         </StackPanel>
@@ -26,7 +31,7 @@
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
 
-            <ui:TextBox x:Name="NoteBox" Grid.Column="0" Height="34" VerticalContentAlignment="Center"
+            <ui:TextBox x:Name="NoteBox" Grid.Column="0" Padding="8,3" MinHeight="36" VerticalContentAlignment="Center"
                         PlaceholderText="备份备注（可留空）" />
 
             <ui:Button Grid.Column="1" Content="立即备份" Height="34" Padding="18,0"
@@ -45,6 +50,7 @@
         <Border Grid.Row="2" CornerRadius="{StaticResource R8}" BorderThickness="1"
                 BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
                 ClipToBounds="True">
+            <Grid>
             <DataGrid x:Name="Grid" AutoGenerateColumns="False" IsReadOnly="True"
                       CanUserAddRows="False" CanUserDeleteRows="False" CanUserResizeRows="False"
                       SelectionMode="Single" SelectionUnit="FullRow"
@@ -58,6 +64,25 @@
                     <DataGridTextColumn Header="文件名" Binding="{Binding FileName}" Width="280" />
                 </DataGrid.Columns>
             </DataGrid>
+            <Viewbox Stretch="Uniform" StretchDirection="DownOnly" Margin="8,40,8,6" IsHitTestVisible="False">
+                <Viewbox.Style>
+                    <Style TargetType="Viewbox">
+                        <Setter Property="Visibility" Value="Collapsed"/>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding HasItems,ElementName=Grid}" Value="False">
+                                <Setter Property="Visibility" Value="Visible"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Viewbox.Style>
+                <StackPanel>
+                    <Image Source="{StaticResource Lap10}" Width="116" Height="116" RenderOptions.BitmapScalingMode="HighQuality"/>
+                    <TextBlock HorizontalAlignment="Center" Style="{StaticResource LhH2}" Text="还没有备份"/>
+                    <TextBlock HorizontalAlignment="Center" Margin="0,6,0,0" Foreground="{DynamicResource TextSecondaryBrush}"
+                               Text="确认存档路径后，点击「立即备份」保留当前进度。"/>
+                </StackPanel>
+            </Viewbox>
+            </Grid>
         </Border>
 
         <Grid Grid.Row="3" Margin="0,12,0,0">

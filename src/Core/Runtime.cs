@@ -200,11 +200,7 @@ public static class ServerRunner
         {
             var file = Path.Combine(ConfigStore.LogDir, "console.log");
             if (!File.Exists(file)) return "(没有服务端输出)";
-
-            using var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-            using var reader = new StreamReader(fs);
-            var all = new List<string>();
-            while (reader.ReadLine() is { } line) all.Add(line);
+            var all = new Laplacehub.Services.LogTail().ReadNew(file);
             return all.Count == 0
                 ? "(没有服务端输出)"
                 : string.Join(Environment.NewLine, all.Skip(Math.Max(0, all.Count - lines)));

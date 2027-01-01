@@ -65,8 +65,7 @@ public sealed class CatalogCache
         _log = log;
     }
 
-    private static string RootDir => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Laplacehub", "cache");
+    private static string RootDir => Path.Combine(ConfigStore.DataDir, "cache");
 
     private static string FilePath(string baseUrl, int type)
     {
@@ -75,7 +74,7 @@ public sealed class CatalogCache
         foreach (char c in baseUrl.TrimEnd('/').ToLowerInvariant())
             h = (h ^ c) * 1099511628211UL;
 
-        return Path.Combine(RootDir, $"{(h & 0xFFFFFF):x6}", $"catalog_{type}.json");
+        return Path.Combine(RootDir, $"{(h & 0xFFFFFF):x6}", $"catalog_155_{type}.json");
     }
 
     /// <summary>磁盘上是否已有未过期的缓存。</summary>

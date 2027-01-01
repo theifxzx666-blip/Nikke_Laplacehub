@@ -20,6 +20,9 @@ public static class ConfigPaths
     public static string ResolveLogDir(string exeDir, string localAppDataDir, bool portable) =>
         portable ? Path.Combine(exeDir, "logs") : Path.Combine(localAppDataDir, "Laplacehub", "logs");
 
+    public static string[] ReadCandidates(string primary, string fallback, bool portable) =>
+        portable ? [primary] : [primary, fallback];
+
     /// <summary>
     /// 把第一个存在的旧配置搬到目标位置，并把旧文件改名为 `*.migrated-&lt;时间&gt;` 留档。
     /// 目标已存在则不做事；返回被迁移的源路径（没有则为 null）。

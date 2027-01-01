@@ -57,12 +57,15 @@ public static class MirrorRules
         Add(url);
         foreach (var rule in rules ?? Array.Empty<MirrorRule>()) Add(Apply(rule, url));
 
-        if (!string.IsNullOrWhiteSpace(url))
+        foreach (var direct in list.ToArray())
         {
+            // 只代理 GitHub，保留直连顺序，避免嵌套代理。
+            if (!Uri.TryCreate(direct, UriKind.Absolute, out var uri) ||
+                uri.Scheme != Uri.UriSchemeHttps || uri.Host != "github.com") continue;
             foreach (var prefix in prefixes ?? Array.Empty<string>())
             {
                 if (string.IsNullOrWhiteSpace(prefix)) continue;
-                Add(prefix.Trim().TrimEnd('/') + "/" + url);
+                Add(prefix.Trim().TrimEnd('/') + "/" + direct);
             }
         }
 

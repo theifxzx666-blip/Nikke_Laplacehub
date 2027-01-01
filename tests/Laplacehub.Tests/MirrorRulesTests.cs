@@ -42,7 +42,7 @@ public class MirrorRulesTests
         Assert.Equal(3, list.Count);
         Assert.Equal(url, list[0]);                                        // 主源 = Gitee
         Assert.Equal(GithubServer + "server-154.8.6.zip.001", list[1]);     // 规则 = GitHub
-        Assert.Equal("https://ghfast.top/" + url, list[2]);                 // 前缀镜像
+        Assert.Equal("https://ghfast.top/" + list[1], list[2]);                 // 前缀镜像
     }
 
     [Fact]

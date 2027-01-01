@@ -63,8 +63,7 @@ internal sealed class ArenaView : Grid
         try
         {
             var store=new ArenaStore(db,user.Id);
-            var folder=Path.Combine(AppContext.BaseDirectory,"Features","Arena","Web");
-            if(!File.Exists(Path.Combine(folder,"index.html")))throw new FileNotFoundException("缺少竞技场 Web 资源目录");
+            if (!ArenaAssets.Exists("index.html")) throw new FileNotFoundException("程序内缺少竞技场首页，请重新安装工作台。");
             var web=browser=new WebView2();
             Children.Add(web);
             string profile=Path.Combine(AppContext.BaseDirectory,"临时车间","ArenaWeb");
@@ -75,7 +74,7 @@ internal sealed class ArenaView : Grid
             var core=web.CoreWebView2;
             string scope=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(Path.GetFullPath(db))))[..16].ToLowerInvariant();
             string host=$"pvp-{scope}-{user.Id}.example",url="https://"+host+"/index.html";
-            core.SetVirtualHostNameToFolderMapping(host,folder,CoreWebView2HostResourceAccessKind.Deny);
+            ArenaAssets.Attach(core, env, host);
             core.NavigationStarting+=(_,e)=>e.Cancel=e.Uri!=url;
             core.NewWindowRequested+=(_,e)=>e.Handled=true;
             core.Settings.AreHostObjectsAllowed=false;
@@ -97,6 +96,19 @@ internal sealed class ArenaView : Grid
                         Send(new {payload,op,account=user.Id.ToString(),nickname=user.Nickname});
                         return;
                     }
+                    if (op is "clearFinal" or "finalAuto" or "finalReset" or "report" or "finalNow")
+                    {
+                        if (!store.HasFinal)
+                        {
+                            Send(new {finalConfigured=false, message="尚未发布决赛。先在冠军页锁定双方队伍，再发布锁阵。"});
+                            return;
+                        }
+                        if (!Guid.TryParse(msg["lockId"]?.GetValue<string>(),out var published) || !store.IsPublished(published))
+                        {
+                            Send(new {message="锁阵已变化，请重新读取存档并核对场次。"});
+                            return;
+                        }
+                    }
                     if(op=="report"){Send(store.ReadFinal(Guid.Parse(msg["lockId"]!.GetValue<string>())));return;}
                     if(op=="finalAuto")
                     {
@@ -116,6 +128,8 @@ internal sealed class ArenaView : Grid
                     {
                         if(!await ChampionSimulatorProbe.WaitListeningAsync(45000))
                             throw new InvalidOperationException("冠军模拟器未就绪：请先打开游戏客户端并进入大厅（进入大厅并加载完成后，约 15 秒会在 127.0.0.1:12345 自动开始监听）");
+                        if (!Current() || !store.IsPublished(Guid.Parse(msg["lockId"]!.GetValue<string>())))
+                            throw new InvalidOperationException("等待期间账号或锁阵已变化，已停止结算。");
                         if(!await AppServices.Session.RunAsync("arena-final-settle",user.Id.ToString()))
                             throw new InvalidOperationException("立即结算失败，请查看 GM 日志");
                         Send(store.ReadFinal(Guid.Parse(msg["lockId"]!.GetValue<string>())));
@@ -137,6 +151,8 @@ internal sealed class ArenaView : Grid
                     }
                     finally{if(browser==web)web.Visibility=Visibility.Visible;}
                     if(!accepted||!Current())return;
+                    if(op=="clearFinal" && !store.IsPublished(Guid.Parse(msg["lockId"]!.GetValue<string>())))
+                        throw new InvalidOperationException("决赛配置已变化，请刷新后再停用。");
                     if(op=="grant")
                     {
                         if(!await AppServices.Session.RunAsync("add-all-characters",user.Id.ToString()))
@@ -155,7 +171,13 @@ internal sealed class ArenaView : Grid
                         Send(new {payload,op,account=user.Id.ToString(),nickname=user.Nickname,type=msg["type"],number=msg["number"],row=msg["row"]});
                         return;
                     }
-                    Send(new {message=ok?(op=="final"||op=="clearFinal"?"决赛配置已更新，请刷新第 01 组赛程":team?"队伍已写入并重载，请重新读取":"对手配置已更新，需配套补丁并刷新对手列表"):"已写入磁盘，重载未成功，请查看日志"});
+                    if (op is "final" or "clearFinal")
+                    {
+                        Send(new {finalConfigured=op=="final",finalLockId=op=="final"?msg["lockId"]?.GetValue<string>():null,
+                            finalAutoSettle=op=="final",message=op=="final"?"锁阵已发布，可读取战报或结算。":"已停用决赛配置，原配置已备份。"});
+                        return;
+                    }
+                    Send(new {message=ok?(team?"队伍已写入并重载，请重新读取":"对手配置已更新，需配套补丁并刷新对手列表"):"已写入磁盘，重载未成功，请查看日志"});
                 }
                 catch(Exception ex)
                 {
@@ -166,7 +188,7 @@ internal sealed class ArenaView : Grid
             };
             core.Navigate(url);
         }
-        catch(Exception ex){if(IsLoaded&&context==(user?.Id,db))ShowError("竞技场加载失败，请核对 WebView2 运行时和资源目录。"+ex.Message);}
+        catch(Exception ex){if(IsLoaded&&context==(user?.Id,db))ShowError("竞技场加载失败。"+ex.Message);}
     }
     void ShowError(string reason)
     {

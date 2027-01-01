@@ -80,7 +80,7 @@ public sealed partial class UpdatePage : UserControl
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         var title = new StackPanel();
-        title.Children.Add(new TextBlock { Text = "版更管理", Style = (Style)Application.Current.FindResource("LhH1") });
+        title.Children.Add(new ContentControl { Content = "安装与更新", Height = 66, Tag = FindResource("Lap18"), Style = (Style)Application.Current.FindResource("LapHero") });
         head.Children.Add(title);
 
         var tools = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
@@ -110,6 +110,9 @@ public sealed partial class UpdatePage : UserControl
                 btnAll.ToolTip = null;
             }
         };
+        var downloads = new Button { Content = "下载管理", Margin = new Thickness(0, 0, 8, 0), Padding = new Thickness(12, 4, 12, 4) };
+        downloads.Click += (_, _) => LauncherState.RequestPage("downloads");
+        tools.Children.Add(downloads);
         tools.Children.Add(btnAll);
         Grid.SetColumn(tools, 1);
         head.Children.Add(tools);

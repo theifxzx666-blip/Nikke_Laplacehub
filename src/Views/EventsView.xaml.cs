@@ -6,21 +6,6 @@ using Laplacehub.Core;
 
 namespace Laplacehub.Views;
 
-/// <summary>
-/// 活动配置：勾选要在游戏里开放的活动，并调整活动时间偏移。
-///
-/// <para>
-/// 两种勾选方式：
-/// <list type="bullet">
-/// <item>按 Banner —— 开放活动横幅，服务端会连带把它下面挂的子活动/抽卡/挑战一起下发（与官方后台 /admin/Events 完全一致）；</item>
-/// <item>全部活动 —— 直接按 EventManager 的 Id 强制开放，任何活动都能单独开出来（需要新版服务端）。</item>
-/// </list>
-/// </para>
-/// <para>
-/// 客户端拿服务端下发的「活动开始时间」算到今天第几天，再对照活动表里的开放日程
-/// 决定哪些关卡能打。所以把开始时间往前推（负偏移）就能跳过逐日解锁。
-/// </para>
-/// </summary>
 public partial class EventsView : UserControl
 {
     private readonly ObservableCollection<EventBannerRow> _rows = [];
@@ -36,6 +21,13 @@ public partial class EventsView : UserControl
         InitializeComponent();
 
         EventGrid.ItemsSource = _rows;
+        OfficialSchedule.Watch(this, () =>
+        {
+            var now = DateTimeOffset.UtcNow;
+            LiveStory.Visibility = OfficialSchedule.Event(40129)?.Live(now) == true ? Visibility.Visible : Visibility.Collapsed;
+            LiveRaid.Visibility = OfficialSchedule.Event(250001)?.Live(now) == true ? Visibility.Visible : Visibility.Collapsed;
+            ApplyFilter();
+        });
 
         TxtStart.Text = "-21";
         TxtEnd.Text = "30";
@@ -53,7 +45,11 @@ public partial class EventsView : UserControl
             : "点右下角「重新读取」加载活动列表";
     }
 
-    private void Log(string text) => TxtLog.AppendText($"{DateTime.Now:HH:mm:ss}  {text}\r\n");
+    private void Log(string text)
+    {
+        TxtLog.AppendText($"{DateTime.Now:HH:mm:ss}  {text}\r\n");
+        TxtLog.ScrollToEnd();
+    }
 
     /// <summary>服务端本地化表（旧版）查不到的新活动会原样返回 localkey，用内置字典再兜一层。</summary>
     private static string LocalizeName(string? raw)
@@ -64,6 +60,19 @@ public partial class EventsView : UserControl
     }
 
     private void LogClear() => TxtLog.Clear();
+
+    (string Start, string End) _original;
+    internal async Task RefreshIfCleanAsync()
+    {
+        if (_loading) return;
+        if (_allBanners.Any(b => b.IsActive != b.InitiallyEnabled) || _allEvents.Any(x => x.IsForced != x.InitiallyEnabled)
+            || (_original.Start != null && _original != (TxtStart.Text, TxtEnd.Text)))
+        {
+            AppServices.Log.Warn("活动有未保存的选择，已保留编辑内容。");
+            return;
+        }
+        await ReloadAsync();
+    }
 
     private async Task ReloadAsync()
     {
@@ -91,7 +100,7 @@ public partial class EventsView : UserControl
                 {
                     Id = b.Id,
                     EventId = b.EventId,
-                    Name = LocalizeName(b.Name),
+                    Name = EventResources.Title(b.EventId, LocalizeName(b.Name)),
                     Code = code.Length > 0 ? code : "未命名活动",
                     Resource = b.Resource ?? "",
                     SystemTypeName = b.SystemTypeName,
@@ -106,8 +115,8 @@ public partial class EventsView : UserControl
                 _allEvents.Add(new EventItemRow
                 {
                     Id = e.Id,
-                    Name = LocalizeName(e.Name),
-                    Resource = (e.Resource ?? "").Trim(),
+                    Name = EventResources.Title(e.Id, LocalizeName(e.Name)),
+                    Resource = e.Resource is null or "" or "0" ? EventResources.Code(e.Id) : e.Resource.Trim(),
                     SystemTypeName = e.SystemTypeName,
                     BannerId = e.BannerId,
                     CoveredByBanner = e.CoveredByBanner,
@@ -121,6 +130,7 @@ public partial class EventsView : UserControl
             loaded = _allBanners.Count + _allEvents.Count > 0;
             TxtStart.Text = cfg.StartOffsetDays.ToString(CultureInfo.InvariantCulture);
             TxtEnd.Text = cfg.EndOffsetDays.ToString(CultureInfo.InvariantCulture);
+            _original = (TxtStart.Text, TxtEnd.Text);
             ApplyFilter();
 
             Log($"已读取 {_allBanners.Count} 个活动横幅、{_allEvents.Count} 个活动" +
@@ -138,12 +148,14 @@ public partial class EventsView : UserControl
     {
         string q = TxtSearch.Text.Trim();
 
+        var now = DateTimeOffset.UtcNow;
         _rows.Clear();
-        foreach (var b in _allBanners)
+        foreach (var b in _allBanners.OrderBy(x => OfficialSchedule.Rank(OfficialSchedule.Event(x.EventId), now)))
         {
             if (q.Length == 0
                 || b.Code.Contains(q, StringComparison.OrdinalIgnoreCase)
                 || b.Display.Contains(q, StringComparison.OrdinalIgnoreCase)
+                || EventResources.Matches(b.EventId, q)
                 || b.Id.ToString().Contains(q)
                 || b.EventId.ToString().Contains(q))
             {
@@ -152,11 +164,12 @@ public partial class EventsView : UserControl
         }
 
         _eventRows.Clear();
-        foreach (var e in _allEvents)
+        foreach (var e in _allEvents.OrderBy(x => OfficialSchedule.Rank(OfficialSchedule.Event(x.Id), now)))
         {
             if (q.Length == 0
                 || e.Title.Contains(q, StringComparison.OrdinalIgnoreCase)
                 || e.Resource.Contains(q, StringComparison.OrdinalIgnoreCase)
+                || EventResources.Matches(e.Id, q)
                 || e.Id.ToString().Contains(q)
                 || e.SystemTypeName.Contains(q, StringComparison.OrdinalIgnoreCase))
             {
@@ -188,6 +201,14 @@ public partial class EventsView : UserControl
 
         bool events = ShowEvents;
         EventGrid.ItemsSource = events ? _eventRows : _rows;
+        ApplyFilter();
+    }
+
+    private void FindEvent(object sender, RoutedEventArgs e)
+    {
+        if (sender is not System.Windows.Controls.Button button) return;
+        ModeBox.SelectedIndex = 1;
+        TxtSearch.Text = button.Content.ToString() ?? "";
         ApplyFilter();
     }
 
@@ -228,28 +249,31 @@ public partial class EventsView : UserControl
         UpdateCount();
     }
 
-    /// <summary>只保留 ID 最大那个横幅，等价于官方后台的 Activate Latest。</summary>
     private void LatestOnly_Click(object sender, RoutedEventArgs e)
     {
-        if (_allBanners.Count == 0) { Log("还没有读取到活动列表"); return; }
-
-        var latest = _allBanners.OrderByDescending(b => b.Id).First();
-        if (!latest.CanEnable && !latest.InitiallyEnabled)
+        var now = DateTimeOffset.UtcNow;
+        if (_loading || !_allEvents.Any(x => x.CanEnable && OfficialSchedule.Event(x.Id)?.Live(now) == true))
         {
-            Log($"最新横幅 {latest.Id} 缺少可识别类型或关联活动，已保留原选择");
+            Log("没有可匹配的当期活动，已保留现有勾选。");
             return;
         }
-        foreach (var b in _allBanners) b.IsActive = b.Id == latest.Id;
-
-        Log($"已选中最新一期：{latest.Display}（Banner {latest.Id} / EventId {latest.EventId}），点「保存配置」生效");
-        UpdateCount();
+        foreach (var banner in _allBanners)
+            if (banner.CanEnable && OfficialSchedule.Event(banner.EventId) is { } period)
+                banner.IsActive = period.Live(now);
+        foreach (var item in _allEvents)
+            if (item.CanEnable && OfficialSchedule.Event(item.Id) is { } period)
+                item.IsForced = period.Live(now) && !_allBanners.Any(b => b.EventId == item.Id && b.IsActive);
+        ModeBox.SelectedIndex = 1;
+        TxtSearch.Clear();
+        ApplyFilter();
+        Log("已匹配当期活动，横幅覆盖的主活动无需重复强制。其他配置保留，尚未保存。");
     }
 
     private void UnlockAll_Click(object sender, RoutedEventArgs e)
     {
         TxtStart.Text = "-60";
         TxtEnd.Text = "60";
-        Log("已填入一键全解锁参数（开始 -60 天 / 结束 +60 天），点「保存配置」生效");
+        Log("已调整时间范围（开始 -60 天 / 结束 +60 天），点「保存配置」生效");
     }
 
     private void ResetDefault_Click(object sender, RoutedEventArgs e)

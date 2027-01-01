@@ -6,7 +6,7 @@
     <ScrollViewer VerticalScrollBarVisibility="Auto">
         <StackPanel Margin="{StaticResource PagePadding}">
 
-            <TextBlock Text="联盟 / 联盟射击场" Style="{StaticResource LhH1}" />
+            <ContentControl Height="66" Tag="{StaticResource Lap21}" Content="联盟 / 联盟射击场" Style="{StaticResource LapHero}" />
             <TextBlock Text="进入射击场前，请先在游戏内创建联盟。"
                        FontSize="{StaticResource F12}" Opacity="0.66" Margin="0,4,0,16" TextWrapping="Wrap"
                        LineHeight="19" LineStackingStrategy="MaxHeight" />
