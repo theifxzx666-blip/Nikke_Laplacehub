@@ -338,9 +338,13 @@ public sealed class LogPanel : UserControl
                     if (SetForegroundWindow(handle)) return;
                 }
             }
-            MessageBox.Show("未找到可激活的原生窗口。请在启动页勾选「显示服务端窗口」，下次启动服务端时生效。已在后台运行的服务端不会自动重启。", "EpinelPS");
+            AppServices.Dialog.Info(Window.GetWindow(this), "EpinelPS", "未找到可激活的原生窗口。请在启动页勾选「显示服务端窗口」，下次启动服务端时生效。已在后台运行的服务端不会自动重启。");
         }
-        catch (Exception ex) { MessageBox.Show(ex.Message, "EpinelPS"); }
+        catch (Exception ex)
+        {
+            AppServices.Log.Warn("激活服务端窗口失败：" + ex.Message);
+            AppServices.Dialog.Error(Window.GetWindow(this), "EpinelPS", "无法显示服务端窗口。" + ex.Message);
+        }
     }
 
     static System.Text.RegularExpressions.Match HttpStatus(string line) =>

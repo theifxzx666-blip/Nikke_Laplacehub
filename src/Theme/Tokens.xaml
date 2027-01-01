@@ -35,6 +35,7 @@
     <CornerRadius x:Key="R10">10</CornerRadius>
     <CornerRadius x:Key="R11">11</CornerRadius>
     <CornerRadius x:Key="R12">12</CornerRadius>
+    <CornerRadius x:Key="R18">18</CornerRadius>
     <!-- 字号：7 级 -->
     <sys:Double x:Key="FontDisplay">22</sys:Double>
     <sys:Double x:Key="FontTitle">18</sys:Double>

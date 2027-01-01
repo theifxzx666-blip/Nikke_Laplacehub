@@ -1,7 +1,7 @@
 # Laplacehub · 工位契约
 
 > 平台：`50_客户端运维` ｜ 上位契约：`D:\Codex\Nikke\AGENTS.md` ｜ 记忆：`核心目录\agent\agent.md`
-> 形态：**B 型 · 工具开发** ｜ 版本：**1.44.1**（csproj `<Version>` / `<FileVersion>` 1.44.1.0，两者必须同步） ｜ 最后更新：2027-01-01
+> 形态：**B 型 · 工具开发** ｜ 版本：**1.44.2**（csproj `<Version>` / `<FileVersion>` 1.44.2.0，两者必须同步） ｜ 最后更新：2027-01-02
 
 ---
 

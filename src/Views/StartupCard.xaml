@@ -5,19 +5,19 @@
         WindowStyle="None" ResizeMode="NoResize" WindowStartupLocation="CenterScreen"
         ShowInTaskbar="False" AllowsTransparency="True" Background="Transparent">
     <Border Background="{DynamicResource GlassPanel}" BorderBrush="{DynamicResource CardBorder}"
-            BorderThickness="1" CornerRadius="18" Padding="24" TextElement.Foreground="{DynamicResource TextPrimaryBrush}">
+            BorderThickness="1" CornerRadius="{StaticResource R18}" Padding="24" TextElement.Foreground="{DynamicResource TextPrimaryBrush}">
         <StackPanel>
             <ContentControl Style="{StaticResource LapHero}" Content="准备工作台" Tag="{StaticResource Lap22}"/>
             <DockPanel LastChildFill="True">
-                <Border DockPanel.Dock="Left" Width="40" Height="40" CornerRadius="10" Margin="0,0,12,0"
+                <Border DockPanel.Dock="Left" Width="40" Height="40" CornerRadius="{StaticResource R10}" Margin="0,0,12,0"
                         Background="{DynamicResource AccentSoft}">
                     <Path Data="M2,5 L7,5 11,18 15,9 21,9 M5,20 L19,20" Width="22" Height="22"
                           Stroke="{DynamicResource AccentBrush}" StrokeThickness="2" StrokeLineJoin="Round" Stretch="Uniform"/>
                 </Border>
                 <TextBlock x:Name="VersionText" DockPanel.Dock="Right" VerticalAlignment="Center"
-                           Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12"/>
+                           Foreground="{DynamicResource TextSecondaryBrush}" FontSize="{StaticResource F12}"/>
                 <StackPanel>
-                    <TextBlock Text="Laplacehub" FontSize="19" FontWeight="SemiBold"/>
+                    <TextBlock Text="Laplacehub" FontSize="{StaticResource F19}" FontWeight="SemiBold"/>
                     <TextBlock Text="检查本机设置与版本信息" Margin="0,3,0,0" Foreground="{DynamicResource TextSecondaryBrush}"/>
                 </StackPanel>
             </DockPanel>

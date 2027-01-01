@@ -278,7 +278,7 @@ public sealed partial class UpdatePage : UserControl
     {
         var icon = new Wpf.Ui.Controls.SymbolIcon
         {
-            Symbol = symbol, FontSize = 18, Width = 20,
+            Symbol = symbol, FontSize = UiMetrics.F18, Width = 20,
             VerticalAlignment = VerticalAlignment.Center,
             HorizontalAlignment = HorizontalAlignment.Center
         };

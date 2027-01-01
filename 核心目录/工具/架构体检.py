@@ -49,7 +49,9 @@ DOMAIN_DIRS = {"Domain", "Platform", "Infrastructure"}
 UI_NAMESPACES = ("System.Windows", "System.Windows.Controls", "Wpf.Ui")
 
 # 允许出现原始色值/字号的文件（设计 token 的唯一出处）
-TOKEN_FILES = {"App.xaml", "Services/ThemeService.cs"}
+TOKEN_FILES = {"App.xaml", "Theme/Tokens.xaml", "Services/ThemeService.cs"}
+# 启动期没有主题与依赖容器，原生提示集中在这一处。页面仍禁止直接调用。
+NATIVE_DIALOG_FILES = {"Services/StartupDialog.cs"}
 # 非桌面 UI 的颜色常量（新闻页注入的 CSS），不计入 ui_hex 漂移
 EXEMPT_UI_FILES = {"Core/NewsRepair.cs"}
 
@@ -136,6 +138,8 @@ def build(root: Path) -> Report:
             # 色值/字号/圆角的「唯一定义处」：主题字典与 ThemeService 允许出现原始值
             if key.startswith("ui_") and (rel in TOKEN_FILES or rel in EXEMPT_UI_FILES):
                 continue
+            if key == "messagebox" and rel in NATIVE_DIALOG_FILES:
+                continue
             total += len(rx.findall(t))
         rep.counts[key] = total
 
@@ -166,6 +170,11 @@ def build(root: Path) -> Report:
             if f"using {ns}" in text:
                 rep.layer_hits.append((rel, 0, f"using {ns}"))
                 break
+
+    # 原生对话框只供启动入口使用，页面不可借包装类绕开门禁。
+    for rel, text in texts.items():
+        if "StartupDialog." in text and rel not in {"App.xaml.cs", "Program.cs", "Services/StartupDialog.cs"}:
+            rep.layer_hits.append((rel, 0, "启动期原生对话框被非启动页面调用"))
 
     # 旧副本
     for d in root.iterdir():

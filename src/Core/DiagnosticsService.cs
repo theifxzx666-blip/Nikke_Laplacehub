@@ -204,7 +204,8 @@ public static class DiagnosticsService
             }
 
             ResourceRepair.Diagnosis? arena = null;
-            try { arena = ResourceRepair.Read(state?.StorePath); } catch (IOException) { }
+            try { arena = ResourceRepair.Read(state?.StorePath); }
+            catch (IOException ex) { LogService.Current?.Warn("竞技场资源快照读取失败，其他诊断继续采集：" + ex.Message); }
             AddJson(zip, "client-resource.json", new
             {
                 playerLogDir = Directory.Exists(low) ? low : null,

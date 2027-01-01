@@ -43,7 +43,7 @@
                                     <Setter Property="Template">
                                         <Setter.Value>
                                             <ControlTemplate TargetType="ListBoxItem">
-                                                <Border x:Name="Row" CornerRadius="6" Padding="{TemplateBinding Padding}" Background="Transparent">
+                                                <Border x:Name="Row" CornerRadius="{StaticResource R6}" Padding="{TemplateBinding Padding}" Background="Transparent">
                                                     <ContentPresenter/>
                                                 </Border>
                                                 <ControlTemplate.Triggers>

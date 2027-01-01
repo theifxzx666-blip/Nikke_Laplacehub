@@ -780,14 +780,9 @@ public partial class App : Application
     /// 主题资源也没载入，自绘窗在部分机器上会「弹不出来」，用户看到的就是双击毫无反应。
     /// 默认按钮固定为「否」，避免回车/失焦误杀正在运行的实例。
     /// </summary>
-    static bool NativeAsk(string title, string text) =>
-        System.Windows.MessageBox.Show(text, title, System.Windows.MessageBoxButton.YesNo,
-            System.Windows.MessageBoxImage.Warning, System.Windows.MessageBoxResult.No)
-        == System.Windows.MessageBoxResult.Yes;
+    static bool NativeAsk(string title, string text) => Services.StartupDialog.Confirm(title, text);
 
-    static void NativeInfo(string title, string text) =>
-        System.Windows.MessageBox.Show(text, title, System.Windows.MessageBoxButton.OK,
-            System.Windows.MessageBoxImage.Information);
+    static void NativeInfo(string title, string text) => Services.StartupDialog.Info(title, text);
 
     /// <summary>抢锁重试：旧进程退出后内核对象释放有延迟。</summary>
     static bool ReacquireMutex(int tries)

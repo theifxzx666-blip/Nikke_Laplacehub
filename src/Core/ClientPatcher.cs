@@ -280,7 +280,7 @@ public static class ClientPatcher
                 if (Contains(bytes, want) && !Contains(bytes, Encoding.ASCII.GetBytes(HookMarker)))
                     return bytes;
             }
-            catch { }
+            catch (Exception ex) { LogService.Current?.Warn("读取本地配对库失败，继续检查备用来源：" + ex.Message); }
         }
         var embedded = ReadAssetBytes(OrigAsset);
         return embedded is not null && Contains(embedded, want) ? embedded : null;
@@ -324,7 +324,7 @@ public static class ClientPatcher
                 var bytes = File.ReadAllBytes(src);
                 if (Contains(bytes, want)) return bytes;
             }
-            catch { }
+            catch (Exception ex) { LogService.Current?.Warn("读取本地配对库失败，继续检查备用来源：" + ex.Message); }
         }
         var embedded = ReadAssetBytes(OrigAsset);
         return embedded is not null && Contains(embedded, want) ? embedded : null;

@@ -191,9 +191,8 @@ public static class Program
             Trace("fatal", ex.ToString());
             try
             {
-                MessageBox.Show(
-                    "Laplacehub 启动失败：\r\n" + ex.Message + "\r\n\r\n日志：\r\n" + LogFile(),
-                    "Laplacehub", MessageBoxButton.OK, MessageBoxImage.Error);
+                Services.StartupDialog.Error("Laplacehub",
+                    "Laplacehub 启动失败：\r\n" + ex.Message + "\r\n\r\n日志：\r\n" + LogFile());
             }
             catch { /* 连弹窗都失败时只剩日志（I2 统一标注） */ }
         }

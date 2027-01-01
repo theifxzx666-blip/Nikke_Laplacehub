@@ -57,7 +57,10 @@ internal sealed class ArenaStore(string path, ulong uid)
             finalConfigured=true;finalLockId=cfg["lockId"]?.GetValue<string>();
             finalAutoSettle=cfg["autoSettle"]?.GetValue<bool>()??true;
             if(finalLockId!=null)finalResult=File.Exists(Path.Combine(Path.GetDirectoryName(path)!,$"arena-{Guid.Parse(finalLockId):N}.results.json"));
-        }catch{}
+        }catch(Exception ex){
+            finalConfigured=false;finalLockId=null;finalAutoSettle=true;finalResult=false;
+            Laplacehub.Services.LogService.Current?.Warn("冠军决赛配置读取失败，请检查配置后重新读取："+ex.Message);
+        }
         return new {level,power=ReadPower(),teams,characters=chars.Select(c=>new {k=roster[Int(c,"Csn")],manual=!sync.Contains(Int(c,"Csn")),lv=sync.Contains(Int(c,"Csn"))?level:Int(c,"Level"),s=new[]{Int(c,"Skill1Lvl"),Int(c,"Skill2Lvl"),Int(c,"UltimateLevel")}}),finalConfigured,finalLockId,finalAutoSettle,finalResult};
     }
     int Serial(string key) => roster.Single(x=>x.Value==key).Key;
