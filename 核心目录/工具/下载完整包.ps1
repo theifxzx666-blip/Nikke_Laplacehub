@@ -8,7 +8,7 @@ if ($Proxy) { $handler.Proxy = New-Object Net.WebProxy($Proxy); $handler.UseProx
 $http = New-Object Net.Http.HttpClient($handler)
 $http.Timeout = [TimeSpan]::FromMinutes(30)
 $http.DefaultRequestHeaders.UserAgent.ParseAdd('Laplacehub-Full-Download/1')
-$manifestUrl = 'https://github.com/theifxzx666-blip/Nikke_Laplacehub/releases/download/v1.44.0/full-manifest.json'
+$manifestUrl = 'https://github.com/theifxzx666-blip/Nikke_Laplacehub/releases/latest/download/full-manifest.json'
 $buffer = New-Object byte[] (4MB)
 try {
     $text = $http.GetStringAsync($manifestUrl).GetAwaiter().GetResult()
@@ -18,7 +18,7 @@ try {
     $total = [long]0
     foreach ($part in $data.parts) {
         if ([long]$part.size -le 0 -or $part.sha256 -notmatch '^[a-f0-9]{64}$' -or
-            $part.url -notlike 'https://github.com/theifxzx666-blip/Nikke_Laplacehub/releases/download/v1.44.0/*') {
+            $part.url -notlike 'https://github.com/theifxzx666-blip/Nikke_Laplacehub/releases/download/*') {
             throw '分卷清单格式无效。'
         }
         $total += [long]$part.size

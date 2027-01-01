@@ -5,6 +5,7 @@ assets are only reused when their size and SHA-256 match. No assets are deleted.
 """
 import argparse
 import copy
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import hashlib
 import io
@@ -94,10 +95,13 @@ class GitHub:
     def upload(self, release_id, name, source, size, sha256):
         match = next((x for x in self.assets(release_id) if x['name'] == name), None)
         if match:
-            if match['size'] != size or match.get('digest') != 'sha256:' + sha256:
+            if match.get('state') == 'starter':
+                self.preserve_incomplete(match)
+            elif match['size'] != size or match.get('digest') != 'sha256:' + sha256:
                 raise RuntimeError(f'Remote asset conflict, preserved existing asset {name}')
-            print(f'REUSE {name}', flush=True)
-            return match
+            else:
+                print(f'REUSE {name}', flush=True)
+                return match
         query = urllib.parse.urlencode({'name': name})
         url = f'https://uploads.github.com/repos/{REPO}/releases/{release_id}/assets?{query}'
         for attempt in range(5):
@@ -120,9 +124,17 @@ class GitHub:
                 if match:
                     if match['size'] == size and match.get('digest') == 'sha256:' + sha256:
                         return match
-                    raise RuntimeError(f'Incomplete remote asset retained {name}') from exc
+                    if match.get('state') == 'starter':
+                        self.preserve_incomplete(match)
+                    else:
+                        raise RuntimeError(f'Incomplete remote asset retained {name}') from exc
                 if attempt == 4:
                     raise
+
+    def preserve_incomplete(self, asset):
+        new_name = asset['name'] + '.incomplete-' + str(asset['id'])
+        self.request(API + '/releases/assets/' + str(asset['id']), 'PATCH', {'name': new_name})
+        print(f'PRESERVED incomplete asset {new_name}', flush=True)
 
     def upload_file(self, release_id, path, name=None):
         path = Path(path)
@@ -182,6 +194,7 @@ def replacements(stage, original):
     for name, data in files.items():
         records[name] = {'path': name, 'size': len(data), 'sha256': hashlib.sha256(data).hexdigest()}
     manifest['files'] = [records[name] for name in sorted(records)]
+    manifest['totalFiles'] = len(manifest['files'])
     manifest['totalSize'] = sum(x['size'] for x in manifest['files'])
     manifest['workbenchVersion'] = version()
     files['package-files.json'] = (json.dumps(manifest, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
@@ -232,6 +245,9 @@ class UploadSink(io.RawIOBase):
         self.position = 0
         self.hasher = hashlib.sha256()
         self.parts = []
+        self.pending = []
+        self.number = 0
+        self.executor = ThreadPoolExecutor(max_workers=4)
         self.first = b''
         self.tail = b''
 
@@ -263,18 +279,30 @@ class UploadSink(io.RawIOBase):
         size = self.buffer.tell()
         if not size:
             return
-        number = len(self.parts) + 1
+        self.number += 1
+        number = self.number
         name = f'{self.name}.{number:03d}'
         sha = hashlib.sha256(self.buffer.getbuffer()).hexdigest()
-        asset = self.github.upload(self.release_id, name, self.buffer, size, sha)
+        source = self.buffer
+        self.buffer = io.BytesIO()
+        future = self.executor.submit(self.github.upload, self.release_id, name, source, size, sha)
+        self.pending.append((future, name, size, sha))
+        if len(self.pending) >= 4:
+            self.drain()
+
+    def drain(self):
+        future, name, size, sha = self.pending.pop(0)
+        asset = future.result()
         self.parts.append({'name': name, 'size': size, 'sha256': sha,
             'url': asset['browser_download_url'], 'assetId': asset['id']})
         save(self.stage / 'full-upload-progress.json', {'parts': self.parts,
             'uploadedBytes': sum(x['size'] for x in self.parts)})
-        self.buffer = io.BytesIO()
 
     def finish(self):
         self.send()
+        while self.pending:
+            self.drain()
+        self.executor.shutdown(wait=True)
         result = {'schema': 1, 'product': 'laplacehub-full', 'version': version(),
             'clientVersion': '155.6.11', 'launcherVersion': '0.0.6.935',
             'name': self.name, 'format': 'raw-split-zip64', 'size': self.position,
