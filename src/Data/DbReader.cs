@@ -165,7 +165,7 @@ public static class DbLocator
         @"D:\[3]Nikke\EpinelPS\db.json",
         @"C:\[3]Nikke\EpinelPS\db.json",
         @"D:\Nikke\EpinelPS\db.json",
-        @"E:\Nikke\EpinelPS\db.json",
+        @"D:\Codex\Nikke\EpinelPS\db.json",
     ];
 
     /// <summary>服务端进程名。服务端正跑在这台机器上时，它自己的目录就是最权威的答案。</summary>
