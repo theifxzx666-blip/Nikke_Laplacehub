@@ -11,8 +11,8 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <!-- exe / 任务栏 / 资源管理器显示的图标 -->
     <ApplicationIcon>Resources\laplacehub.ico</ApplicationIcon>
-    <Version>1.44.0</Version>
-    <FileVersion>1.44.0.0</FileVersion>
+    <Version>1.44.1</Version>
+    <FileVersion>1.44.1.0</FileVersion>
     <Product>Laplacehub</Product>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <PublishSingleFile>true</PublishSingleFile>
@@ -24,6 +24,11 @@
     <StartupObject>Laplacehub.Program</StartupObject>
     <SatelliteResourceLanguages>zh-Hans;en</SatelliteResourceLanguages>
   </PropertyGroup>
+
+  <Target Name="PreparePinnedBuildResources" BeforeTargets="PrepareForBuild"
+          Condition="!Exists('$(MSBuildProjectDirectory)\assets\launcher-0.0.6.841.exe') Or !Exists('$(MSBuildProjectDirectory)\assets\launcher-0.0.6.935.exe') Or !Exists('$(MSBuildProjectDirectory)\..\20_交付\client\client-patches-155.6.11.zip') Or !Exists('$(MSBuildProjectDirectory)\..\20_交付\server\server-manifest.json')">
+    <Exec Command="python &quot;$(MSBuildProjectDirectory)\..\核心目录\工具\准备构建资源.py&quot;" />
+  </Target>
 
   <ItemGroup>
     <!-- 单测要直接测 HostsManager.CountLiveConflicts 等内部判定（真 hosts 文件没法在测试机写） -->
@@ -77,7 +82,6 @@
     <EmbeddedResource Include="Resources\gm_index.json" />
     <EmbeddedResource Include="Resources\official_schedule.json" />
     <EmbeddedResource Include="..\20_交付\server\server-manifest.json"
-                      Condition="Exists('..\20_交付\server\server-manifest.json')"
                       LogicalName="DefaultSaveManifest" />
     <EmbeddedResource Include="Resources\gm_char_tids.json" />
     <!-- 155 CharacterTable 的角色突破变体表（NameCode + GradeCoreId → Tid），单角色养成用 -->
@@ -91,7 +95,6 @@
     <EmbeddedResource Include="assets\launcher-0.0.6.935.exe" />
     <EmbeddedResource Include="assets\myCA.pem" />
     <EmbeddedResource Include="..\20_交付\client\client-patches-155.6.11.zip"
-                      Condition="Exists('..\20_交付\client\client-patches-155.6.11.zip')"
                       LogicalName="ClientPatchArchive" />
     <!-- 冠军竞技场模拟 Hook：sodium 代理 + 原始私服 libsodium（转发目标，放游戏根目录） -->
     <EmbeddedResource Include="assets\sodium-hook-proxy.dll" />

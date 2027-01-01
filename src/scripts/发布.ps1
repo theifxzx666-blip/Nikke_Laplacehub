@@ -64,7 +64,7 @@ if ([string]::IsNullOrWhiteSpace($patchSrc)) {
     # 默认候选：① 项目自带 补丁\；② 工位里的权威副本 <工位>\双服切换\补丁
     #（$root 是 src，所以「工位」要往上两级）
     $wsRoot = Split-Path (Split-Path $root -Parent) -Parent
-    foreach ($cand in @((Join-Path $root '补丁'), (Join-Path $wsRoot '双服切换\补丁'))) {
+    foreach ($cand in @((Join-Path $root '补丁'), (Join-Path $wsRoot '双服切换\补丁'), (Join-Path (Split-Path $root -Parent) '临时车间\build-resources\补丁'))) {
         if (Test-Path -LiteralPath (Join-Path $cand 'apply-patches.ps1')) { $patchSrc = $cand; break }
     }
 }

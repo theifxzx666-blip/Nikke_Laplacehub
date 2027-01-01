@@ -7,10 +7,13 @@ NIKKE 私服一体化桌面工作台（WPF / .NET 10）：双端启动、EpolPS 
 ## 构建与测试
 
 ```powershell
+python "核心目录\工具\准备构建资源.py"
 dotnet build src\Laplacehub.sln -c Release -warnaserror
 dotnet test  src\Laplacehub.sln -c Release
 python "核心目录\工具\架构体检.py" --gate --baseline "核心目录\工具\架构基线.json"
 ```
+
+首次构建会下载约 2.1 MB 的固定版本资源并逐文件校验 SHA-256，包含启动器、内置客户端补丁、种子存档清单和 16 个服务端补丁。已有资源摘要一致时直接复用，同名不同内容的本地文件会保留并报错。可用 --offline 只检查已有资源。
 
 ## 打包发布
 

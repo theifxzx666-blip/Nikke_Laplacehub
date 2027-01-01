@@ -1,0 +1,123 @@
+{
+  "schema": 1,
+  "url": "https://github.com/theifxzx666-blip/Nikke_Laplacehub/releases/download/build-resources-155.6.11-935/Laplacehub-build-resources-155.6.11-935-r2.zip",
+  "files": [
+    {
+      "path": "src/assets/launcher-0.0.6.841.exe",
+      "size": 1141664,
+      "sha256": "520d753b5247e4d8eddf65048e57766f7bd2edfc343116d9909e981597239adc"
+    },
+    {
+      "path": "src/assets/launcher-0.0.6.935.exe",
+      "size": 1356192,
+      "sha256": "9281ae230476cf2bf27b54c31d65fbd1fde7779312ecba6eb8191b5c49f97a0d"
+    },
+    {
+      "path": "20_交付/client/client-patches-155.6.11.zip",
+      "size": 718730,
+      "sha256": "eac186e57edec2a89813814429a7e92676ad7bb6ccd29339c1383246c68c7b90"
+    },
+    {
+      "path": "20_交付/server/server-manifest.json",
+      "size": 1334,
+      "sha256": "453e5ea46b839b90f0af6eacaece8a00daba6d31a02954bb57b22ce641cdae3d"
+    },
+    {
+      "path": "临时车间/build-resources/补丁/01-single-instance.patch",
+      "size": 2246,
+      "sha256": "8c7d35855600ddb42eb1317fb6f4bba75d058a059d0276d051c32998b4ecc2cf"
+    },
+    {
+      "path": "临时车间/build-resources/补丁/02-skip-update-check.patch",
+      "size": 1205,
+      "sha256": "023830bfc75d9cadc33e9e2aab52ce887b8c904e34399804eba377e2b2f30344"
+    },
+    {
+      "path": "临时车间/build-resources/补丁/03-login-md5-or-plain.patch",
+      "size": 1307,
+      "sha256": "9cf07c4feba09265c1ff2a85bd04c71d5924695684ba955f48db04e2eed9d65d"
+    },
+    {
+      "path": "临时车间/build-resources/补丁/04-lobby-kick-abort.patch",
+      "size": 1328,
+      "sha256": "0bebb0b1ecbec642232d7ea05554115bca0318809a1ad75c8b05e7c362e6b95f"
+    },
+    {
+      "path": "临时车间/build-resources/补丁/05-adminapi-events-soloraid.patch",
+      "size": 25694,
+      "sha256": "076345362f381ce2c4b501c83d377ef9d1658a92c99598c504a91a2f1f7f8ece"
+    },
+    {
+      "path": "临时车间/build-resources/补丁/06-guild.patch",
+      "size": 65276,
+      "sha256": "e0cba50d23d887d309f5fe09e3be165249a15d3d8c5574831210077cda03a962"
+    },
+    {
+      "path": "临时车间/build-resources/补丁/07-event-offset.patch",
+      "size": 5759,
+      "sha256": "4109adbaed5b3d365f14b5f67a373b9719c6afdae5145053edc001564fb03931"
+    },
+    {
+      "path": "临时车间/build-resources/补丁/08-soloraid-season.patch",
+      "size": 829,
+      "sha256": "db1f7d9a8d37f7664822d878414b6311baf2f54b2cead0adf2110fa073c05b82"
+    },
+    {
+      "path": "临时车间/build-resources/补丁/09-gameplay-and-gacha.patch",
+      "size": 133424,
+      "sha256": "28aefefb3d417adfa2ba5ad0dd571dcf3eb94feaf0c3b2868345bbfd61eea91b"
+    },
+    {
+      "path": "临时车间/build-resources/补丁/10-resetoption-inline-lock.patch",
+      "size": 3906,
+      "sha256": "84df9958bce83b197d64e6ff647cd946acc8cc9c60b2069dea0a2cddd69d65bd"
+    },
+    {
+      "path": "临时车间/build-resources/补丁/11-equipment-option-dedupe-reroll.patch",
+      "size": 21876,
+      "sha256": "214970ab447f6f8eda1fa20eadb5961a66ce4ae0dbf72c7e087c57099a8f6c94"
+    },
+    {
+      "path": "临时车间/build-resources/补丁/12-arena-open-and-battle-alignment.patch",
+      "size": 38072,
+      "sha256": "b5de332b716f8c65f5caa4cd7d5738277070120bf603f77bb511657b9f022482"
+    },
+    {
+      "path": "临时车间/build-resources/补丁/13-arena-preserve-team-slots.patch",
+      "size": 6716,
+      "sha256": "c376e98892082c4b125b5a3c213f4974f41eed92bb7e5ef11735d189e98385da"
+    },
+    {
+      "path": "临时车间/build-resources/补丁/14-arena-workbench.patch",
+      "size": 107058,
+      "sha256": "4b592b4ba000ceff7ef79688c485fb57d1a5234835df38b44401294059180ae7"
+    },
+    {
+      "path": "临时车间/build-resources/补丁/15-staticdata-route.patch",
+      "size": 1207,
+      "sha256": "ea53390330b4d2814a19b55b06fd6ffd025e9aa52f5fba55048f41917fccaeec"
+    },
+    {
+      "path": "临时车间/build-resources/补丁/16-staticdata-155-pack-info.patch",
+      "size": 1984,
+      "sha256": "0f9b3171c2e753a1919623d9bf73ea886d7ee46561bc7619dc192034e31e425d"
+    },
+    {
+      "path": "临时车间/build-resources/补丁/apply-patches.ps1",
+      "size": 5690,
+      "sha256": "13ef6e861e24ab3d17bdf18c80fe1c82307dbad5dffa9c850996e6aec4b13469"
+    },
+    {
+      "path": "临时车间/build-resources/补丁/build-server.ps1",
+      "size": 8380,
+      "sha256": "bdb77ad1df3be1a1da22767d51864b0c027ab1b43c1c95bf86a6c534f7040335"
+    },
+    {
+      "path": "临时车间/build-resources/补丁/README.md",
+      "size": 16285,
+      "sha256": "1c19a4de02214b296f63ee7bcd3e0d17efe3e20e43b796747ed82e02131f5e41"
+    }
+  ],
+  "size": 2153304,
+  "sha256": "02fd0127a0117fbf8254da396e79613fa23c553a3acbbdd607e89debac48fd73"
+}
