@@ -193,8 +193,9 @@ public static class HostPlanBuilder
         bool withSpeed = true,
         bool allowCache = true,
         IProgress<string>? progress = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default, bool saveCache = true)
     {
+        ct.ThrowIfCancellationRequested();
         if (targets.Count == 0)
             return new HostPlan { Picks = Array.Empty<DomainPick>(), Verdict = "没有要选的域名" };
 
@@ -287,7 +288,7 @@ public static class HostPlanBuilder
             Verdict = Describe(results)
         };
 
-        if (plan.UsableCount > 0) SaveCache(plan);
+        if (saveCache && plan.UsableCount > 0) SaveCache(plan);
         Report(progress, 100, $"选优完成：{plan.Verdict}，耗时 {clock.Elapsed.TotalSeconds:0.0} 秒");
         return plan;
     }

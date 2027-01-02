@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
@@ -21,15 +21,22 @@ public sealed class HostsWindow : Window
     readonly TextBox _editor = new();
     readonly TextBox _plan = new();
     readonly ProgressBar _bar = new() { Height = 4, Minimum = 0, Maximum = 100, Visibility = Visibility.Collapsed };
-    Button _planButton = new();
+    readonly Button _planButton, _apply, _save, _restore, _refresh;
+    readonly ComboBox _backups = new() { Width = 305, Height = 30 };
+    CancellationTokenSource? _scan;
+    List<string>? _original, _preview;
+    Uri? _proxy;
+    bool Dirty => _original != null && _editor.Text != string.Join(Environment.NewLine, _original);
     readonly TextBlock _state = new() { FontSize = UiMetrics.F11_5, Opacity = 0.7, VerticalAlignment = VerticalAlignment.Center };
     readonly TextBlock _path = new() { FontSize = UiMetrics.F11, Opacity = 0.78, TextTrimming = TextTrimming.CharacterEllipsis };
 
     public HostsWindow()
     {
         Title = "Hosts 文件管理";
-        Width = 860;
-        Height = 620;
+        Width = 1040;
+        MinWidth = 920;
+        MinHeight = 580;
+        Height = 700;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         WindowStyle = WindowStyle.None;
         AllowsTransparency = true;
@@ -76,11 +83,11 @@ public sealed class HostsWindow : Window
 
         var tools = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         tools.Children.Add(Button("备份", false, BackupNow));
-        tools.Children.Add(Button("重新载入", false, Reload));
+        _refresh = Button("重新载入", false, () => { if (CanDiscard()) Reload(); });
+        tools.Children.Add(_refresh);
         tools.Children.Add(Button("打开所在目录", false, OpenFolder));
-        _planButton = Button("测速选优", false, () => _ = RunPlanAsync());
-        tools.Children.Add(_planButton);
-        tools.Children.Add(Button("保存并刷新 DNS", true, SaveAll));
+        _save = Button("保存并刷新 DNS", true, SaveAll);
+        tools.Children.Add(_save);
         var close = Button("关闭", false, Close);
         tools.Children.Add(close);
         Grid.SetColumn(tools, 1);
@@ -101,10 +108,25 @@ public sealed class HostsWindow : Window
         statusGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         statusGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         _path.Text = HostsManager.HostsPath;
+        _path.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
+        _state.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
         statusGrid.Children.Add(_path);
         Grid.SetColumn(_state, 1);
         statusGrid.Children.Add(_state);
-        status.Child = statusGrid;
+        var actions = new DockPanel { Margin = new Thickness(0, 10, 0, 0) };
+        _planButton = Button("测速选优", false, () => _ = RunPlanAsync());
+        _apply = Button("应用推荐", true, ApplyPlan);
+        _apply.IsEnabled = false;
+        var scans = new StackPanel { Orientation = Orientation.Horizontal, Children = { _planButton, _apply } };
+        DockPanel.SetDock(scans, Dock.Right);
+        actions.Children.Add(scans);
+        _restore = Button("预览备份", false, PreviewBackup);
+        actions.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Children = { _backups, _restore } });
+        status.Child = new StackPanel { Children = { statusGrid, actions } };
+        _state.MaxWidth = 540;
+        _state.TextWrapping = TextWrapping.Wrap;
+        _editor.TextChanged += (_, _) => _apply.IsEnabled = !Dirty && _preview != null;
+        Closing += (_, e) => { e.Cancel = !CanDiscard(); if (!e.Cancel) _scan?.Cancel(); };
         Grid.SetRow(status, 1);
         root.Children.Add(status);
 
@@ -134,7 +156,7 @@ public sealed class HostsWindow : Window
         _plan.FontSize = UiMetrics.F11_5;
         _plan.IsReadOnly = true;
         _plan.TextWrapping = TextWrapping.NoWrap;
-        _plan.MaxHeight = 150;
+        _plan.MaxHeight = 210;
         _plan.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
         _plan.HorizontalScrollBarVisibility = ScrollBarVisibility.Auto;
         _plan.Background = ThemeService.IsDark ? new SolidColorBrush(Color.FromRgb(18, 21, 26)) : Brushes.White;
@@ -156,7 +178,7 @@ public sealed class HostsWindow : Window
         // ── 底部提示 ──
         var hint = new TextBlock
         {
-            Text = "提示：私服/官服区块由启动器维护（# >>> NIKKE-PRIVATE-BEGIN 之类）。手改这两段会让一键切换认不出来，改区块建议用「玩私服 / 玩官服」。",
+            Text = "测速不会修改 Hosts。私服只推荐资源 CDN，官服保留第三方入口。切换服务器请用「玩私服 / 玩官服」。备份预览需保存后才生效。",
             FontSize = UiMetrics.F11,
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 8, 0, 0)
@@ -228,16 +250,53 @@ public sealed class HostsWindow : Window
         return b;
     }
 
-    void Reload()
+    bool CanDiscard() => !Dirty || AppDialog.Confirm(this, "放弃编辑？", "当前改动尚未保存。", "放弃", "返回");
+
+    void ListBackups()
     {
+        var dir = Path.Combine(ConfigStore.DataDir, "backup");
+        _backups.ItemsSource = Directory.Exists(dir)
+            ? Directory.GetFiles(dir, "hosts_*.bak").OrderByDescending(File.GetLastWriteTimeUtc).Select(Path.GetFileName).ToArray()
+            : Array.Empty<string>();
+        _backups.SelectedIndex = 0;
+        _restore.IsEnabled = _backups.SelectedIndex >= 0 && _scan == null;
+    }
+
+    void PreviewBackup()
+    {
+        if (_backups.SelectedItem is not string name || !CanDiscard()) return;
         try
         {
-            _editor.Text = string.Join(Environment.NewLine, HostsManager.ReadLines());
-            var (hasPrivate, lines, lobby) = HostsManager.Describe();
-            _state.Text = $"{(hasPrivate ? "私服区块：已启用" : "私服区块：无")} · 共 {lines} 行 · 生效 lobby {lobby} 条";
+            var text = File.ReadAllText(Path.Combine(ConfigStore.DataDir, "backup", name), Encoding.Latin1);
+            _preview = null;
+            _apply.IsEnabled = false;
+            _plan.Visibility = Visibility.Collapsed;
+            _editor.Text = text.ReplaceLineEndings(Environment.NewLine);
+            _state.Text = $"预览 {name} · 保存后恢复整份文件";
+        }
+        catch (Exception ex) { _state.Text = "备份读取失败：" + ex.Message; }
+    }
+
+    void Reload()
+    {
+        _preview = null;
+        _apply.IsEnabled = false;
+        _plan.Visibility = Visibility.Collapsed;
+        try
+        {
+            _original = HostsManager.ReadLines();
+            _editor.Text = string.Join(Environment.NewLine, _original);
+            _editor.IsReadOnly = false;
+            _save.IsEnabled = _planButton.IsEnabled = true;
+            var mode = HostsManager.HasBlock(_original) ? "私服" : HostsManager.HasOfficialBlock(_original) ? "官服" : "外部配置 / DNS";
+            _state.Text = $"{mode} · {_original.Count} 行 · 非回环大厅 {HostsManager.CountLiveLobby(_original)} 条";
+            ListBackups();
         }
         catch (Exception ex)
         {
+            _original = null;
+            _editor.IsReadOnly = true;
+            _save.IsEnabled = _planButton.IsEnabled = false;
             _state.Text = "读取失败：" + ex.Message;
             LogService.Current?.Error("读取 hosts 失败：" + ex.Message, "HOST-1001", "failed to read hosts");
         }
@@ -248,6 +307,7 @@ public sealed class HostsWindow : Window
         try
         {
             var path = HostsManager.Backup("_ui");
+            ListBackups();
             LogService.Current?.Success("hosts 已备份：" + Path.GetFileName(path), "hosts backed up");
             OpLog.Add("备份 hosts", true, Path.GetFileName(path));
             _state.Text = "已备份 → " + Path.GetFileName(path);
@@ -269,14 +329,29 @@ public sealed class HostsWindow : Window
         }
 
         var lines = text.Replace("\r\n", "\n").Split('\n').ToList();
-        var (ok, msg) = HostsManager.SaveRaw(lines, "_ui");
+        if (!Dirty) { _state.Text = "没有待保存的修改"; return; }
+        if (AppDialog.Confirm(this, "保存整份 Hosts？", "将先备份当前文件，再保存编辑内容并刷新 DNS。", "确认保存", "取消"))
+            Commit(lines, "_ui");
+    }
+
+    void ApplyPlan()
+    {
+        if (_preview == null || Dirty) return;
+        if (!AppDialog.Confirm(this, "应用测速推荐？", "仅更新预览中的映射。写入前会备份当前 Hosts。", "备份并写入", "取消")) return;
+        if (NetProxy.Current().Proxy != _proxy) { _state.Text = "代理已变化，请重新测速"; return; }
+        Commit(_preview, "_plan");
+    }
+
+    void Commit(List<string> lines, string tag)
+    {
+        var (ok, msg) = HostsManager.SaveRaw(lines, tag, _original);
 
         if (ok)
         {
             LogService.Current?.Success($"hosts 已保存（备份 {Path.GetFileName(msg)}）", "hosts saved");
             OpLog.Add("保存 hosts", true, Path.GetFileName(msg));
-            _state.Text = "已保存 · 备份 " + Path.GetFileName(msg) + " · DNS 已刷新";
             Reload();
+            if (_original != null) _state.Text = "已保存 · 备份 " + Path.GetFileName(msg);
         }
         else
         {
@@ -286,38 +361,40 @@ public sealed class HostsWindow : Window
         }
     }
 
-    /// <summary>
-    /// 按本机网络给每个域名挑节点，结果打到下面的只读框里，<b>并直接写入 hosts</b>。
-    ///
-    /// 2026-12-13 起「测了不写」改掉了：选优不落盘等于白测，用户点按钮就是要把本机 hosts
-    /// 换成实测最优。按 hosts 当前模式写 —— 私服区块还在 → 只把 cloud 行换成实测最优
-    /// （<see cref="HostsManager.Enable"/> 会整块重写、备份、刷新 DNS）；
-    /// 没有私服区块 → 写官服区块，每个域名各写各的实测 IP（overwrite：按钮语义就是覆盖）。
-    /// 有代理时资源 CDN 不钉，与「玩私服 / 玩官服」的行为一致。
-    /// </summary>
+    /// <summary>测速产生预览，经确认后保存当前模式的映射。</summary>
     async Task RunPlanAsync()
     {
-        _planButton.IsEnabled = false;
+        if (_scan != null) { _scan.Cancel(); _planButton.Content = "取消中…"; return; }
+        if (Dirty || _original == null) { _state.Text = "请先保存或重新载入"; return; }
+        using var scan = new CancellationTokenSource();
+        _scan = scan;
+        _preview = null;
+        _editor.IsReadOnly = true;
+        _apply.IsEnabled = _refresh.IsEnabled = _save.IsEnabled = _restore.IsEnabled = false;
+        _planButton.Content = "取消测速";
         _plan.Visibility = Visibility.Visible;
         _bar.Visibility = Visibility.Visible;
-        _bar.Maximum = 100;
         _bar.Value = 0;
-        _plan.Text = "正在测速…\r\n\r\n流程：快速 TCP 预检 → 证书校验 → 完整延迟 / 网关稳定性 / 资源域名测速（256KB 粗测 → 2MB 正式）。\r\n本次为强制重测，不走 12 小时缓存；测完直接写入 hosts。";
+        _plan.Text = "正在检测直连延迟、TLS 证书与资源下载速度，完成后可核对推荐。\r\n";
         _plan.ScrollToEnd();
         _state.Text = "测速中…";
 
         try
         {
             var cfg = ConfigStore.Load() ?? new AppConfig();
-            var log = new List<string>();
-            var total = HostCatalog.IntlTargets.Count;
+            HostsManager.ValidateBlocks(_original);
+            var isPrivate = HostsManager.HasBlock(_original);
+            var targets = HostCatalog.IntlTargets.Where(t => isPrivate ? t.Domain == CloudCdn.Host : t.Role != HostCatalog.RoleMain).ToArray();
+            _bar.Maximum = 100;
+            _bar.IsIndeterminate = false;
 
             // 实时日志：log 回调来自后台线程，统一通过 Dispatcher 回 UI；
-            // 只保留尾部 42 行，文本框里往上滚会顶掉开头（完整日志在诊断包 host-plan.json）。
+            // 只保留尾部 40 行，文本框里往上滚会顶掉开头。
             void AppendLive(string line)
             {
                 _plan.Dispatcher.InvokeAsync(() =>
                 {
+                    if (_scan != scan || scan.IsCancellationRequested) return;
                     _plan.AppendText(line.TrimEnd() + "\r\n");
                     while (_plan.LineCount > 42) _plan.Text = _plan.Text[(_plan.Text.IndexOf('\n') + 1)..];
                     _plan.ScrollToEnd();
@@ -329,98 +406,49 @@ public sealed class HostsWindow : Window
             // 「调用线程无法访问此对象」（2026-12-13 23:18 实测崩过一次）。
             var progress = new Progress<string>(p =>
             {
+                if (_scan != scan || scan.IsCancellationRequested) return;
                 if (HostPlanProgress.TryParse(p, out var pct, out var text))
                 {
                     _bar.Value = pct;
                     AppendLive($"{pct}% · {text}");
-                    return;
                 }
-                AppendLive(p);
+                else AppendLive(p);
             });
 
             var plan = await Task.Run(() => HostPlanBuilder.Build(
-                HostCatalog.IntlTargets, cfg,
-                s => { lock (log) log.Add(s); AppendLive(s); },
+                targets, cfg,
+                AppendLive,
                 withSpeed: true,
                 allowCache: false,
-                progress: progress));
+                progress: progress, ct: scan.Token, saveCache: false));
+            scan.Token.ThrowIfCancellationRequested();
 
+            _bar.IsIndeterminate = false;
             _bar.Value = _bar.Maximum;
 
+            _proxy = NetProxy.Current().Proxy;
+            _preview = HostsManager.PreviewPlan(_original, plan.Pins, _proxy);
+            _apply.IsEnabled = _preview != null;
             var sb = new StringBuilder();
-            sb.AppendLine($"选优结果（强制重测）· {plan.At:MM-dd HH:mm} · {plan.Verdict}");
-            sb.AppendLine();
-            sb.AppendLine($"{"域名",-30}{"最优 IP",-40}{"延迟",-8}{"速度",-11}{"证书"}");
+            sb.AppendLine($"{(isPrivate ? "私服资源" : "官服入口与资源")} · {plan.At:HH:mm} · {plan.Verdict}");
+            if (_proxy != null) sb.AppendLine("代理已开启，直连测速仅作参考，不新增 cloud 映射。");
+            string Ip(List<string> lines, string domain) => string.Join(", ", HostsManager.Mappings(lines)
+                .Where(m => m.Domain.Equals(domain, StringComparison.OrdinalIgnoreCase)).Select(m => m.Ip).DefaultIfEmpty("DNS"));
             foreach (var p in plan.Picks)
             {
-                var best = p.Best;
-                var speed = best?.Kbps is { } k ? $"{k / 1024.0:N1} MB/s" : "-";
-                var ms = best?.LatencyMs is { } v ? v + "ms" : "-";
-                sb.AppendLine($"{p.Domain,-30}{best?.Ip ?? "无可用",-40}{ms,-8}{speed,-11}{best?.CertText ?? "-"}");
-
-                // 淘汰掉的也列出前三个 —— 「为什么没选它」比「选了谁」更能定位问题
-                foreach (var r in p.Rows.Where(r => !r.Usable).Take(3))
-                {
-                    var rms = r.LatencyMs is { } m ? m + "ms" : "-";
-                    sb.AppendLine($"{"",-30}{r.Ip,-40}{rms,-8}{"-",-11}{r.CertText} {r.Note}");
-                }
+                var before = Ip(_original, p.Domain);
+                var after = Ip(_preview ?? _original, p.Domain);
+                var change = before == after ? "保留 " + before : $"{before} → {after}";
+                sb.AppendLine($"{p.Domain,-30} {change,-36} {p.Summary}");
             }
-
-            lock (log)
-            {
-                if (log.Count > 0)
-                {
-                    sb.AppendLine();
-                    foreach (var l in log.Take(6)) sb.AppendLine(l.Trim());
-                }
-            }
-
-            // 择优落盘：写入失败不影响结果展示，单独 try。
-            string writeNote;
-            try
-            {
-                var (hasPrivate, _, _) = HostsManager.Describe();
-                if (hasPrivate)
-                {
-                    var byProxy = NetProxy.Current().Proxy is not null;
-                    var cloudIp = byProxy ? null : plan.IpOf(CloudCdn.Host);
-                    // 代理模式要把区块外残留的生效 cloud 钉行一并注释（# op_game 等），
-                    // 否则「不钉、走代理」的设计被那行旧映射整个架空 —— cloud 仍被钉死在直连上。
-                    var bak = HostsManager.Enable(cfg, cloudIp, byProxy);
-                    writeNote = cloudIp is null
-                        ? $"√ 已写入私服区块（检测到代理，{CloudCdn.Host} 不钉，流量走代理）"
-                        : $"√ 已写入私服区块，{CloudCdn.Host} → {cloudIp}（备份 {Path.GetFileName(bak)}）";
-                }
-                else
-                {
-                    var (bak, wrote, detail) = HostsManager.EnableOfficial(cfg, plan, overwrite: true);
-                    writeNote = wrote
-                        ? $"√ 已写入官服区块：{detail}（备份 {Path.GetFileName(bak)}）"
-                        : "官服区块未写入：" + detail;
-                }
-                Reload();
-            }
-            catch (Exception wex)
-            {
-                writeNote = "× 写入 hosts 失败：" + wex.Message.Split("\r\n")[0].Trim()
-                            + "（测速结果仍有效，请以管理员身份运行后再点一次）";
-            }
-            sb.AppendLine();
-            sb.AppendLine(writeNote);
-
-            // 说清楚这份数据是什么：测的是**裸线路**。开了加速器的人看到 0.3 MB/s 会以为没救，
-            // 实际他走代理可能是 5 MB/s —— 而且「玩私服」在检测到代理时本来就不钉 IP。
-            var (proxy, proxySource) = NetProxy.Current();
-            if (proxy is not null)
-            {
-                sb.AppendLine();
-                sb.AppendLine($"注意：检测到本机代理（{proxySource}）。上表是【不走代理】的直连速度，");
-                sb.AppendLine("      你实际用加速器/代理会快得多。点「玩私服」时它会自动不钉 IP，让流量走代理。");
-            }
-
             _plan.Text = sb.ToString();
-            _state.Text = plan.Verdict;
+            _plan.ScrollToHome();
+            _state.Text = _preview == null ? "保留当前配置 · 无可安全应用的变更" : "待确认 · 尚未写入 Hosts";
             LogService.Current?.Info("hosts 选优完成：" + plan.Verdict, "host plan");
+        }
+        catch (OperationCanceledException) when (scan.IsCancellationRequested)
+        {
+            _state.Text = _plan.Text = "已取消测速，Hosts 未改动";
         }
         catch (Exception ex)
         {
@@ -430,7 +458,12 @@ public sealed class HostsWindow : Window
         }
         finally
         {
-            _planButton.IsEnabled = true;
+            _scan = null;
+            _planButton.Content = "测速选优";
+            _editor.IsReadOnly = false;
+            _bar.Visibility = Visibility.Collapsed;
+            _save.IsEnabled = _refresh.IsEnabled = true;
+            _restore.IsEnabled = _backups.SelectedIndex >= 0;
         }
     }
 

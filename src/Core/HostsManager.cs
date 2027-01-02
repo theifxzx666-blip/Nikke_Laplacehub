@@ -250,23 +250,50 @@ public static class HostsManager
     /// <summary>摘掉标记段，其余行不动。</summary>
     public static List<string> StripBlock(List<string> lines)
     {
-        var result = new List<string>(lines.Count);
-        var inside = false;
+        ValidateBlocks(lines);
+        return WithoutBlock(lines, FindBlock(lines));
+    }
+
+    internal static void ValidateBlocks(List<string> lines)
+    {
+        string? end = null;
+        var seen = new HashSet<string>();
         foreach (var line in lines)
         {
-            if (line.StartsWith(MarkerBegin, StringComparison.Ordinal)) { inside = true; continue; }
-            if (line.StartsWith(MarkerEnd, StringComparison.Ordinal)) { inside = false; continue; }
-            if (!inside) result.Add(line);
+            var t = line.TrimStart();
+            if (t.StartsWith(MarkerBegin, StringComparison.Ordinal) || t.StartsWith(OfficialBegin, StringComparison.Ordinal))
+            {
+                var next = t.StartsWith(MarkerBegin, StringComparison.Ordinal) ? MarkerEnd : OfficialEnd;
+                if (t != line || end != null || !seen.Add(next)) throw new InvalidDataException("Hosts 区块重复、缩进或嵌套，请先检查标记。");
+                end = next;
+            }
+            else if (t.StartsWith(MarkerEnd, StringComparison.Ordinal) || t.StartsWith(OfficialEnd, StringComparison.Ordinal))
+            {
+                if (end == null || !line.StartsWith(end, StringComparison.Ordinal)) throw new InvalidDataException("Hosts 区块结束标记不匹配。");
+                end = null;
+            }
         }
-        return result;
+        if (end != null) throw new InvalidDataException("Hosts 缺少结束标记 " + end);
+    }
+
+    static List<string> WithoutBlock(List<string> lines, (int Start, int End) block)
+    {
+        var copy = new List<string>(lines);
+        if (block.Start >= 0)
+        {
+            var last = block.End;
+            if (last + 1 < lines.Count && lines[last + 1] == "") last++;
+            copy.RemoveRange(block.Start, last - block.Start + 1);
+        }
+        return copy;
     }
 
     public static string Backup(string tag)
     {
         var dir = Path.Combine(ConfigStore.DataDir, "backup");
         Directory.CreateDirectory(dir);
-        var dst = Path.Combine(dir, $"hosts_{DateTime.Now:yyyyMMdd_HHmmss}{tag}.bak");
-        File.Copy(HostsPath, dst, true);
+        var dst = Path.Combine(dir, $"hosts_{DateTime.Now:yyyyMMdd_HHmmss_fffffff}{tag}.bak");
+        File.Copy(HostsPath, dst, false);
         return dst;
     }
 
@@ -274,13 +301,16 @@ public static class HostsManager
     /// 手工保存整份 hosts（Hosts 管理窗口用）：先备份、再写、最后刷新 DNS。
     /// 和 Enable/Disable 共用同一套 Latin1 往返，不会把原有中文注释写坏。
     /// </summary>
-    public static (bool Ok, string Message) SaveRaw(IEnumerable<string> lines, string tag = "_manual")
+    public static (bool Ok, string Message) SaveRaw(IEnumerable<string> lines, string tag = "_manual", List<string>? expected = null)
     {
         try
         {
             var list = lines.ToList();
             for (var i = 0; i < list.Count; i++) list[i] = list[i].Replace("\0", "").TrimEnd('\r');
 
+            if (expected != null && !ReadLines().SequenceEqual(expected))
+                return (false, "Hosts 已被外部修改，请重新载入后再操作");
+            ValidateBlocks(list);
             var bak = Backup(tag);
             Save(list);
             return (true, bak);
@@ -395,9 +425,15 @@ public static class HostsManager
     /// </summary>
     public static string Enable(AppConfig cfg, string? cdnIp = null, bool cdnByProxy = false)
     {
-        var lines = StripOfficial(StripBlock(ReadLines()));
+        var merged = PreparePrivate(ReadLines(), cfg, cdnIp, cdnByProxy);
         var bak = Backup("");
+        Save(merged);
+        return bak;
+    }
 
+    internal static List<string> PreparePrivate(List<string> current, AppConfig cfg, string? cdnIp, bool cdnByProxy)
+    {
+        var lines = StripOfficial(StripBlock(current));
         ShadowConflicts(lines, cfg, cdnIp, cdnByProxy);
 
         var block = BuildBlock(cfg, cdnByProxy ? null : cdnIp);
@@ -408,8 +444,7 @@ public static class HostsManager
 
         if (merged.Count > 0 && merged[^1].Trim().Length != 0) merged.Add("");
 
-        Save(merged);
-        return bak;
+        return merged;
     }
 
     /// <summary>摘掉私服区块，并还原被注释掉的第三方条目。</summary>
@@ -433,32 +468,25 @@ public static class HostsManager
     public static bool IsLobbyDomain(string d) =>
         d.EndsWith("-lobby.nikke-kr.com", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>文件里还有多少条生效的 lobby 条目。回环/黑洞 IP 不算 —— 那连不上官服。</summary>
-    public static int CountLiveLobby(List<string> lines)
+    internal static IEnumerable<(string Domain, string Ip)> Mappings(IEnumerable<string> lines)
     {
-        var n = 0;
         foreach (var line in lines)
         {
-            var t = line.Trim();
-            if (t.Length == 0 || t.StartsWith('#')) continue;
-            var parts = t.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-            if (parts.Length >= 2 && IsLobbyDomain(parts[1]) && CloudCdn.IsUsable(parts[0])) n++;
+            var parts = line.Split('#', 2)[0].Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length < 2 || !System.Net.IPAddress.TryParse(parts[0], out _)) continue;
+            foreach (var domain in parts.Skip(1)) yield return (domain, parts[0]);
         }
-        return n;
     }
 
-    /// <summary>生效的 lobby 条目用的 IP（取第一条可用公网 IP），没有则 null。</summary>
-    public static string? FindLobbyIp(List<string> lines)
-    {
-        foreach (var line in lines)
-        {
-            var t = line.Trim();
-            if (t.Length == 0 || t.StartsWith('#')) continue;
-            var parts = t.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-            if (parts.Length >= 2 && IsLobbyDomain(parts[1]) && CloudCdn.IsUsable(parts[0])) return parts[0];
-        }
-        return null;
-    }
+    internal static bool IsOfficialEntry(string domain, string ip) =>
+        IsLobbyDomain(domain) && System.Net.IPAddress.TryParse(ip, out var address) &&
+        !System.Net.IPAddress.IsLoopback(address) && CloudCdn.IsUsable(address.ToString());
+
+    public static int CountLiveLobby(List<string> lines) =>
+        Mappings(lines).Count(m => IsOfficialEntry(m.Domain, m.Ip));
+
+    public static string? FindLobbyIp(List<string> lines) =>
+        Mappings(lines).FirstOrDefault(m => IsOfficialEntry(m.Domain, m.Ip)).Ip;
 
     /// <summary>官方方案管理的域名（主域名 / 资源 CDN / 网关 lobby+match / 账号 / 官方论坛），从 <see cref="HostCatalog.IntlTargets"/> 取。</summary>
     static readonly HashSet<string> OfficialManagedDomains =
@@ -521,18 +549,7 @@ public static class HostsManager
     public static bool HasOfficialBlock(List<string> lines) =>
         lines.Any(l => l.StartsWith(OfficialBegin, StringComparison.Ordinal));
 
-    static List<string> StripOfficial(List<string> lines)
-    {
-        var result = new List<string>(lines.Count);
-        var inside = false;
-        foreach (var line in lines)
-        {
-            if (line.StartsWith(OfficialBegin, StringComparison.Ordinal)) { inside = true; continue; }
-            if (line.StartsWith(OfficialEnd, StringComparison.Ordinal)) { inside = false; continue; }
-            if (!inside) result.Add(line);
-        }
-        return result;
-    }
+    static List<string> StripOfficial(List<string> lines) => WithoutBlock(lines, FindOfficial(lines));
 
     /// <summary>
     /// 收敛到官服基线：摘私服区块 → 摘自己的官方区块 → 还原被注释的第三方条目。
@@ -546,7 +563,7 @@ public static class HostsManager
         var lobbies = cfg.PrivateHosts.Where(IsLobbyDomain).ToArray();
         if (string.IsNullOrWhiteSpace(ip))
             return EnableOfficialCore(_ => null, "无可用官方入口 IP，hosts 未改动", lobbies);
-        return EnableOfficialCore(_ => ip, $"统一 {ip}", lobbies);
+        return EnableOfficialCore(_ => ip, $"统一 {ip}", lobbies, proxy: NetProxy.Current().Proxy);
     }
 
     /// <summary>
@@ -600,7 +617,7 @@ public static class HostsManager
     /// 170 ms 的反而 6.7 MB/s —— 共用一个 IP 必然有一半人吃亏。
     /// </summary>
     /// <param name="overwrite">
-    /// true = 覆盖已有官方入口（hosts 窗口的「测速选优」用：用户点按钮就是要写入实测结果）；
+    /// true = 在外部入口之外补充实测域名；
     /// false = 沿用已有条目（切换官服的常规路径，不替用户改他已经调好的环境）。
     /// </param>
     public static (string Backup, bool Wrote, string Detail) EnableOfficial(
@@ -613,7 +630,7 @@ public static class HostsManager
             ? "选优结果里没有可用的官服域名，hosts 未改动"
             : $"{used.Length} 个域名各写各的 IP（实测：主域名/网关/CDN/账号/论坛）"
               + (proxy is not null ? "；检测到代理，资源 CDN 不钉" : "");
-        return EnableOfficialCore(d => pins.GetValueOrDefault(d), detail, used, overwrite);
+        return EnableOfficialCore(d => pins.GetValueOrDefault(d), detail, used, overwrite, proxy);
     }
 
     /// <summary>
@@ -657,7 +674,7 @@ public static class HostsManager
         foreach (var d in domains)
         {
             var ip = resolve(d);
-            if (CloudCdn.IsUsable(ip)) rows.Add((d, ip!));
+            if (System.Net.IPAddress.TryParse(ip, out _) && CloudCdn.IsUsable(ip)) rows.Add((d, ip!));
         }
 
         var block = new List<string>
@@ -677,46 +694,85 @@ public static class HostsManager
     }
 
     static (string Backup, bool Wrote, string Detail) EnableOfficialCore(
-        Func<string, string?> resolve, string detail, IReadOnlyCollection<string>? only, bool overwrite = false)
+        Func<string, string?> resolve, string detail, IReadOnlyCollection<string>? only, bool overwrite = false, Uri? proxy = null)
     {
-        var lines = StripBlock(ReadLines());
-        lines = StripOfficial(lines);
-        var restored = Unshadow(lines);
-        // 还原出来的回环官方域名行（旧私服脚本残留的 127.0.0.1 lobby/match/主域名/账号域名）
-        // 再压回注释，否则既连不上官服、又会干扰 CountLiveLobby / 顶掉实测 IP。
-        var shadowed = ShadowLoopbackOfficial(lines);
+        var (next, wrote, message) = PrepareOfficial(ReadLines(), resolve, detail, only, overwrite, proxy);
+        if (next == null) return ("", false, message);
         var bak = Backup("");
+        Save(next);
+        return (bak, wrote, message);
+    }
 
-        var live = CountLiveLobby(lines);
-        if (live > 0 && !overwrite)
+    // 管理窗口只更新当前模式，不接管外部工具的入口，也不重建私服路由。
+    internal static List<string>? PreviewPlan(List<string> current, IReadOnlyDictionary<string, string> pins, Uri? proxy)
+    {
+        ValidateBlocks(current);
+        var (start, end) = FindBlock(current);
+        if (start >= 0)
         {
-            Save(lines);
-            var extra = restored > 0 ? $"，还原 {restored} 条" : "";
-            if (shadowed > 0) extra += $"，重新注释 {shadowed} 条回环残留";
-            return (bak, false, $"沿用已有 {live} 条官方入口{extra}");
+            if (proxy != null || !pins.TryGetValue(CloudCdn.Host, out var ip) ||
+                !System.Net.IPAddress.TryParse(ip, out _) || !CloudCdn.IsUsable(ip))
+                return null;
+            if (Mappings(StripBlock(current)).Any(m => m.Domain.Equals(CloudCdn.Host, StringComparison.OrdinalIgnoreCase)))
+                return null;
+            var next = new List<string>(current);
+            for (var i = end - 1; i > start; i--)
+            {
+                var entries = Mappings([next[i]]).ToList();
+                if (!entries.Any(m => m.Domain.Equals(CloudCdn.Host, StringComparison.OrdinalIgnoreCase))) continue;
+                if (entries.Count > 1) return null;
+                next.RemoveAt(i);
+            }
+            next.Insert(next.IndexOf(current[end]), $"{ip}\t{CloudCdn.Host}");
+            return next.SequenceEqual(current) ? null : next;
         }
 
-        var domains = only ?? OfficialDomains().ToArray();
+        if (current.Any(HasAnyShadow)) return null;
+        var official = PinsForOfficial(pins, proxy);
+        var used = OfficialDomains().Where(official.ContainsKey).ToArray();
+        var result = PrepareOfficial(current, d => official.GetValueOrDefault(d), "", used, proxy: proxy);
+        if (!result.Wrote || result.Next == null) return null;
+        var before = Mappings(current).OrderBy(m => m.Domain);
+        var after = Mappings(result.Next).OrderBy(m => m.Domain);
+        return before.SequenceEqual(after) ? null : result.Next;
+    }
+
+    internal static (List<string>? Next, bool Wrote, string Detail) PrepareOfficial(
+        List<string> current, Func<string, string?> resolve, string detail,
+        IReadOnlyCollection<string>? only, bool overwrite = false, Uri? proxy = null)
+    {
+        var lines = StripOfficial(StripBlock(current));
+        var restored = Unshadow(lines);
+        ShadowLoopbackOfficial(lines);
+        var live = CountLiveLobby(lines);
+        if (live > 0 && !overwrite)
+            return (lines, false, $"沿用已有 {live} 条官方入口，还原 {restored} 条");
+
+        var external = Mappings(lines).Select(m => m.Domain).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var domains = (only ?? OfficialDomains().ToArray()).Where(d => overwrite || !external.Contains(d));
         var block = BuildOfficialBlock(domains, resolve);
-        var written = block.Count(l => !l.StartsWith('#') && !l.Equals(OfficialEnd, StringComparison.Ordinal));
+        if (CountLiveLobby(block) == 0)
+            return (null, false, "没有可用官服大厅入口，保留原 Hosts");
 
-        if (written == 0)
-            return (bak, false, detail);
-
-        // 区块外同名域的生效行（旧区块残留 / 第三方工具 / 手写）全部让位，避免同名多 IP 并存
-        var pins = ParseOfficialRows(block);
-        var shadowedConflicts = ShadowBlockedByPins(lines, pins);
-
-        var merged = new List<string>(block.Count + lines.Count);
-        merged.AddRange(block);
-        merged.AddRange(lines);
-        if (merged.Count > 0 && merged[^1].Trim().Length != 0) merged.Add("");
-
-        Save(merged);
-        var extraNote = shadowed + shadowedConflicts > 0
-            ? $"，清理 {shadowed + shadowedConflicts} 条旧/回环条目"
-            : "";
-        return (bak, true, $"写入 {written} 条{extraNote} → {detail}");
+        // 部分区服本轮未测通时保留旧的独立映射，代理模式不继承 cloud。
+        var (start, end) = FindOfficial(current);
+        if (start >= 0)
+        {
+            var previous = Mappings(current.GetRange(start + 1, end - start - 1))
+                .Where(m => CloudCdn.IsUsable(m.Ip) && !external.Contains(m.Domain))
+                .DistinctBy(m => m.Domain, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(m => m.Domain, m => m.Ip, StringComparer.OrdinalIgnoreCase);
+            var merged = Mappings(block).ToDictionary(m => m.Domain, m => m.Ip, StringComparer.OrdinalIgnoreCase);
+            foreach (var domain in OfficialDomains())
+                if (previous.TryGetValue(domain, out var ip) && (proxy == null || domain != CloudCdn.Host))
+                    merged.TryAdd(domain, ip);
+            block = BuildOfficialBlock(merged.Keys, d => merged[d]);
+        }
+        var written = Mappings(block).Count();
+        if (overwrite) ShadowBlockedByPins(lines, ParseOfficialRows(block));
+        block.AddRange(lines);
+        if (block[^1].Trim().Length != 0) block.Add("");
+        return (block, true, $"写入 {written} 条 → {detail}");
     }
 
     /// <summary>把 <see cref="BuildOfficialBlock"/> 写出的映射行读回「域名 → IP」。</summary>

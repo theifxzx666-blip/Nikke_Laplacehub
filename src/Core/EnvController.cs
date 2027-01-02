@@ -478,14 +478,9 @@ public static class EnvController
         {
             log($"正在清理私服环境：{string.Join("、", todo)}");
 
-            if (servers.Count > 0 || s.PortOpen)
-            {
-                var n = ServerRunner.Stop(cfg);
-                log($"  私服服务已停止（{n} 个进程）");
-            }
-
             if (needHosts)
             {
+                HostsManager.ValidateBlocks(HostsManager.ReadLines());
                 // 按本机网络给每个域名各挑一个节点，而不是所有域名共用一个 IP。
                 // 「一个 IP 通吃」在官服这边站不住：jp-lobby 与 us-lobby 是不同机房，
                 // 实测两个候选的延迟差 100 ms、吞吐差 8 倍（2026-12-13）。
@@ -502,7 +497,7 @@ public static class EnvController
                 try { plan = HostPlanBuilder.Build(targets, cfg, log, withSpeed: true, allowCache: true, progress); }
                 catch (Exception ex) { log("  测速失败：" + NetDiagnostics.Explain(ex)); }
 
-                if (plan is { UsableCount: > 0 })
+                if (plan != null && plan.Pins.Any(m => HostsManager.IsOfficialEntry(m.Key, m.Value)))
                 {
                     var (_, _, detail) = HostsManager.EnableOfficial(cfg, plan);
                     log($"  hosts {detail}");
@@ -524,7 +519,8 @@ public static class EnvController
                     log($"  hosts {detail}");
                 }
 
-                if (HostsManager.CountLiveLobby(HostsManager.ReadLines()) == 0)
+                var applied = HostsManager.ReadLines();
+                if (HostsManager.HasBlock(applied) || HostsManager.CountLiveLobby(applied) == 0)
                     throw new EnvException(
                         "官方 lobby 一个可用入口都没有，hosts 没能补上。\r\n\r\n" +
                         "候选 IP：" + string.Join("、", cfg.LobbyCandidates) + "\r\n\r\n" +
@@ -532,6 +528,12 @@ public static class EnvController
                         "把新的 lobby IP 填到配置文件的 HostSeeds 里（域名 → IP 数组），\r\n" +
                         "或者直接改 LobbyCandidates 第 1 条：\r\n" +
                         ConfigStore.PrimaryPath);
+            }
+
+            if (servers.Count > 0 || s.PortOpen)
+            {
+                var n = ServerRunner.Stop(cfg);
+                log($"  私服服务已停止（{n} 个进程）");
             }
 
             if (s.CaInstalled)
