@@ -3,6 +3,7 @@ using System.IO.Compression;
 using System.Reflection;
 using System.Text.Json;
 using System.Windows;
+using Laplacehub.Data;
 using Laplacehub.Services;
 
 namespace Laplacehub.Core;
@@ -57,6 +58,7 @@ public static class DiagnosticsService
         catch (Exception ex) { LogService.Current?.Warn("收指标失败：" + ex.Message); }
 
         AddServerLogs(zip);
+        AddArchiveSnapshot(zip);
         AddConnectivity(zip);
         AddJson(zip, "jobs.json", JobManager.History);
         AddJson(zip, "config.redacted.json", RedactedConfig());
@@ -81,7 +83,8 @@ public static class DiagnosticsService
                 "本 build 的 EpinelPS 用自己的文件日志（EpinelPS.Utils.Logging），不会打 Kestrel 的 Request starting；" +
                 "要看客户端打了哪些接口，搜 server-logs 里的「POST /v1/」与「Game is requesting」。",
                 "客户端侧证据在 client-logs/Player.log（NameResolutionFailure / GetVersionAsync failed / [Patch] Plan completed 都在这里）；" +
-                "client-resource.json 的 bytes=0 表示首次进入要下约 28 GB 资源，属正常。"
+                "client-resource.json 的 bytes=0 表示首次进入要下约 28 GB 资源，属正常。",
+                "archive.json 的 archiveDb 不是服务端目录里的 db.json（看 mismatch）→ GM 改的是旧副本/备份，服务端只读自己目录的 db.json，游戏里不会生效。"
             }
         });
 
@@ -222,6 +225,31 @@ public static class DiagnosticsService
             });
         }
         catch (Exception ex) { LogService.Current?.Warn("收集客户端侧快照失败：" + ex.Message); }
+    }
+
+    /// <summary>存档定位快照：GM 改档「写了不生效」时，先看 archiveDb 是不是服务端真正在读的那份。</summary>
+    static void AddArchiveSnapshot(ZipArchive zip)
+    {
+        try
+        {
+            var cfg = ConfigStore.Load() ?? new AppConfig();
+            var configured = cfg.DbPath;
+            var running = DbLocator.FromRunningServer();
+            var archive = AppServices.Archive?.DbPath;
+            AddJson(zip, "archive.json", new
+            {
+                serverDir = cfg.ServerDir,
+                configuredDb = configured,
+                configuredDbExists = configured is not null && File.Exists(configured),
+                runningServerDb = running,
+                dbPathOverride = cfg.DbPathOverride,
+                archiveDb = archive,
+                mismatch = !string.IsNullOrWhiteSpace(archive) && !string.IsNullOrWhiteSpace(configured)
+                           && !ArchiveDbResolver.SamePath(archive, configured),
+                note = "EpinelPS 只读写自身目录的 db.json；archiveDb 与 configuredDb/runningServerDb 不一致时，GM 改档不会进游戏。"
+            });
+        }
+        catch (Exception ex) { LogService.Current?.Warn("收集存档快照失败：" + ex.Message); }
     }
 
     /// <summary>把 EpinelPS 自己的日志与关键配置一起打进诊断包（默认只收 workbench 日志，排障时常缺服务端侧）。</summary>

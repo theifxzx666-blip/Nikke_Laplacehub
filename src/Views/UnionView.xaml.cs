@@ -21,9 +21,12 @@ public partial class UnionView : UserControl
     {
         get
         {
-            // 设置里存过就用它；否则让 ArchiveService 再快速探一次（扫盘交给启动时的后台任务）
+            // 一律走统一解析：运行中服务端 → 配置服务端目录 → 手选/旧记录
             if (AppServices.Archive.DbPath is null)
-                AppServices.Archive.Locate(string.IsNullOrWhiteSpace(AppServices.Settings.DbPath) ? null : AppServices.Settings.DbPath, scanDrives: false);
+            {
+                var resolved = ArchiveDbResolver.Resolve(ConfigStore.Load(), AppServices.Settings.DbPath);
+                if (resolved.Found) AppServices.ApplyArchiveDb(resolved);
+            }
             return AppServices.Archive.DbPath ?? AppServices.Settings.DbPath;
         }
     }

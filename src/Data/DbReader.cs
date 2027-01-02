@@ -211,7 +211,7 @@ public static class DbLocator
     }
 
     /// <summary>从正在运行的 EpinelPS 进程反查 db.json（跨权限/跨架构取不到就跳过）。</summary>
-    private static string? FromRunningServer(Action<string>? log)
+    public static string? FromRunningServer(Action<string>? log = null)
     {
         foreach (var name in ServerProcesses)
         {
@@ -276,11 +276,24 @@ public static class DbLocator
                 name.Equals("node_modules", StringComparison.OrdinalIgnoreCase))
                 continue;
 
+            // 备份/回收目录里的 db.json 是旧副本，扫出来会让 GM 写到错的存档上
+            if (IsBackupDir(name)) continue;
+
             var hit = Scan(sub, depth - 1, deadline);
             if (hit != null) return hit;
         }
         return null;
     }
+
+    /// <summary>备份/回收类目录名：里面的 db.json 不能当作服务端正在使用的存档。</summary>
+    internal static bool IsBackupDir(string name) =>
+        name.Contains("backup", StringComparison.OrdinalIgnoreCase) ||
+        name.Contains("备份", StringComparison.Ordinal) ||
+        name.Contains(".bak", StringComparison.OrdinalIgnoreCase) ||
+        name.Contains(".old", StringComparison.OrdinalIgnoreCase) ||
+        name.StartsWith("_gm-", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals("_trash", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals("回收站", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>读文件头判断是不是 EpinelPS 的 db.json —— 只读前 2 KB，不解析整个文件。</summary>
     private static bool LooksLikeEpinelDb(string path)

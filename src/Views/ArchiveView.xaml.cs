@@ -88,6 +88,9 @@ public partial class ArchiveView : UserControl
         if (dlg.ShowDialog() == true) hint = dlg.FileName;
 
         if (hint is null) return;
+        if (ArchiveDbResolver.SelectionWarning(ConfigStore.Load(), hint) is { } warning &&
+            !AppServices.Dialog.Confirm(Window.GetWindow(this), "存档路径", warning, yes: "仍要使用", no: "取消", danger: true))
+            return;
 
         if (Path.GetFileName(hint).Equals("db.json", StringComparison.OrdinalIgnoreCase) && File.Exists(hint) && AppServices.Archive.Locate(hint, scanDrives: false))
         {

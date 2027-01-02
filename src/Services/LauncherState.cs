@@ -48,4 +48,16 @@ public static class LauncherState
         GmError = error;
         Changed?.Invoke();
     }
+
+    /// <summary>启动阶段(Shell 尚未 attach Toast)留下的提示，Shell 显示后取走弹一次。</summary>
+    public static (string Title, string Message)? PendingNotice { get; private set; }
+
+    public static void SetPendingNotice(string title, string message) => PendingNotice = (title, message);
+
+    public static (string Title, string Message)? TakePendingNotice()
+    {
+        var n = PendingNotice;
+        PendingNotice = null;
+        return n;
+    }
 }

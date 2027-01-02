@@ -99,6 +99,11 @@ public partial class GearsView : UserControl
 
         if (dlg.ShowDialog() != true) return;
 
+        var cfg = ConfigStore.Load() ?? new AppConfig();
+        if (ArchiveDbResolver.SelectionWarning(cfg, dlg.FileName) is { } warning &&
+            !AppServices.Dialog.Confirm(Window.GetWindow(this), "存档路径", warning, yes: "仍要使用", no: "取消", danger: true))
+            return;
+
         if (!AppServices.Archive.Locate(dlg.FileName))
         {
             SubText.Text = "定位失败：选中的不是 EpinelPS 的 db.json";

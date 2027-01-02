@@ -63,17 +63,31 @@ public static class AppServices
         LogService.Init(ConfigStore.LogDir);
         if (SettingsStore.LastImportNote is { } note) Log.Info(note, "settings merged");
 
-        // 存档路径：先用配置里的，再走快路径探测（进程目录 / 常见位置），扫盘放后台
-        var configured = ConfigStore.Load()?.DbPath;
-        var selected = !string.IsNullOrWhiteSpace(Settings.DbPath) ? Settings.DbPath : configured;
-        if (string.IsNullOrWhiteSpace(selected) || File.Exists(selected))
+        var resolvedDb = ArchiveDbResolver.Resolve(ConfigStore.Load(), Settings.DbPath);
+        if (resolvedDb.Found)
         {
-            Archive.Locate(selected, scanDrives: false);
-            if (Archive.DbPath is not null) Settings.DbPath = Archive.DbPath;
-            else LocateDbInBackground();
+            ApplyArchiveDb(resolvedDb);
+            if (resolvedDb.Note is { Length: > 0 } dbNote)
+                LauncherState.SetPendingNotice("存档路径已纠正", dbNote);
         }
+        else if (string.IsNullOrWhiteSpace(ConfigStore.Load()?.Root)) LocateDbInBackground();
         else Log.Info("所选目录尚未发现存档，请在安装后打开存档管理或重新定位。");
 
+    }
+
+    public static bool ApplyArchiveDb(ArchiveDbResolution resolved, bool persist = true)
+    {
+        if (!resolved.Found) return false;
+        var changed = !ArchiveDbResolver.SamePath(Archive.DbPath, resolved.Path);
+        if (changed && !Archive.Locate(resolved.Path, scanDrives: false)) return false;
+        if (Archive.DbPath is null) return false;
+        if (!ArchiveDbResolver.SamePath(Settings.DbPath, Archive.DbPath))
+        {
+            Settings.DbPath = Archive.DbPath;
+            if (persist) SettingsStore.Save(Settings);
+            if (resolved.Note is { Length: > 0 } note) Log.Warn(note, "LOG-0300", "archive db path corrected");
+        }
+        return changed;
     }
 
     /// <summary>
@@ -84,13 +98,11 @@ public static class AppServices
     {
         Task.Run(() =>
         {
-            if (!Archive.Locate(null, maxDepth: 3)) return;
+            var resolved = ArchiveDbResolver.Resolve(ConfigStore.Load(), null,
+                allowScan: true, scanDepth: 3, log: m => Log.Info(m));
+            if (!resolved.Found) return;
 
-            void Persist()
-            {
-                Settings.DbPath = Archive.DbPath!;
-                SettingsStore.Save(Settings);
-            }
+            void Persist() => ApplyArchiveDb(resolved);
 
             var app = System.Windows.Application.Current;
             if (app is null || app.Dispatcher.CheckAccess()) Persist();

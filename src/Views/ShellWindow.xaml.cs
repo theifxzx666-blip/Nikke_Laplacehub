@@ -8,6 +8,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Media.Imaging;
 using System.Windows.Media;
 using Laplacehub.Core;
+using Laplacehub.Data;
 using Laplacehub.Services;
 using Wpf.Ui.Controls;
 
@@ -89,6 +90,9 @@ public partial class ShellWindow : FluentWindow
             if (_refreshOnce) _ = RunRefreshOnceAsync();
             _ = AutoConnectOnStartupAsync();
             RefreshEnvUi();
+
+            if (LauncherState.TakePendingNotice() is { } notice)
+                AppServices.Toast.Show(notice.Title, notice.Message);
 
             // 诊断：--dialog-demo 弹出「确认更新」对话框，配合 LH_DIALOG_SHOT 截图验收配色
             if (Environment.GetCommandLineArgs().Any(a => a.Equals("--hosts-demo", StringComparison.OrdinalIgnoreCase)))
@@ -508,18 +512,19 @@ public partial class ShellWindow : FluentWindow
             userPart = "未登录";
         }
 
-        // 存档：现路径还有效就复用，失效才重新探测（避免每次刷新都去扫盘）
+        // 存档：每次刷新都按「服务端优先」重新核对（不扫盘，便宜）；被旧路径带偏就纠回来
         string dbPart;
-        string? cur = AppServices.Archive.DbPath;
-        if (cur is not null && File.Exists(cur))
-            dbPart = "存档路径无变化";
-        else if (AppServices.Archive.Locate(
-                     string.IsNullOrWhiteSpace(AppServices.Settings.DbPath) ? null : AppServices.Settings.DbPath,
-                     scanDrives: false))
+        var resolvedDb = ArchiveDbResolver.Resolve(ConfigStore.Load(), AppServices.Settings.DbPath);
+        if (resolvedDb.Found && AppServices.ApplyArchiveDb(resolvedDb))
         {
-            AppServices.Settings.DbPath = AppServices.Archive.DbPath!;
-            AppServices.SaveSettings();
-            dbPart = "已重新定位存档";
+            var corrected = resolvedDb.Note is { Length: > 0 };
+            dbPart = corrected ? "存档路径已纠正" : "已重新定位存档";
+            if (corrected)
+                AppServices.Toast.Show("存档路径已纠正", resolvedDb.Note!);
+        }
+        else if (AppServices.Archive.DbPath is not null && File.Exists(AppServices.Archive.DbPath))
+        {
+            dbPart = "存档路径无变化";
         }
         else
         {
