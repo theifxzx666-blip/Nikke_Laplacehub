@@ -3,10 +3,10 @@ using Laplacehub.Services;
 
 namespace Laplacehub.Core;
 
-public enum JobKind { Client, Server, Self, EnvCheck, Check, Launch }
+public enum JobKind { Client, Server, Self, EnvCheck, Check, Launch, UpdateAll }
 
 /// <summary>一次任务的收尾记录（B15：诊断页展示最近 Job）。</summary>
-public sealed record JobRecord(DateTime StartedAt, string Title, JobKind Kind, double Seconds, int Percent, bool Canceled) { public bool IsDownload { get; init; } }
+public sealed record JobRecord(DateTime StartedAt, string Title, JobKind Kind, double Seconds, int Percent, bool Canceled, bool Failed = false) { public bool IsDownload { get; init; } }
 
 /// <summary>
 /// 一次长任务的句柄：进度、当前步骤、取消令牌、耗时。
@@ -26,6 +26,7 @@ public sealed class JobHandle : IDisposable, IProgress<SelfUpdateProgress>
 
     internal DownloadJournal? Download { get; set; }
     internal bool Failed { get; set; }
+    internal void Fail() => Failed = true;
     internal IDisposable RouteDownload() => Download!.Bind();
     public JobKind Kind { get; }
     public string Title { get; }
@@ -50,6 +51,7 @@ public sealed class JobHandle : IDisposable, IProgress<SelfUpdateProgress>
 
     public void Report(SelfUpdateProgress p)
     {
+        if (_ended || Canceled || Failed) return;
         var now = DateTime.Now;
         Received = p.Received;
         Total = p.Total;
@@ -74,6 +76,7 @@ public sealed class JobHandle : IDisposable, IProgress<SelfUpdateProgress>
 
     public void Report(double percent, string? step = null)
     {
+        if (_ended || Canceled || Failed) return;
         Percent = Math.Clamp((int)Math.Round(percent), 0, 100);
         if (!string.IsNullOrWhiteSpace(step)) Step = step;
         JobManager.Notify();
@@ -81,6 +84,7 @@ public sealed class JobHandle : IDisposable, IProgress<SelfUpdateProgress>
 
     public void SetStep(string step)
     {
+        if (_ended || Canceled || Failed) return;
         if (Step != step && Download is { } journal) journal.NoteStep(step);
         Step = step;
         JobManager.Notify();
@@ -134,8 +138,11 @@ public static class JobManager
 
             foreach (var active in Running.Values)
             {
-                if ((kind == JobKind.Launch && active.Kind is JobKind.Client or JobKind.Server or JobKind.Check) ||
-                    (active.Kind == JobKind.Launch && kind is JobKind.Client or JobKind.Server or JobKind.Check))
+                if (kind is JobKind.UpdateAll or JobKind.Self || active.Kind is JobKind.UpdateAll or JobKind.Self ||
+                    (kind == JobKind.Launch && active.Kind is JobKind.Client or JobKind.Server or JobKind.Check) ||
+                    (active.Kind == JobKind.Launch && kind is JobKind.Client or JobKind.Server or JobKind.Check) ||
+                    (kind == JobKind.Check && active.Kind is JobKind.Client or JobKind.Server) ||
+                    (active.Kind == JobKind.Check && kind is JobKind.Client or JobKind.Server))
                 {
                     handle = active;
                     return false;
@@ -146,7 +153,7 @@ public static class JobManager
             Running[kind] = handle;
         }
 
-        if (download || kind is JobKind.Client or JobKind.Server or JobKind.Self)
+        if (download || kind is JobKind.Client or JobKind.Server or JobKind.Self or JobKind.UpdateAll)
             handle.Download = new DownloadJournal(handle, System.Windows.Application.Current is App ? DownloadJournal.Folder : null);
         else LogService.Current?.Info($"JOB-0001 开始：{title}", "job started");
         Notify();
@@ -156,6 +163,11 @@ public static class JobManager
     public static JobHandle? Current(JobKind kind)
     {
         lock (Gate) return Running.TryGetValue(kind, out var h) ? h : null;
+    }
+
+    public static bool LaunchBlocked
+    {
+        get { lock (Gate) return Running.Keys.Any(k => k != JobKind.EnvCheck); }
     }
 
     public static bool IsRunning(JobKind kind) => Current(kind) is not null;
@@ -206,13 +218,13 @@ public static class JobManager
         }
         lock (Gate)
         {
-            HistoryList.Insert(0, new JobRecord(handle.StartedAt, handle.Title, handle.Kind, seconds, handle.Percent, handle.Canceled) { IsDownload = handle.Download != null });
+            HistoryList.Insert(0, new JobRecord(handle.StartedAt, handle.Title, handle.Kind, seconds, handle.Percent, handle.Canceled, handle.Failed) { IsDownload = handle.Download != null });
             if (HistoryList.Count > 50) HistoryList.RemoveAt(HistoryList.Count - 1);
         }
-        if (handle.Download is null) MetricsStore.Record("job." + handle.Kind, seconds * 1000, !handle.Canceled && handle.Download?.Result != "失败", handle.Title);
+        if (handle.Download is null) MetricsStore.Record("job." + handle.Kind, seconds * 1000, !handle.Canceled && !handle.Failed, handle.Title);
 
         if (handle.Download is null) LogService.Current?.Info(
-            $"JOB-0002 结束：{handle.Title}（{handle.Percent}% · {seconds:0.0}s{(handle.Canceled ? " · 已取消" : "")}）",
+            $"JOB-0002 结束：{handle.Title}（{handle.Percent}% · {seconds:0.0}s{(handle.Failed ? " · 失败" : handle.Canceled ? " · 已取消" : "")}）",
             "job finished");
         Notify();
     }

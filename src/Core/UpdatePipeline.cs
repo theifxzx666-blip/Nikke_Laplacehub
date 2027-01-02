@@ -154,8 +154,11 @@ public sealed class UpdatePipeline
         _onExternalStopPrompt = onExternalStopPrompt;
     }
 
+    CancellationToken _downloadToken;
+
     public async Task<UpdateResult> RunAsync(CancellationToken ct)
     {
+        _downloadToken = ct;
         var logDir = ConfigStore.LogDir;
         var logBase = "update-" + DateTime.Now.ToString("yyyyMMdd-HHmmss");
 
@@ -962,71 +965,33 @@ public sealed class UpdatePipeline
     async Task DownloadFileAsync(string url, string dest, string code, string label, double maxFraction)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
-        var tmp = dest + ".part";
-
+        var tmp = Path.Combine(Path.GetTempPath(), "Laplacehub-update", "source-" + Sanitize(_info.UpstreamVersion), Path.GetFileName(dest) + ".part");
         try
         {
-            using var resp = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
-            resp.EnsureSuccessStatusCode();
-
-            var total = resp.Content.Headers.ContentLength;
-            await using var input = await resp.Content.ReadAsStreamAsync().ConfigureAwait(false);
-            await using var output = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None);
-
-            var buffer = new byte[81920];
-            long received = 0;
-            var lastReport = 0L;
+            long last = 0;
             var lastLogAt = Environment.TickCount64;
-            var lastLogPct = -1;
-
-            int read;
-            while ((read = await input.ReadAsync(buffer).ConfigureAwait(false)) > 0)
-            {
-                await output.WriteAsync(buffer.AsMemory(0, read)).ConfigureAwait(false);
-                received += read;
-
-                var now = Environment.TickCount64;
-                var frac = total is > 0 ? (double)received / total.Value : 0;
-                if (now - lastReport >= 120)
+            await ResumeDownload.ReceiveAsync(Http, () => new HttpRequestMessage(HttpMethod.Get, url), tmp,
+                0, false, (start, received, total) =>
                 {
-                    ReportStep(frac * maxFraction,
-                        $"{label} {received / 1048576.0:0.0} MB" +
-                        (total is > 0 ? $" / {total / 1048576.0:0.0} MB" : ""));
-                    lastReport = now;
-                }
-
-                // 没有 Content-Length 时进度条只能停在当前步；至少每 10 秒报一次已下载量，
-                // 否则用户会以为卡死了。
-                if (now - lastLogAt >= 10000)
-                {
-                    Log(LauncherLogLevel.Normal, code, "..",
-                        $"{label} 已下载 {received / 1048576.0:0.0} MB" +
-                        (total is > 0 ? $" / {total / 1048576.0:0.0} MB" : ""));
-                    lastLogAt = now;
-                }
-
-                if (total is > 0)
-                {
-                    var pct = (int)Math.Floor(frac * 100);
-                    if (pct >= lastLogPct + 25)
+                    if (start == received && start > 0) Log(LauncherLogLevel.Normal, code, "..", $"断点续传 {start} 字节");
+                    var now = Environment.TickCount64;
+                    if (now - lastLogAt >= 10000)
                     {
-                        Log(LauncherLogLevel.Normal, code, "..", $"{label} {pct}%（{received / 1048576.0:0.0} MB）");
-                        lastLogPct = pct;
+                        Log(LauncherLogLevel.Normal, code, "..", $"{label} 已下载 {received / 1048576.0:0.0} MB");
+                        lastLogAt = now;
                     }
-                }
-            }
-
-            output.Close();
-            if (File.Exists(dest)) File.Delete(dest);
-            File.Move(tmp, dest);
-
+                    if (now - last < 150) return;
+                    last = now;
+                    ReportStep(total > 0 ? maxFraction * received / total : 0, $"{label} {received / 1048576.0:0.0} MB");
+                }, _downloadToken).ConfigureAwait(false);
+            File.Move(tmp, dest, overwrite: true);
             Log(LauncherLogLevel.Success, code, "OK", $"{label} 完成：{new FileInfo(dest).Length / 1048576.0:0.0} MB");
             ReportStep(maxFraction, label + " 完成");
         }
+        catch (OperationCanceledException) { throw; }
         catch (Exception ex)
         {
-            try { if (File.Exists(tmp)) File.Delete(tmp); } catch (Exception cleanup) { LogService.Current?.Warn("已忽略非关键异常：" + cleanup.Message); }
-            throw new UpdateStepException(code, $"{label} 失败：{Describe(ex)}");
+            throw new UpdateStepException(code, $"{label} 失败：{Describe(ex)}；断点文件 {tmp}");
         }
     }
 

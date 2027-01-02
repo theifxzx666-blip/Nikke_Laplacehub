@@ -30,29 +30,17 @@ internal sealed class ProxiedFileDownloader : IFileDownloader, IDisposable
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancelToken);
         cts.CancelAfter(TimeSpan.FromSeconds(timeout));
 
-        using var request = Build(url, headers);
-        using var resp = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token);
-        resp.EnsureSuccessStatusCode();
-
-        var total = resp.Content.Headers.ContentLength ?? -1;
-        await using var src = await resp.Content.ReadAsStreamAsync(cts.Token);
-        await using var dst = File.Create(filePath);
-
-        var buffer = new byte[81920];
-        long got = 0;
+        var part = filePath + ".part";
         var lastPct = -1;
-        while (true)
+        await ResumeDownload.ReceiveAsync(_http, () => Build(url, headers), part, 0, false, (_, got, total) =>
         {
-            var read = await src.ReadAsync(buffer, cts.Token);
-            if (read <= 0) break;
-            await dst.WriteAsync(buffer.AsMemory(0, read), cts.Token);
-            got += read;
-            if (total <= 0) continue;
+            if (total <= 0) return;
             var pct = (int)(got * 100 / total);
-            if (pct == lastPct) continue;
+            if (pct == lastPct) return;
             lastPct = pct;
             progress?.Invoke(pct);
-        }
+        }, cts.Token).ConfigureAwait(false);
+        File.Move(part, filePath, overwrite: true);
         progress?.Invoke(100);
     }
 

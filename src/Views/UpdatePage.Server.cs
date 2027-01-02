@@ -77,8 +77,7 @@ public sealed partial class UpdatePage
                 AppServices.Dialog.Error(Window.GetWindow(this), "服务端包预检未通过", ex.Message);
                 return;
             }
-            ServerPackageManager.RestoreLatestBackup(_cfg);
-            AppServices.Dialog.Error(Window.GetWindow(this), "服务端程序", "安装失败：" + ex.Message + "\r\n\r\n已尝试还原上一次服务端备份；若仍无法启动，可点「导入服务端文件…」。");
+            AppServices.Dialog.Error(Window.GetWindow(this), "服务端程序", "安装失败：" + ex.Message + "\r\n\r\n请按日志核对本次回退结果，排除占用后重试。");
         }
         finally
         {

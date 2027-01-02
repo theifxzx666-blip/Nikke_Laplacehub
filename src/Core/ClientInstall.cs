@@ -7,7 +7,7 @@ namespace Laplacehub.Core;
 internal static class ClientInstall
 {
     internal static async Task ApplyAsync(string root, string zip, IEnumerable<string> deleted,
-        IEnumerable<string> protectedFiles, Func<Task> finish, CancellationToken ct)
+        IEnumerable<string> protectedFiles, Func<Task> finish, CancellationToken ct, HashSet<string>? only = null)
     {
         var basePath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
         var parent = Directory.GetParent(basePath) ?? throw new IOException("请选择独立客户端子目录。");
@@ -35,7 +35,15 @@ internal static class ClientInstall
             foreach (var name in deleted) Target(name);
             foreach (var name in protectedFiles) Target(name);
             ct.ThrowIfCancellationRequested();
-            package.ExtractToDirectory(stage);
+            Directory.CreateDirectory(stage);
+            foreach (var entry in package.Entries)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (entry.Name.Length == 0 || (only != null && !only.Contains(entry.FullName.Replace('\\', '/')))) continue;
+                var dest = Path.Combine(stage, entry.FullName);
+                Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+                entry.ExtractToFile(dest);
+            }
         }, ct);
         try
         {
@@ -52,10 +60,16 @@ internal static class ClientInstall
                     {
                         backup = Path.Combine(originals, Path.GetRelativePath(basePath, dest));
                         Directory.CreateDirectory(Path.GetDirectoryName(backup)!);
-                        if (keep) File.Copy(dest, backup);
-                        else File.Move(dest, backup);
+                        try
+                        {
+                            if (keep) File.Copy(dest, backup);
+                            else File.Move(dest, backup);
+                        }
+                        catch (Exception ex) { throw Failure(dest, ex); }
                     }
                     undo.Push((dest, backup));
+                    if (keep && File.Exists(dest) && File.GetAttributes(dest).HasFlag(FileAttributes.ReadOnly))
+                        File.SetAttributes(dest, File.GetAttributes(dest) & ~FileAttributes.ReadOnly);
                     if (source is null) return;
                     Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
                     File.Move(source, dest);
@@ -93,4 +107,33 @@ internal static class ClientInstall
             throw;
         }
     }
+
+    // Windows 在替换允许读取但不允许删除的文件时会返回 ERROR_ACCESS_DENIED。
+    static bool HasSharingViolation(string path)
+    {
+        if (!File.Exists(path)) return false;
+        try
+        {
+            using var probe = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None);
+            return false;
+        }
+        catch (IOException ex) { return (ex.HResult & 65535) is 32 or 33; }
+        catch (UnauthorizedAccessException) { return false; }
+    }
+
+    internal static IOException Failure(string path, Exception ex)
+    {
+        if (ex is IOException io && io.InnerException != null && io.Message.StartsWith("覆盖失败 ", StringComparison.Ordinal)) return io;
+        var code = ex.HResult & 65535;
+        if (code == 5 && HasSharingViolation(path)) code = 32;
+        var hint = code switch
+        {
+            32 or 33 => "文件被占用，请关闭对应游戏、启动器或服务端后重试",
+            5 => "拒绝访问，请检查写权限、只读属性及进程占用",
+            112 => "目标磁盘空间不足",
+            _ => "请检查目标路径及磁盘状态"
+        };
+        return new IOException($"覆盖失败 {path} · {hint} · 0x{ex.HResult:X8} · {ex.Message}", ex);
+    }
+
 }

@@ -92,6 +92,12 @@ public sealed partial class UpdatePage : UserControl
         _checkedAt.SetResourceReference(TextBlock.ForegroundProperty, "TextTertiaryBrush");
         tools.Children.Add(_checkedAt);
 
+        var updateAll = new Wpf.Ui.Controls.Button
+        {
+            Content = "一键更新私服", Height = 32, Padding = new Thickness(12, 0, 12, 0), Margin = new Thickness(0, 0, 8, 0)
+        };
+        updateAll.Click += async (_, _) => await RunPrivateUpdateAsync();
+        tools.Children.Add(updateAll);
         var btnAll = new Wpf.Ui.Controls.Button
         {
             Content = "全部检查", Height = 32, Padding = new Thickness(16, 0, 16, 0), FontSize = UiMetrics.F12_5
@@ -386,9 +392,58 @@ public sealed partial class UpdatePage : UserControl
         (_attempted && !ReloadUpdateConfig()) || LauncherState.OfflineMode
             ? Task.CompletedTask : CheckAllAsync(false);
 
+    async Task RunPrivateUpdateAsync()
+    {
+        ReloadUpdateConfig();
+        var owner = Window.GetWindow(this);
+        var cfg = _cfg;
+        if (LauncherState.OfflineMode || !PathService.IsConfigured(cfg))
+        {
+            AppServices.Dialog.Info(owner, "一键更新私服", "请先联网并配置私服路径。");
+            return;
+        }
+        if (!AppServices.Dialog.Confirm(owner, "一键更新私服",
+            $"客户端：{cfg.ClientRoot}\n服务端：{cfg.ServerDir}\n\n请先退出游戏和启动器。将按需安装或更新双端，保留存档，补齐并复核补丁。需要更换服务端时会先停服。", "开始更新", "取消")) return;
+        if (!JobManager.TryStart(JobKind.UpdateAll, "一键更新私服", out var job, download: true))
+        {
+            AppServices.Dialog.Info(owner, "任务进行中", $"请等待「{job.Title}」完成。");
+            return;
+        }
+        var progress = new Progress<string>(message =>
+        {
+            AppServices.Log.Info("[一键更新] " + message);
+            if (_bottomLog != null) _bottomLog.Text = message;
+        });
+        using var route = job.RouteDownload();
+        try
+        {
+            await LauncherState.StartupEnvironment.WaitAsync(job.Token);
+            await Task.Run(() => PrivateUpdate.RunAsync(cfg, job, progress), job.Token);
+            AppServices.Dialog.Info(owner, "更新完成", "客户端、服务端及补丁均已复核，可前往启动管理。");
+        }
+        catch (OperationCanceledException) when (job.Canceled)
+        {
+            AppServices.Log.Warn($"一键更新已取消 · {job.Step}，重试时复用已校验包和下载断点");
+        }
+        catch (Exception ex)
+        {
+            job.Fail();
+            AppServices.Log.Error($"一键更新失败 · {job.Step} · {ex}", "UPD-5010");
+            AppServices.Dialog.Error(owner, "一键更新未完成", $"{job.Step}\n{ex.Message}");
+        }
+        finally
+        {
+            job.Dispose();
+            ServerCache.InvalidateProbe();
+            _attempted = false;
+            if (!job.Canceled && !job.Failed) await CheckAllAsync(false);
+            RefreshPanel();
+        }
+    }
+
     async Task CheckAllAsync(bool force)
     {
-        if (_checking) return;
+        if (_checking || JobManager.IsRunning(JobKind.UpdateAll)) return;
         _attempted = _checking = true;
         try
         {
@@ -407,17 +462,29 @@ public sealed partial class UpdatePage : UserControl
     async Task RunChecksAsync(bool force)
     {
         force |= ReloadUpdateConfig();
-        _checkedAt.Text = "正在检查：私服客户端…";
-        await CheckClientAsync(verify: false, force);
-        _checkedAt.Text = "正在检查：工作台自更新…";
-        if (force || _cfg.SelfUpdateAutoCheck) await CheckSelfAsync();
-        _checkedAt.Text = "正在检查：EpinelPS 服务端…";
-        await CheckServerAsync();
-        _checkedAt.Text = "正在检查：服务端功能补丁…";
-        await CheckFeaturesAsync();
-        _attempted = true;
+        var watch = Stopwatch.StartNew();
+        var count = force || _cfg.SelfUpdateAutoCheck ? 4 : 3;
+        var completed = 0;
+        var failed = 0;
+        _checkedAt.Text = $"并行检查 0/{count}";
+        async Task Check(string name, Task task)
+        {
+            try { await task; }
+            catch (Exception ex) { failed++; AppServices.Log.Error($"{name}检查失败：{ex.Message}", "UPD-7001"); }
+            _checkedAt.Text = $"已检查 {++completed}/{count}";
+            AppServices.Log.Info($"{name}检查结束 · {watch.ElapsedMilliseconds} ms");
+        }
+        var tasks = new List<Task>
+        {
+            Check("客户端", CheckClientAsync(false, force)),
+            Check("服务端", CheckServerAsync()),
+            Check("服务端补丁", CheckFeaturesAsync())
+        };
+        if (count == 4) tasks.Add(Check("工作台", CheckSelfAsync()));
+        await Task.WhenAll(tasks);
+        _attempted = failed == 0 && _client?.Status != ClientStatus.Unknown && _serverPkg?.Status != ServerPackageStatus.Unknown;
         _lastCheckAt = DateTime.Now;
-        _checkedAt.Text = $"{_lastCheckAt:HH:mm:ss} 已检查";
+        _checkedAt.Text = $"{_lastCheckAt:HH:mm:ss} {(_attempted ? "已检查" : "部分检查失败")} · {watch.Elapsed.TotalSeconds:0.0}s";
         SyncOfflineBar();
         RefreshPanel();
 
@@ -495,6 +562,11 @@ public sealed partial class UpdatePage : UserControl
     bool TryBusy(Comp key, out string reason)
     {
         reason = "";
+        if (JobManager.IsRunning(JobKind.UpdateAll))
+        {
+            reason = "一键更新私服进行中；进度见下载管理。";
+            return true;
+        }
         if (JobManager.IsRunning(JobKind.Self))
         {
             reason = "工作台正在更新，完成后才能操作本组件；进度见底部。";

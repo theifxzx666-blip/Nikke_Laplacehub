@@ -123,33 +123,32 @@ public static class ClientManager
         var urls = MirrorRules.Urls(cfg.ClientManifestUrl, cfg.ClientManifestUrls);
         if (urls.Count == 0) throw new InvalidOperationException("ClientManifestUrl 未配置");
 
-        Exception? last = null;
-        ClientManifest? best = null;
-        var sources = 0;
-        foreach (var url in urls)
+        // 各镜像同时读取，保留清单顺序作为同版本时的优先级。
+        var results = await Task.WhenAll(urls.Select(async url =>
         {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(8));
             try
             {
-                var remote = await RemoteTextLoader.FetchAsync(Http, url, TextCache, force, ct).ConfigureAwait(false);
+                var remote = await RemoteTextLoader.FetchAsync(Http, url, TextCache, force, timeout.Token).ConfigureAwait(false);
                 var m = JsonSerializer.Deserialize<ClientManifest>(RemoteTextLoader.StripBom(remote.Text), JsonOpt)
-                        ?? throw new InvalidOperationException("client-manifest.json 解析失败");
+                    ?? throw new InvalidDataException("客户端清单为空");
                 m.Remote = remote;
                 ResolveRelative(m, url);
-                sources++;
-
-                // 「先成功即返回」会踩一个坑：Gitee 副本没跟着发版更新时，界面会信旧版本说「已是最新」。
-                // 所以多源都取，按版本号取最高的那份；同版本保留先拿到的那份。
-                if (best is null || Compare(m.Version, best.Version) > 0) best = m;
+                if (string.IsNullOrWhiteSpace(m.Version)) throw new InvalidDataException("清单版本为空");
+                return (Manifest: m, Error: (Exception?)null);
             }
-            catch (OperationCanceledException) { throw; }
-            catch (Exception ex)
+            catch (Exception ex) when (!ct.IsCancellationRequested)
             {
-                // 一个源 404（清单还没推到这个镜像）或超时，都只该换下一条，不该让整页「检查失败」
-                last = ex;
+                return (Manifest: (ClientManifest?)null, Error: (Exception?)ex);
             }
-        }
-
-        if (best is not null) return best;
+        })).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        ClientManifest? best = null;
+        foreach (var (manifest, _) in results)
+            if (manifest != null && (best == null || Compare(manifest.Version, best.Version) > 0)) best = manifest;
+        if (best != null) return best;
+        var last = results.Last().Error;
         throw new InvalidOperationException($"清单获取失败（{urls.Count} 个源都不可用）：{last?.Message}", last);
     }
 
@@ -162,6 +161,7 @@ public static class ClientManager
         m.Files.Url = Resolve(m.Files.Url);
         m.Patches.Url = Resolve(m.Patches.Url);
         foreach (var d in m.Deltas) d.Url = Resolve(d.Url);
+        foreach (var part in m.Base.Parts.Concat(m.Patches.Parts)) part.Url = Resolve(part.Url);
     }
 
     public static async Task<ClientFilesDoc> LoadFilesAsync(ClientManifest m, CancellationToken ct, bool force = false)
@@ -206,6 +206,7 @@ public static class ClientManager
             return new ClientState(issues.Count > 0 ? ClientStatus.NeedsRepair : ClientStatus.InSync,
                 local, target, manifest, files, issues, null);
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex)
         {
             // 网络/解析失败不再冒充「需修复」，交给界面如实显示
@@ -247,8 +248,12 @@ public static class ClientManager
         return issues;
     }
 
-    public static async Task InstallAsync(AppConfig cfg, ClientManifest m, IProgress<SelfUpdateProgress>? progress,
+    public static Task InstallAsync(AppConfig cfg, ClientManifest m, IProgress<SelfUpdateProgress>? progress,
         Action<LauncherLogLevel, string, string, string>? log, CancellationToken ct)
+        => InstallAsync(cfg, m, progress, log, ct, null);
+
+    internal static async Task InstallAsync(AppConfig cfg, ClientManifest m, IProgress<SelfUpdateProgress>? progress,
+        Action<LauncherLogLevel, string, string, string>? log, CancellationToken ct, Func<Task>? afterInstall)
     {
         var root = Root(cfg);
         var scope = LogScope.Begin("install.client", new { version = m.Version, root });
@@ -263,6 +268,8 @@ public static class ClientManager
             {
                 await ApplyPatchesAsync(cfg, m, progress, log, ct);
                 WriteStamp(root, m.Version, "install");
+                ct.ThrowIfCancellationRequested();
+                if (afterInstall != null) await afterInstall();
             }, ct);
             scope.Step("extract", new { seconds = Math.Round(sw.Elapsed.TotalSeconds, 1) });
             log?.Invoke(LauncherLogLevel.Success, "UPD-5000", "OK", $"客户端安装完成 {m.Version}");
@@ -281,8 +288,12 @@ public static class ClientManager
         }
     }
 
-    public static async Task UpdateAsync(AppConfig cfg, ClientState state, IProgress<SelfUpdateProgress>? progress,
+    public static Task UpdateAsync(AppConfig cfg, ClientState state, IProgress<SelfUpdateProgress>? progress,
         Action<LauncherLogLevel, string, string, string>? log, CancellationToken ct)
+        => UpdateAsync(cfg, state, progress, log, ct, null);
+
+    internal static async Task UpdateAsync(AppConfig cfg, ClientState state, IProgress<SelfUpdateProgress>? progress,
+        Action<LauncherLogLevel, string, string, string>? log, CancellationToken ct, Func<Task>? afterInstall)
     {
         var m = state.Manifest ?? throw new InvalidOperationException("manifest 未加载");
         var root = Root(cfg);
@@ -314,6 +325,8 @@ public static class ClientManager
                 {
                     await ApplyPatchesAsync(cfg, m, progress, log, ct);
                     WriteStamp(root, m.Version, mode);
+                    ct.ThrowIfCancellationRequested();
+                    if (afterInstall != null) await afterInstall();
                 }, ct);
             scope.Step("extract", new { mode });
             scope.End(true);
@@ -326,8 +339,12 @@ public static class ClientManager
         }
     }
 
-    public static async Task RepairAsync(AppConfig cfg, ClientState state, IProgress<SelfUpdateProgress>? progress,
+    public static Task RepairAsync(AppConfig cfg, ClientState state, IProgress<SelfUpdateProgress>? progress,
         Action<LauncherLogLevel, string, string, string>? log, CancellationToken ct)
+        => RepairAsync(cfg, state, progress, log, ct, null);
+
+    internal static async Task RepairAsync(AppConfig cfg, ClientState state, IProgress<SelfUpdateProgress>? progress,
+        Action<LauncherLogLevel, string, string, string>? log, CancellationToken ct, Func<Task>? afterInstall)
     {
         var m = state.Manifest ?? throw new InvalidOperationException("manifest 未加载");
         var root = Root(cfg);
@@ -337,25 +354,16 @@ public static class ClientManager
             log?.Invoke(LauncherLogLevel.Normal, "UPD-5030", "..", $"开始修复 {state.Issues.Count} 个文件");
             var zipPath = await DownloadAsync(m.Base, "base-" + m.Version, m, progress, log, ct);
             using var zip = ZipFile.OpenRead(zipPath);
-            bool full = false;
-            var repaired = 0;
-            await Task.Run(() =>
+            var files = state.Issues.Select(i => i.Path.Replace('\\', '/')).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var full = files.Any(f => zip.GetEntry(f) == null);
+            await ClientInstall.ApplyAsync(root, zipPath, [], PatchTouched.Append(".laplacehub-client.json"), async () =>
             {
-                foreach (var issue in state.Issues)
-                {
-                    var entry = zip.GetEntry(issue.Path.Replace('\\', '/'));
-                    if (entry is null) { full = true; break; }
-                    var target = Path.Combine(root, issue.Path.Replace('/', '\\'));
-                    Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                    entry.ExtractToFile(target, true);
-                    repaired++;
-                }
-            }, ct);
-            log?.Invoke(LauncherLogLevel.Success, "UPD-5030", "OK", full ? "包内缺条目，退回整包覆盖" : $"已修复 {repaired} 个文件");
-            scope.Step("repair", new { repaired, full });
-            if (full) await Task.Run(() => ZipFile.ExtractToDirectory(zipPath, root, overwriteFiles: true), ct);
-            await ApplyPatchesAsync(cfg, m, progress, log, ct);
-            WriteStamp(root, m.Version, "repair");
+                await ApplyPatchesAsync(cfg, m, progress, log, ct);
+                WriteStamp(root, m.Version, "repair");
+                ct.ThrowIfCancellationRequested();
+                if (afterInstall != null) await afterInstall();
+            }, ct, full ? null : files);
+            scope.Step("repair", new { repaired = files.Count, full });
             scope.End(true);
         }
         catch (Exception ex)

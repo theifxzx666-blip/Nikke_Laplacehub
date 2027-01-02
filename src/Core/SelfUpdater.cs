@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.IO.Compression;
 using System.Net;
 using System.Net.Http;
-using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
 using Laplacehub.Core;
@@ -214,68 +213,35 @@ public static class SelfUpdateDownloader
             return;
         }
 
-        var start = File.Exists(zip) ? new FileInfo(zip).Length : 0;
-        if (total > 0 && start >= total) { try { File.Delete(zip); } catch { /* ignore: 清理/探测失败不影响主流程（I2 统一标注） */ } start = 0; }
-
-        using var req = new HttpRequestMessage(HttpMethod.Get, channel.Url);
-        if (start > 0) req.Headers.Range = new RangeHeaderValue(start, null);
-        using var resp = await Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
-        if (!resp.IsSuccessStatusCode)
-            throw new IOException($"HTTP {(int)resp.StatusCode}");
-
-        if (resp.StatusCode == HttpStatusCode.PartialContent && resp.Content.Headers.ContentRange?.From != start)
-            throw new IOException("下载源返回的续传位置不匹配，已停止拼接");
-        if (start > 0 && resp.StatusCode != HttpStatusCode.PartialContent)
-        {
-            start = 0;
-            try { if (File.Exists(zip)) File.Delete(zip); } catch { /* ignore: 清理/探测失败不影响主流程（I2 统一标注） */ }
-        }
-
-        using var output = new FileStream(zip, start > 0 ? FileMode.Append : FileMode.Create,
-            FileAccess.Write, FileShare.Read);
-        var received = start;
-        var firstBytes = start;
         var sw = Stopwatch.StartNew();
         var lastReport = 0L;
         var lastLogPct = -1;
-
-        await using var input = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-        var buffer = new byte[81920];
-        int read;
-        while ((read = await input.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
-        {
-            await output.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
-            received += read;
-
-            var now = Environment.TickCount64;
-            var frac = total > 0 ? (double)received / total : 0;
-            if (now - lastReport >= 120)
+        long received = 0;
+        await ResumeDownload.ReceiveAsync(Http, () => new HttpRequestMessage(HttpMethod.Get, channel.Url),
+            zip, total, !string.IsNullOrWhiteSpace(asset.Sha256), (start, got, length) =>
             {
-                progress?.Report(new SelfUpdateProgress(received, total,
-                    total > 0 ? Math.Clamp(frac, 0, 1) : 0));
-                lastReport = now;
-            }
-
-            var pct = (int)Math.Floor(frac * 100);
-            if (pct >= 25 && pct >= lastLogPct + 25)
-            {
-                lastLogPct = pct;
-                log?.Invoke(LauncherLogLevel.Normal, "UPD-7002", "..",
-                    $"{channel.Name} 下载 {pct}%");
-            }
-
-            if (allowSwitch && received < total && sw.Elapsed.TotalSeconds >= 15)
-            {
-                var avg = (received - firstBytes) / sw.Elapsed.TotalSeconds;
-                if (avg < 150 * 1024)
-                    throw new SlowChannelException(channel.Name, avg);
-            }
-        }
-
-        if (total > 0 && received != total)
-            throw new IOException($"下载不完整（收到 {received} / {total} 字节），将尝试续传");
-        progress?.Report(new SelfUpdateProgress(received, total > 0 ? total : received,
-            total > 0 ? Math.Clamp((double)received / total, 0, 1) : 1));
+                received = got;
+                total = length;
+                var now = Environment.TickCount64;
+                var frac = total > 0 ? (double)got / total : 0;
+                if (now - lastReport >= 120)
+                {
+                    progress?.Report(new SelfUpdateProgress(got, total, Math.Clamp(frac, 0, 1)));
+                    lastReport = now;
+                }
+                var pct = (int)Math.Floor(frac * 100);
+                if (pct >= 25 && pct >= lastLogPct + 25)
+                {
+                    lastLogPct = pct;
+                    log?.Invoke(LauncherLogLevel.Normal, "UPD-7002", "..", $"{channel.Name} 下载 {pct}%");
+                }
+                if (allowSwitch && got < total && sw.Elapsed.TotalSeconds >= 15)
+                {
+                    var avg = (got - start) / sw.Elapsed.TotalSeconds;
+                    if (avg < 150 * 1024) throw new SlowChannelException(channel.Name, avg);
+                }
+            }, ct).ConfigureAwait(false);
+        progress?.Report(new SelfUpdateProgress(received, total > 0 ? total : received, 1));
     }
 
     public static string Sha256File(string path)

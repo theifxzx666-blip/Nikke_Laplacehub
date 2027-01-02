@@ -2,6 +2,10 @@ using Laplacehub.Core;
 
 namespace Laplacehub.Tests;
 
+// These tests share process-wide job history and the default log with download scopes.
+[CollectionDefinition("JobManager", DisableParallelization = true)]
+public sealed class JobManagerCollection { }
+
 [Collection("JobManager")]
 public class JobManagerTests
 {
@@ -20,6 +24,45 @@ public class JobManagerTests
                 if (started) second.Dispose();
                 Assert.False(started);
             }
+        }
+    }
+
+    [Theory]
+    [InlineData(JobKind.UpdateAll, JobKind.Client)]
+    [InlineData(JobKind.UpdateAll, JobKind.Check)]
+    [InlineData(JobKind.UpdateAll, JobKind.Launch)]
+    [InlineData(JobKind.Self, JobKind.Server)]
+    [InlineData(JobKind.Check, JobKind.Client)]
+    public void ConflictingJobsAreBlockedInEitherOrder(JobKind one, JobKind two)
+    {
+        foreach (var (a,b) in new[] { (one,two), (two,one) })
+        {
+            Assert.True(JobManager.TryStart(a, "first", out var first));
+            using (first)
+            {
+                var started = JobManager.TryStart(b, "second", out var second);
+                if (started) second.Dispose();
+                Assert.False(started);
+                Assert.True(JobManager.LaunchBlocked);
+            }
+        }
+    }
+
+    [Fact]
+    public void LateProgressCannotChangeFailedOrCanceledJob()
+    {
+        foreach (var fail in new[] { true, false })
+        {
+            Assert.True(JobManager.TryStart(JobKind.Check, "late-" + fail, out var job));
+            job.Report(20, "before");
+            if (fail) job.Fail(); else job.Cancel();
+            job.Report(new SelfUpdateProgress(90, 100, .9));
+            job.Report(100, "late");
+            job.SetStep("late");
+            Assert.Equal(20, job.Percent);
+            Assert.Equal("before", job.Step);
+            job.Dispose();
+            Assert.Equal(fail, JobManager.History.First(h => h.Title == job.Title).Failed);
         }
     }
 
